@@ -294,5 +294,50 @@ class McpPublishSchemaTests(unittest.TestCase):
         self.assertTrue(result["dryRun"])
 
 
+class VersionInfoTests(unittest.TestCase):
+    """The manifest entry always carries the size and SHA-256 of the uploaded APK (in-app updaters verify them)."""
+
+    SHA = "ab" * 32
+
+    def build(self, **overrides):
+        values = {
+            "version": "1.0.0",
+            "changelog": "x",
+            "release_tag": "beta-app-v1.0.0",
+            "asset_name": "app-1.0.0.apk",
+            "size_bytes": 1234,
+            "sha256": self.SHA,
+        }
+        values.update(overrides)
+        return publisher.build_version_info(**values)
+
+    def test_entry_carries_size_and_sha256(self) -> None:
+        info = self.build()
+        self.assertEqual(1234, info["sizeBytes"])
+        self.assertEqual(self.SHA, info["sha256"])
+
+    def test_missing_or_malformed_sha256_is_refused(self) -> None:
+        for bad in ("", "abc", "AB" * 32, "zz" * 32):
+            with self.assertRaises(publisher.SkillError):
+                self.build(sha256=bad)
+
+    def test_missing_size_is_refused(self) -> None:
+        with self.assertRaises(publisher.SkillError):
+            self.build(size_bytes=0)
+
+    def test_upload_reads_the_inspected_bytes_or_refuses(self) -> None:
+        import hashlib
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            apk = Path(folder) / "app.apk"
+            apk.write_bytes(b"first build")
+            stats = {"sizeBytes": apk.stat().st_size, "sha256": hashlib.sha256(b"first build").hexdigest()}
+            self.assertEqual(b"first build", publisher.read_inspected_apk(apk, stats))
+            apk.write_bytes(b"other build")  # same size, different bytes
+            with self.assertRaises(publisher.SkillError):
+                publisher.read_inspected_apk(apk, stats)
+
+
 if __name__ == "__main__":
     unittest.main()

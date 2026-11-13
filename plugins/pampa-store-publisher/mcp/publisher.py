@@ -333,7 +333,8 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         changelog=changelog,
         release_tag=release_tag,
         asset_name=asset_name,
-        size_bytes=apk_stats.get("sizeBytes", 0),
+        size_bytes=apk_stats["sizeBytes"],
+        sha256=apk_stats["sha256"],
     )
     # Which branch the store should read the app manifest from.
     #
@@ -448,6 +449,11 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
             f"{release_repository['repoOwner']}/{release_repository['repoName']}."
         )
 
+    # The manifest advertises the size and SHA-256 computed by inspect_apk(). Read the
+    # file once, here, and refuse to publish if these are not the very bytes that were
+    # inspected: an in-app updater that checks the hash would reject every download.
+    apk_payload = read_inspected_apk(apk_path, apk_stats)
+
     release_payload = create_release(
         owner=release_repository["repoOwner"],
         repo=release_repository["repoName"],
@@ -464,7 +470,7 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         token=token,
         asset_name=asset_name,
         content_type="application/vnd.android.package-archive",
-        payload=apk_path.read_bytes(),
+        payload=apk_payload,
     )
         
     upsert_remote_file(
@@ -1127,13 +1133,30 @@ def validate_apk_is_signed(apk_path: Path) -> None:
         raise SkillError(f"Failed to validate APK signature: {e}")
 
 
+def read_inspected_apk(apk_path: Path, apk_stats: dict[str, Any]) -> bytes:
+    payload = apk_path.read_bytes()
+    if len(payload) != apk_stats["sizeBytes"] or hashlib.sha256(payload).hexdigest() != apk_stats["sha256"]:
+        raise SkillError(
+            f"APK '{apk_path}' changed between inspection and upload: refusing to publish "
+            "a file whose size and SHA-256 are not the ones written to the manifest."
+        )
+    return payload
+
+
 def build_version_info(
     version: str,
     changelog: str,
     release_tag: str,
     asset_name: str,
     size_bytes: int,
+    sha256: str,
 ) -> dict[str, Any]:
+    # Both are mandatory: in-app updaters (engine-update) verify the download against
+    # them, and some apps refuse an entry that lacks either.
+    if not isinstance(size_bytes, int) or size_bytes <= 0:
+        raise SkillError("APK size is missing: cannot write a manifest entry without sizeBytes.")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256 or ""):
+        raise SkillError("APK SHA-256 is missing or malformed: cannot write a manifest entry without sha256.")
     return {
         "version": version,
         "releaseDate": today_string(),
@@ -1141,6 +1164,7 @@ def build_version_info(
         "releaseTag": release_tag,
         "apkAsset": asset_name,
         "sizeBytes": size_bytes,
+        "sha256": sha256,
     }
 
 
