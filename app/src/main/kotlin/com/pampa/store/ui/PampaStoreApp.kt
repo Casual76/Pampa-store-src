@@ -57,7 +57,7 @@ import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluidphysics.FluidMorphMenuHost
-import dev.antigravity.fluidengine.ui.fluidphysics.FluidMorphMenuState
+import dev.antigravity.fluidengine.ui.fluidphysics.LocalFluidMorphMenuState
 import dev.antigravity.fluidengine.ui.fluidphysics.rememberFluidMorphMenuState
 import dev.antigravity.fluidengine.ui.navigation.FluidNavHost
 import dev.antigravity.fluidengine.ui.navigation.composable
@@ -130,15 +130,6 @@ internal val LocalStoreHorizontalPadding = staticCompositionLocalOf { 20.dp }
 
 /** Vero se la pagina sta accanto al rail del tablet e non sopra la barra del telefono. */
 internal val LocalStoreUsesRail = staticCompositionLocalOf { false }
-
-/**
- * Il menù che nasce da un tasto, per la schermata che ne ha uno.
- *
- * L'host vive alla radice — è l'unico posto da cui una superficie può uscire *sopra* la barra di
- * navigazione — ma il tasto sta dentro una pagina, e fra i due non c'è una gerarchia di parametri da
- * attraversare. L'engine non espone un CompositionLocal per questo stato, quindi lo tiene l'app.
- */
-internal val LocalStoreMorphMenu = staticCompositionLocalOf<FluidMorphMenuState?> { null }
 
 @Composable
 fun PampaStoreApp(
@@ -352,16 +343,6 @@ private fun PampaNavigationSuite(
     val lastTab = remember { LastTab() }
     if (tabRoute != null) lastTab.route = tabRoute
 
-    // Cambiare scheda riapre la barra. Restare ripiegati dopo un cambio di rotta lascia la persona
-    // su una pagina nuova senza la navigazione che ce l'ha portata: si vede una pastiglia sola,
-    // con l'icona della scheda in cui sei, e non c'e' modo di raggiungere le altre senza scorrere.
-    // `settle` perché una lista smontata a metà gesto non consegna il suo fling, e senza il flag di
-    // scorrimento resta alzato: il vetro rifrangerebbe per sempre l'ultima cattura.
-    LaunchedEffect(currentRoute) {
-        tabBarScroll.settle()
-        tabBarScroll.expand()
-    }
-
     // Gli avvisi del ViewModel diventano banner in vetro in cima. La coda del banner e' dell'engine
     // (deduplica per id e li presenta uno alla volta), quindi qui basta consegnare.
     LaunchedEffect(events, notificationHost) {
@@ -385,7 +366,7 @@ private fun PampaNavigationSuite(
     CompositionLocalProvider(
         LocalFluidGlassModalHostState provides modalHost,
         LocalFluidNotificationHostState provides notificationHost,
-        LocalStoreMorphMenu provides morphMenu,
+        LocalFluidMorphMenuState provides morphMenu,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp

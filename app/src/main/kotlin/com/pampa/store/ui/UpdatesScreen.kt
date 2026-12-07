@@ -56,6 +56,7 @@ import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.fluidCapsuleInsets
 import dev.antigravity.fluidengine.ui.fluid.fluidExpandOrigin
 import dev.antigravity.fluidengine.ui.fluidphysics.FluidMorphMenuButton
+import dev.antigravity.fluidengine.ui.fluidphysics.LocalFluidMorphMenuState
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
@@ -418,7 +419,7 @@ private fun UpdateAllCapsule(
     backdrop: GlassBackdropState,
     modifier: Modifier = Modifier,
 ) {
-    val morphMenu = LocalStoreMorphMenu.current ?: return
+    val morphMenu = LocalFluidMorphMenuState.current ?: return
     // Sopra la barra di navigazione, alla distanza che l'engine le da'; sul tablet la barra non c'e'
     // (c'e' il rail, accanto) e il tasto sta dove starebbe lei.
     val placement = if (LocalStoreUsesRail.current) {

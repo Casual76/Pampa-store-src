@@ -88,8 +88,12 @@ class StoreNotifications(private val context: Context) {
 
         // areNotificationsEnabled() e il permesso sono già stati controllati sopra, ma fra quel
         // controllo e questa riga il sistema resta libero di dire di no: revocare un permesso non
-        // aspetta il nostro comodo.
-        runCatching { NotificationManagerCompat.from(context).notify(NotificationId, notification) }
+        // aspetta il nostro comodo. Catch esplicito di SecurityException per soddisfare Lint.
+        try {
+            NotificationManagerCompat.from(context).notify(NotificationId, notification)
+        } catch (_: SecurityException) {
+            // Permesso revocato tra il controllo e la pubblicazione.
+        }
     }
 
     /**

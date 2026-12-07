@@ -33,6 +33,20 @@ listOf(
     "engine-update",
     "engine-ai",
     "engine-ai-bridge",
+    "engine-vault",
+    "engine-security",
+    "engine-auth",
+    "engine-auth-google",
+    "engine-sync",
+    "engine-account",
+    "engine-account-host",
+    "engine-account-ui",
+    "engine-people",
+    "engine-push-fcm",
+    "engine-qr",
+    "engine-transfer",
+    "engine-notify",
+    "engine-account-testing",
 ).forEach { moduleName ->
     include(":$moduleName")
     project(":$moduleName").projectDir = engineDir.resolve(moduleName)

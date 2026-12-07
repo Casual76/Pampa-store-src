@@ -42,16 +42,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
-    <!--
-        engine-ai (che porta i tipi dei tool per il bridge) dichiara il microfono per la voce
-        dell'assistente: lo Store non ascolta nessuno, e il permesso non deve comparire.
-    -->
-    <uses-permission
-        android:name="android.permission.RECORD_AUDIO"
-        tools:node="remove" />
-
     <application
-        android:allowBackup="true"
+        android:name=".PampaStoreApplication"
+        android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="Pampa Store"
@@ -99,6 +92,17 @@
             android:name=".pampai.StoreInstallService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- WorkManager si inizializza on-demand tramite PampaStoreApplication.workManagerConfiguration. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                tools:node="remove" />
+        </provider>
 
     </application>
 </manifest>

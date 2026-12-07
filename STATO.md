@@ -1,0 +1,52 @@
+# Pampa Store Android — Stato Operativo Migrazione R35 & Hub Account
+
+- **Ultimo aggiornamento:** 2026-12-07
+- **Branch corrente:** `t3/pampa-store-engine-r35-hub` (base `origin/master` @ `b5a6bc6`)
+- **Submodule `engine/`:** aggiornato al commit R35 **`5616b73c29e1872aaee6a30436ce9ab4d1bf52db`** (`origin/t3/liquid-glass-engine`, `4.0.0-dev`)
+- **Stato corrente:** **Fase 0 completata e verificata — avvio Fase 1 (Store Core 2.0)**
+
+---
+
+## Avanzamento Fasi
+
+| Fase | Descrizione | Stato | Note |
+|---|---|---:|---|
+| Audit | Ispezione `:app`, aggiornamento `engine/` a R35, lettura docs/CHANGELOG/schede, redazione `PIANO.md` e `STATO.md` | **Completata** | Decisioni D1–D7 confermate da Alessio |
+| Fase 0 | Fondamenta build Linux/Gradle, `.gitattributes`, `engine.properties`, nuovi moduli R35, `PampaStoreApplication`, fix `MainActivity` | **Completata** | `pampa-store-f0-lint-green` (`assembleDebug`+`testDebugUnitTest`+`lintDebug` 0 errori) + review GPT-6.2 Sol xhigh + `pampa-store-f0-final` (`testDebugUnitTest`+`lintDebug` verde, 0 errori, `SECRET_HITS=0`) |
+| Fase 1 | Store Core 2.0: `engine-transfer`, SHA-256 APK, `engine-notify`, fix versioning beta, `ToolCard` Aria `store/app` | **In corso** | Avviata |
+| Fase 2 | Salto Estetico UI 4.0 R35 (`FluidIcons`, toolbar dichiarata, `FluidExpandableSearch`, `FluidDropletActionButton`, `FluidGlassTabs`, `FluidSelect`, `FluidCheckbox`, `FluidSweep`) | In attesa | — |
+| Fase 3 | Hub Pampa Account (`engine-account-host`, passkey PRF, Google, custodia, QR transfer, `AppearanceStore`, `PlacesStore`/`PlacesConsent`, `StoreBackupJob`) | In attesa | — |
+| Fase 4 | Hub Persone, Rubrica, Chat (`PeopleChatMethods` M-20, `PeopleGroups` M-26 con `groups = false`, `PeopleChatSeals` M-41) e `engine-push-fcm` | In attesa | `ST-01` (`attachSeals`) confermato per R36; procedere puliti senza wrapper temporanei |
+| Fase 5 | Coordinamento `Fluid engine v4` / `Pampa Mail`, hardening sicurezza IPC/R8, accessibilità 200%/RTL/chiaro-scuro | In attesa | — |
+| Fase 6 | Verifica su dispositivo reale Tab S9 (`R52X50DKRBW`) via PC locale (`GPT-6.2 Sol xhigh`) + video README | In attesa | Richiede prenotazione Tab S9 dal thread `Fluid engine v4` |
+
+---
+
+## Rilievi chiave dall'audit iniziale
+
+1. **Bloccante build Linux:** `gradle.properties:5` contiene `org.gradle.java.home=C:/Program Files/Microsoft/jdk-17.0.18.8-hotspot` (Windows hardcoded). Andrà rimosso nella Fase 0 insieme all'aggiunta di `.gitattributes` (`gradlew text eol=lf`).
+2. **Sicurezza APK:** `VersionInfo` non legge ancora `sha256` (introdotto dal publisher in `b5a6bc6`), e `StoreEngine` non verifica né SHA-256 né `sizeBytes` né `versionName` prima del commit `PackageInstaller`.
+3. **Bug versioning beta:** `isVersionNewer("1.4.0-beta.2", "1.4.0-beta.1")` ritorna `false`, e `CatalogResolver` riclassifica su `STABLE` una beta non identica a `entry.beta?.version`.
+4. **Gap engine su Sigilli Chat (`F8.115e` / M-41):** su R35 (`5616b73c`), `PeopleChatSeals` è pronto e testato, ma `PeopleChatMethods` non espone ancora `attachSeals(...)` né `chat.seal` tra le proprie `capabilities` (`PeopleChatMethods.kt:134`). Da coordinare con `Fluid engine v4` e `Pampa Mail`.
+5. **Vincolo gruppi Chat (`F8.132e` / M-26):** `PeopleChatOptions.groups = false` deve restare **rigorosamente spento di serie** in produzione finché S16/S3/S12/S13/S15 e l'informativa non sono pronti sul server.
+6. **Scanner QR:** `engine-qr` fornisce solo la generazione (`FluidZxingQr` / `FluidQrCode`), non la lettura da fotocamera. Per il passaggio chiavi QR e i contatti QR servirà uno scanner leggero CameraX + ZXing (più fallback manuale).
+7. **Copertura test attuale:** 7 file unitari JVM (677 righe) + 1 `androidTest` (202 righe); nessun test Robolectric né test di sicurezza IPC.
+
+---
+
+## Coordinamenti esterni previsti
+
+- **Fluid Engine:** `[Fluid engine v4](t3-thread://v2/0c1f503b-15df-4bc4-b7b1-2a6da10718fe/de03f6aa-4554-40f4-8fd1-abdcf2ed6bd5)` — **CONFERMATI per R36 (2026-12-07):**
+  - **`ST-01`:** `PeopleChatMethods.attachSeals(people, seals)` + `PeopleChatOptions.seals = false` di serie, instradamento `chat.seal.*` sotto serratura `g`/punto d'uscita, `sendCheck`/`sealOutgoing`, `unsealed`/`waiting` (niente wrapper temporanei lato Store).
+  - **`ST-02`:** `AccountChangedBroadcaster` con `BroadcastOptions.setShareIdentityEnabled(true)` su API ≥ 34 (`F8.72`).
+  - Prenotazione finestra Tab S9 per Fase 6.
+- **Pampa Mail:** `[Pampa Mail](t3-thread://v2/0c1f503b-15df-4bc4-b7b1-2a6da10718fe/mcp:7ad2781d-1c3d-435f-a14c-c3c3022f4572)` — contratto IPC `chat.*`, pagina consenso `chat.request` (M-45), stato `groups = false` e piano attivazione `chat.seal.*` su R36.
+
+---
+
+## Promemoria vincoli VM Cloud Linux & Qualità
+
+- **Mai toccare** `desktopApp` o il server `Pampa-account`.
+- **Gradle solo via `gradle-slots` MCP** (`gradle_prepare`), sempre con `--max-workers=2`, `JAVA_TOOL_OPTIONS="-Duser.language=it -Duser.country=IT"`, e `-Pkotlin.daemon.jvmargs=-Xmx4096m` per `engine-ui`/Compose. Max 1–2 lotti concorrenti.
+- **Zero segreti in git:** verificare `SECRET_HITS=0` su ogni diff prima di commit/push; coordinate opzionali solo in `local.properties` (non tracciato).
+- **Review cross-model obbligatoria** a fine di ogni fase/pacchetto sostanziale.

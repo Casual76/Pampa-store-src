@@ -1,5 +1,6 @@
 import java.util.Properties
 import org.gradle.api.GradleException
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 val localProperties = Properties().apply {
     rootProject.file("local.properties").takeIf(File::exists)?.inputStream()?.use(::load)
@@ -13,6 +14,16 @@ val releaseStoreFile = releaseProperty("pampa.release.storeFile", "PAMPA_RELEASE
 val releaseStorePassword = releaseProperty("pampa.release.storePassword", "PAMPA_RELEASE_STORE_PASSWORD")
 val releaseKeyAlias = releaseProperty("pampa.release.keyAlias", "PAMPA_RELEASE_KEY_ALIAS")
 val releaseKeyPassword = releaseProperty("pampa.release.keyPassword", "PAMPA_RELEASE_KEY_PASSWORD")
+val accountBaseUrl = releaseProperty("pampa.account.baseUrl", "PAMPA_ACCOUNT_BASE_URL")
+    ?: "https://account.pampa-apps.com"
+val googleWebClientId = releaseProperty("pampa.google.webClientId", "PAMPA_GOOGLE_WEB_CLIENT_ID").orEmpty()
+val fcmAppId = releaseProperty("pampa.fcm.appId", "PAMPA_FCM_APP_ID").orEmpty()
+val fcmApiKey = releaseProperty("pampa.fcm.apiKey", "PAMPA_FCM_API_KEY").orEmpty()
+val fcmProjectId = releaseProperty("pampa.fcm.projectId", "PAMPA_FCM_PROJECT_ID").orEmpty()
+val fcmSenderId = releaseProperty("pampa.fcm.senderId", "PAMPA_FCM_SENDER_ID").orEmpty()
+
+fun String.asBuildConfigString(): String =
+    "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 val hasReleaseSigning = listOf(
     releaseStoreFile,
     releaseStorePassword,
@@ -39,6 +50,12 @@ android {
         versionName = "1.9.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        buildConfigField("String", "ACCOUNT_BASE_URL", accountBaseUrl.asBuildConfigString())
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", googleWebClientId.asBuildConfigString())
+        buildConfigField("String", "FCM_APP_ID", fcmAppId.asBuildConfigString())
+        buildConfigField("String", "FCM_API_KEY", fcmApiKey.asBuildConfigString())
+        buildConfigField("String", "FCM_PROJECT_ID", fcmProjectId.asBuildConfigString())
+        buildConfigField("String", "FCM_SENDER_ID", fcmSenderId.asBuildConfigString())
     }
 
     signingConfigs {
@@ -81,14 +98,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += listOf(
-            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
-            "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
-        )
-    }
-
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
@@ -106,6 +115,16 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+        freeCompilerArgs.addAll(
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
+        )
+    }
+}
+
 dependencies {
     implementation(project(":engine-foundation"))
     implementation(project(":engine-ui"))
@@ -116,6 +135,20 @@ dependencies {
     // I tipi dei tool e il bridge: lo Store espone i suoi strumenti a PampAI/Aria.
     implementation(project(":engine-ai"))
     implementation(project(":engine-ai-bridge"))
+    // Hub Pampa Account, sicurezza, persone, chat, campanello, QR, trasferimenti e notifiche (4.0 R35).
+    implementation(project(":engine-vault"))
+    implementation(project(":engine-security"))
+    implementation(project(":engine-auth"))
+    implementation(project(":engine-auth-google"))
+    implementation(project(":engine-sync"))
+    implementation(project(":engine-account"))
+    implementation(project(":engine-account-host"))
+    implementation(project(":engine-account-ui"))
+    implementation(project(":engine-people"))
+    implementation(project(":engine-push-fcm"))
+    implementation(project(":engine-qr"))
+    implementation(project(":engine-transfer"))
+    implementation(project(":engine-notify"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -142,10 +175,20 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.ktor)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
 
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(project(":engine-account-testing"))
     testImplementation(libs.junit)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.ktor.client.mock)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.androidx.test.ext.junit)
