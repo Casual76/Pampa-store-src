@@ -33,8 +33,10 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.pampa.store.StoreDestination
 import com.pampa.store.data.StoreEvent
 import com.pampa.store.data.StoreEventTone
+import com.pampa.store.data.StoreUiState
 import com.pampa.store.viewmodel.StoreViewModel
 import dev.antigravity.fluidengine.ui.fluid.FluidChromeController
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBar
@@ -67,12 +69,13 @@ import dev.antigravity.fluidengine.ui.page.rememberFluidPageHostState
 import dev.antigravity.fluidengine.ui.theme.FluidScreenSurface
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 private object Routes {
-    const val Home = "home"
-    const val Catalog = "catalog"
-    const val Updates = "updates"
-    const val More = "more"
+    val Home = StoreDestination.Tab.Home.route
+    val Catalog = StoreDestination.Tab.Catalog.route
+    val Updates = StoreDestination.Tab.Updates.route
+    val More = StoreDestination.Tab.More.route
     const val Detail = "detail/{appId}"
     fun detail(appId: String) = "detail/${Uri.encode(appId)}"
 }
@@ -86,14 +89,14 @@ private val topLevelItems = listOf(
 
 private val topLevelRouteOrder = topLevelItems.map(FluidTabItem::route)
 
-/**
- * Una rotta chiesta da fuori, se è una che esiste.
- *
- * Il filtro non è difensivo per abitudine: un PendingIntent sopravvive agli aggiornamenti dell'app,
- * quindi una notifica pubblicata da una versione precedente può nominare una scheda che nel
- * frattempo è stata rinominata o tolta.
- */
 private fun topLevelRouteFor(route: String): String? = topLevelRouteOrder.firstOrNull { it == route }
+
+internal suspend fun Flow<StoreUiState>.awaitCatalogAppId(packageName: String): String? {
+    val state = first { state ->
+        state.apps.any { it.entry.packageName == packageName } || (!state.isLoading && !state.isRefreshing)
+    }
+    return state.apps.firstOrNull { it.entry.packageName == packageName }?.entry?.id
+}
 
 /**
  * Di quanto si sposta chi passa da una scheda all'altra, nell'ordine della barra: positivo se
@@ -132,10 +135,9 @@ internal val LocalStoreHorizontalPadding = staticCompositionLocalOf { 20.dp }
 internal val LocalStoreUsesRail = staticCompositionLocalOf { false }
 
 @Composable
-fun PampaStoreApp(
+internal fun PampaStoreApp(
     viewModel: StoreViewModel,
-    /** Una rotta chiesta da fuori — oggi solo il tocco sulla notifica degli aggiornamenti. */
-    pendingRoute: String? = null,
+    pendingRoute: StoreDestination? = null,
     onRouteConsumed: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -148,8 +150,16 @@ fun PampaStoreApp(
                 val route = backStackEntry?.destination?.route
 
                 LaunchedEffect(pendingRoute) {
-                    val target = pendingRoute?.let(::topLevelRouteFor) ?: return@LaunchedEffect
-                    navController.selectTab(target)
+                    when (val target = pendingRoute ?: return@LaunchedEffect) {
+                        is StoreDestination.Tab -> navController.selectTab(target.route)
+                        is StoreDestination.App -> {
+                            val appId = viewModel.uiState.awaitCatalogAppId(target.packageName)
+                            navController.selectTab(Routes.Catalog)
+                            if (appId != null) {
+                                navController.navigate(Routes.detail(appId)) { launchSingleTop = true }
+                            }
+                        }
+                    }
                     onRouteConsumed()
                 }
 
@@ -211,6 +221,10 @@ fun PampaStoreApp(
                                     onOpenApp = { navController.navigate(Routes.detail(it)) },
                                     onOpenCatalog = { navController.navigate(Routes.Catalog) },
                                     onOpenInstallSettings = viewModel::openInstallSettings,
+                                    onPauseTransfer = viewModel::pauseTransfer,
+                                    onResumeTransfer = viewModel::resumeTransfer,
+                                    onForceTransfer = viewModel::forceTransfer,
+                                    onCancelTransfer = viewModel::cancelTransfer,
                                 )
                             }
                         }
@@ -252,6 +266,10 @@ fun PampaStoreApp(
                                     },
                                     onOpen = viewModel::openApp,
                                     onOpenInstallSettings = viewModel::openInstallSettings,
+                                    onPauseTransfer = viewModel::pauseTransfer,
+                                    onResumeTransfer = viewModel::resumeTransfer,
+                                    onForceTransfer = viewModel::forceTransfer,
+                                    onCancelTransfer = viewModel::cancelTransfer,
                                 )
                             }
                         }

@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Storefront
@@ -85,6 +88,10 @@ fun UpdatesScreen(
     onOpenApp: (String) -> Unit,
     onOpenCatalog: () -> Unit,
     onOpenInstallSettings: () -> Unit,
+    onPauseTransfer: (String) -> Unit = {},
+    onResumeTransfer: (String) -> Unit = {},
+    onForceTransfer: (String) -> Unit = {},
+    onCancelTransfer: (String) -> Unit = {},
 ) {
     val updatable = state.updatableApps
     val queue = state.updateQueue
@@ -138,7 +145,7 @@ fun UpdatesScreen(
                 UpdateAllCapsule(
                     onRecheck = onRefresh,
                     hasFailures = queue.any(QueueEntry::isFailed),
-                    hasPending = queue.any { it.isWaiting || it.isFinished },
+                    hasPending = queue.any { it.isWaiting || it.isPausedOrWaiting || it.isFinished },
                     onUpdateAll = onUpdateAll,
                     onRetryFailed = onRetryFailed,
                     onClearQueue = onClearQueue,
@@ -208,7 +215,13 @@ fun UpdatesScreen(
             item {
                 FluidListGroup(glass = true, modifier = Modifier.testTag("update-queue")) {
                     queue.forEachIndexed { index, entry ->
-                        QueueRow(entry)
+                        QueueRow(
+                            entry = entry,
+                            onPauseTransfer = onPauseTransfer,
+                            onResumeTransfer = onResumeTransfer,
+                            onForceTransfer = onForceTransfer,
+                            onCancelTransfer = onCancelTransfer,
+                        )
                         if (index != queue.lastIndex) FluidListDivider()
                     }
                 }
@@ -337,19 +350,64 @@ private fun UpdatableRow(
 }
 
 @Composable
-private fun QueueRow(entry: QueueEntry) {
+private fun QueueRow(
+    entry: QueueEntry,
+    onPauseTransfer: (String) -> Unit,
+    onResumeTransfer: (String) -> Unit,
+    onForceTransfer: (String) -> Unit,
+    onCancelTransfer: (String) -> Unit,
+) {
+    val state = entry.state
+    val primaryClick: (() -> Unit)? = when (state) {
+        is DownloadState.Paused -> state.transferId?.let { id -> { onResumeTransfer(id) } }
+        is DownloadState.Waiting -> if (state.canForce) {
+            state.transferId?.let { id -> { onForceTransfer(id) } }
+        } else null
+        is DownloadState.Downloading -> state.transferId?.let { id -> { onPauseTransfer(id) } }
+        else -> null
+    }
+    val actions: List<FluidContextAction> = when (state) {
+        is DownloadState.Downloading -> state.transferId?.let { id ->
+            listOf(
+                FluidContextAction("Metti in pausa", Icons.Rounded.Pause, onClick = { onPauseTransfer(id) }),
+                FluidContextAction("Annulla", Icons.Rounded.Close, onClick = { onCancelTransfer(id) }),
+            )
+        }.orEmpty()
+        is DownloadState.Paused -> state.transferId?.let { id ->
+            listOf(
+                FluidContextAction("Riprendi", Icons.Rounded.PlayArrow, onClick = { onResumeTransfer(id) }),
+                FluidContextAction("Annulla", Icons.Rounded.Close, onClick = { onCancelTransfer(id) }),
+            )
+        }.orEmpty()
+        is DownloadState.Waiting -> state.transferId?.let { id ->
+            buildList {
+                if (state.canForce) {
+                    add(FluidContextAction("Scarica comunque", Icons.Rounded.PlayArrow, onClick = { onForceTransfer(id) }))
+                }
+                add(FluidContextAction("Annulla", Icons.Rounded.Close, onClick = { onCancelTransfer(id) }))
+            }
+        }.orEmpty()
+        else -> emptyList()
+    }
     FluidListRow(
         title = entry.name,
         subtitle = queueSubtitle(entry),
         meta = "v${entry.targetVersion}",
         tone = downloadTone(entry.state),
         badge = { FluidStatusBadge(downloadLabel(entry.state), tone = downloadTone(entry.state)) },
+        onClick = primaryClick,
+        contextActions = actions.takeIf { it.isNotEmpty() }?.let { list -> { list } },
     )
     // La barra vive sotto la riga invece che dentro: FluidListRow non ha uno slot per una cosa
     // larga quanto se stessa, e infilarcela come badge la schiaccerebbe nella colonna di destra.
-    (entry.state as? DownloadState.Downloading)?.let { downloading ->
+    val progress = when (val state = entry.state) {
+        is DownloadState.Downloading -> state.progress
+        is DownloadState.Paused -> state.progress
+        else -> null
+    }
+    if (progress != null) {
         FluidProgressBar(
-            progress = { downloading.progress.coerceIn(0f, 1f) },
+            progress = { progress },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
@@ -506,14 +564,18 @@ private fun queueSubtitle(entry: QueueEntry): String = when (val state = entry.s
     is DownloadState.AwaitingUser -> state.message
     is DownloadState.Installing -> state.message
     is DownloadState.Installed -> "Versione ${state.version} installata"
-    is DownloadState.Downloading -> "Scarico l’APK verificato"
+    is DownloadState.Downloading -> "Scaricamento dell’APK"
+    is DownloadState.Paused -> "Scaricamento in pausa"
+    is DownloadState.Waiting -> state.reason
     DownloadState.Queued -> "In attesa del proprio turno"
     DownloadState.Idle -> "Pronta"
 }
 
 /** L'etichetta della pillola di stato, in un posto solo per riga, coda e catalogo. */
 internal fun downloadLabel(state: DownloadState): String = when (state) {
-    is DownloadState.Downloading -> "${(state.progress * 100).toInt().coerceIn(0, 100)}%"
+    is DownloadState.Downloading -> state.progress?.let { "${(it * 100).toInt()}%" } ?: "Download"
+    is DownloadState.Paused -> "In pausa"
+    is DownloadState.Waiting -> "In attesa"
     is DownloadState.Verifying -> "Verifica"
     is DownloadState.AwaitingUser -> "Conferma"
     is DownloadState.Installing -> "Installo"

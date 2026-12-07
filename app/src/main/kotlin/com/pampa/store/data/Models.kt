@@ -1,5 +1,6 @@
 package com.pampa.store.data
 
+import com.pampa.store.util.isVersionNewer
 import kotlinx.serialization.Serializable
 
 const val STORE_APP_ID = "pampa-store"
@@ -29,6 +30,7 @@ data class VersionInfo(
     val releaseTag: String = "",
     val apkAsset: String = "",
     val sizeBytes: Long = 0L,
+    val sha256: String = "",
 )
 
 @Serializable
@@ -169,12 +171,28 @@ sealed interface DownloadState {
      * un'installazione persa. Un'app in attesa non e' [Idle] — la differenza si vede sulla riga.
      */
     data object Queued : DownloadState
-    data class Downloading(val progress: Float, val downloaded: Long, val total: Long) : DownloadState
+    data class Downloading(
+        val progress: Float?,
+        val downloaded: Long,
+        val total: Long,
+        val transferId: String? = null,
+    ) : DownloadState
+    data class Paused(
+        val progress: Float?,
+        val downloaded: Long,
+        val total: Long,
+        val transferId: String? = null,
+    ) : DownloadState
+    data class Waiting(
+        val reason: String,
+        val transferId: String? = null,
+        val canForce: Boolean = true,
+    ) : DownloadState
     data class Verifying(val message: String) : DownloadState
     data class AwaitingUser(val message: String) : DownloadState
     data class Installing(val message: String) : DownloadState
     data class Installed(val version: String) : DownloadState
-    data class Error(val message: String) : DownloadState
+    data class Error(val message: String, val code: String = "install_failed") : DownloadState
 }
 
 sealed interface InstallEvent {
@@ -268,12 +286,19 @@ data class StoreUiState(
 
 fun AppEntry.versionFor(channel: Channel): VersionInfo? = when (channel) {
     Channel.STABLE -> stable
-    Channel.BETA -> beta ?: stable
+    Channel.BETA -> latestForBeta(beta, stable)
 }
 
 fun StoreReleaseChannels.versionFor(channel: Channel): VersionInfo? = when (channel) {
     Channel.STABLE -> stable
-    Channel.BETA -> beta ?: stable
+    Channel.BETA -> latestForBeta(beta, stable)
+}
+
+private fun latestForBeta(beta: VersionInfo?, stable: VersionInfo?): VersionInfo? = when {
+    beta == null -> stable
+    stable == null -> beta
+    isVersionNewer(stable.version, beta.version) -> stable
+    else -> beta
 }
 
 fun RepositoryRef.rawUrl(): String =

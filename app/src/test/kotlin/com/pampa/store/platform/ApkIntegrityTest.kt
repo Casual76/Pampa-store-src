@@ -1,0 +1,101 @@
+package com.pampa.store.platform
+
+import android.content.Context
+import android.content.pm.PackageInfo
+import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+class ApkIntegrityTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun acceptsKnownHashAndPrefixedUppercaseHash() {
+        val file = folder.newFile("example.apk").apply { writeText("abc") }
+        val expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        assertEquals(expected, sha256Hex(file))
+        verifyApkFileMetadata(file, 3L, expected)
+        verifyApkFileMetadata(file, expectedSha256 = "  SHA256:${expected.uppercase()}  ")
+        verifyApkFileMetadata(file)
+    }
+
+    @Test
+    fun rejectsIncorrectAndMalformedHashesAndIncorrectSize() {
+        val file = folder.newFile("example.apk").apply { writeText("abc") }
+        assertThrows(IllegalArgumentException::class.java) {
+            verifyApkFileMetadata(file, expectedSha256 = "0".repeat(64))
+        }
+        for (invalid in listOf("sha256:abc", "g".repeat(64), "0".repeat(63), "0".repeat(65))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                verifyApkFileMetadata(file, expectedSha256 = invalid)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) { verifyApkFileMetadata(file, 2L) }
+    }
+
+    @Test
+    fun rejectsMissingEmptyAndNonRegularFiles() {
+        val empty = folder.newFile("empty.apk")
+        for (file in listOf(empty, File(folder.root, "missing.apk"), folder.root)) {
+            assertThrows(IllegalArgumentException::class.java) { verifyApkFileMetadata(file) }
+        }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [32])
+class ApkArchiveValidationTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun validatesAndroidPackageAndVersionAfterCheckingFileMetadata() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = folder.newFile("example.apk").apply { writeText("abc") }
+        val manager = shadowOf(context.packageManager)
+        val service = AndroidAppService(context)
+        assertTrue(service.validateApk(file, "dev.pampa.example").isFailure)
+
+        manager.setPackageArchiveInfo(file.absolutePath, PackageInfo().apply {
+            packageName = "dev.pampa.example"
+            versionName = "v1.4.0-beta.2"
+        })
+        val result = service.validateApk(file, "dev.pampa.example", "1.4.0-beta.2", 3L, sha256Hex(file))
+        assertEquals("dev.pampa.example", result.getOrThrow().packageName)
+        assertTrue(service.validateApk(file, "dev.pampa.other").isFailure)
+        assertTrue(service.validateApk(file, "dev.pampa.example", "1.4.0-beta.1").isFailure)
+        assertTrue(service.validateApk(file, "dev.pampa.example", expectedSizeBytes = 4L).isFailure)
+        assertTrue(service.validateApk(file, "", "v1.4.0-beta.2").isSuccess)
+        assertTrue(service.validateApk(file, "dev.pampa.example", "").isSuccess)
+
+        manager.setPackageArchiveInfo(file.absolutePath, PackageInfo().apply { packageName = "dev.pampa.example" })
+        assertTrue(service.validateApk(file, "dev.pampa.example", "1.4.0-beta.2").isSuccess)
+
+        // Equivalenza SemVer senza sha256 (`beta2` == `beta.2`, `+build` ignorato).
+        manager.setPackageArchiveInfo(file.absolutePath, PackageInfo().apply {
+            packageName = "dev.pampa.example"
+            versionName = "1.4.0-beta2+35"
+        })
+        assertTrue(service.validateApk(file, "dev.pampa.example", "1.4.0-beta.2").isSuccess)
+
+        // Con sha256 verificato crittograficamente, un override della versione nel manifest non causa falsi rifiuti,
+        // mentre un packageName errato viene comunque respinto.
+        manager.setPackageArchiveInfo(file.absolutePath, PackageInfo().apply {
+            packageName = "dev.pampa.example"
+            versionName = "1.4.0"
+        })
+        assertTrue(service.validateApk(file, "dev.pampa.example", "1.4.0-beta.1", 3L, sha256Hex(file)).isSuccess)
+        assertTrue(service.validateApk(file, "dev.pampa.other", "1.4.0-beta.1", 3L, sha256Hex(file)).isFailure)
+
+        // I download devono stare in memoria interna privata `noBackupFilesDir`, mai in external storage.
+        assertTrue(service.downloadsDirectory().canonicalPath.startsWith(context.noBackupFilesDir.canonicalPath))
+    }
+}

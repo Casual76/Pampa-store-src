@@ -12,10 +12,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.pampa.store.platform.StoreNotifications
 import com.pampa.store.ui.PampaStoreApp
 import com.pampa.store.viewmodel.StoreViewModel
 import com.pampa.store.work.UpdateCheckWorker
+import dev.antigravity.fluidengine.notify.FluidNotify
 
 class MainActivity : ComponentActivity() {
     private val viewModel by viewModels<StoreViewModel>()
@@ -27,7 +27,8 @@ class MainActivity : ComponentActivity() {
      * ([onNewIntent]), quindi deve essere uno stato osservabile e non un valore letto una volta
      * durante [onCreate].
      */
-    private var pendingRoute by mutableStateOf<String?>(null)
+    internal var pendingRoute by mutableStateOf<StoreDestination?>(null)
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,9 +36,11 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
-        StoreNotifications(this).ensureChannel()
+        FluidNotify.get(this).handleIntent(intent)
+        if (savedInstanceState == null) {
+            pendingRoute = StoreDeepLinks.destination(intent)
+        }
         UpdateCheckWorker.schedule(this)
-        pendingRoute = intent.routeExtra()
         lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
@@ -60,9 +63,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingRoute = intent.routeExtra()
+        readRoute(intent)
+    }
+
+    private fun readRoute(intent: Intent) {
+        FluidNotify.get(this).handleIntent(intent)
+        pendingRoute = StoreDeepLinks.destination(intent) ?: pendingRoute
     }
 }
-
-private fun Intent.routeExtra(): String? =
-    getStringExtra(StoreNotifications.ExtraRoute)?.takeIf(String::isNotBlank)

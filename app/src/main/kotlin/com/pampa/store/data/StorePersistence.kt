@@ -10,9 +10,22 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 private val Context.storeDataStore by preferencesDataStore(name = "pampa_store")
+
+/** Dati del download da riprendere se WorkManager riavvia il processo. */
+@Serializable
+internal data class PendingApkInstall(
+    val appId: String,
+    val name: String,
+    val channel: Channel,
+    val packageName: String,
+    val url: String,
+    val version: VersionInfo,
+    val destinationPath: String = "",
+)
 
 class StorePersistence(private val context: Context) {
     private val json = Json {
@@ -61,6 +74,38 @@ class StorePersistence(private val context: Context) {
         }
     }
 
+    internal suspend fun readPendingApkInstalls(): List<PendingApkInstall> {
+        val values = context.storeDataStore.data.first()
+        val listEncoded = values[Keys.pendingApkInstalls]
+        if (listEncoded != null) {
+            return runCatching { json.decodeFromString<List<PendingApkInstall>>(listEncoded) }
+                .getOrDefault(emptyList())
+        }
+        val legacy = values[Keys.pendingApkInstall]?.let { encoded ->
+            runCatching { json.decodeFromString<PendingApkInstall>(encoded) }.getOrNull()
+        }
+        return listOfNotNull(legacy)
+    }
+
+    internal suspend fun writePendingApkInstalls(installs: List<PendingApkInstall>) {
+        context.storeDataStore.edit { values ->
+            values.remove(Keys.pendingApkInstall)
+            if (installs.isEmpty()) values.remove(Keys.pendingApkInstalls)
+            else values[Keys.pendingApkInstalls] = json.encodeToString(installs)
+        }
+    }
+
+    internal suspend fun upsertPendingApkInstall(install: PendingApkInstall) {
+        val current = readPendingApkInstalls().filterNot { it.appId == install.appId }
+        writePendingApkInstalls(current + install)
+    }
+
+    internal suspend fun removePendingApkInstall(appId: String) {
+        val current = readPendingApkInstalls()
+        val filtered = current.filterNot { it.appId == appId }
+        if (filtered.size != current.size) writePendingApkInstalls(filtered)
+    }
+
     /**
      * Quali versioni sono già state annunciate, per app.
      *
@@ -91,6 +136,8 @@ class StorePersistence(private val context: Context) {
         val catalogJson = stringPreferencesKey("catalog_json")
         val catalogSavedAt = longPreferencesKey("catalog_saved_at")
         val announcedVersions = stringPreferencesKey("announced_versions")
+        val pendingApkInstall = stringPreferencesKey("pending_apk_install")
+        val pendingApkInstalls = stringPreferencesKey("pending_apk_installs")
     }
 }
 

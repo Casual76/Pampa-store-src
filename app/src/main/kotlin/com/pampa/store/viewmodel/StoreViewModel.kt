@@ -23,6 +23,12 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
   val uiState: StateFlow<StoreUiState> = engine.uiState
   val events: SharedFlow<StoreEvent> = engine.events
+  val transfers = engine.transfers
+
+  fun pauseTransfer(id: String) = engine.pauseTransfer(id)
+  fun resumeTransfer(id: String) = engine.resumeTransfer(id)
+  fun cancelTransfer(id: String) = engine.cancelTransfer(id)
+  fun forceTransfer(id: String) = engine.forceTransfer(id)
 
   fun refreshCatalog(initial: Boolean = false) = engine.refreshCatalog(initial)
   fun refreshInstalledApps() = engine.refreshInstalledApps()

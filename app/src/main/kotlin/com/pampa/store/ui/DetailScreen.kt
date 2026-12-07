@@ -2,6 +2,7 @@ package com.pampa.store.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -76,6 +77,10 @@ fun DetailScreen(
     onInstallVersion: (VersionInfo) -> Unit,
     onOpen: (String) -> Unit,
     onOpenInstallSettings: () -> Unit,
+    onPauseTransfer: (String) -> Unit = {},
+    onResumeTransfer: (String) -> Unit = {},
+    onForceTransfer: (String) -> Unit = {},
+    onCancelTransfer: (String) -> Unit = {},
 ) {
     if (app == null) {
         FluidScreen(title = "App non trovata", onBack = onBack) {
@@ -103,11 +108,18 @@ fun DetailScreen(
         mutableStateOf(if (defaultChannel == Channel.BETA && app.entry.beta != null) Channel.BETA else Channel.STABLE)
     }
     val selectedVersion = app.entry.versionFor(selectedChannel)
-    val isBusy = app.downloadState !is DownloadState.Idle &&
-        app.downloadState !is DownloadState.Error &&
-        app.downloadState !is DownloadState.Installed
+    val downloadState = app.downloadState
+    val isPaused = downloadState is DownloadState.Paused && downloadState.transferId != null
+    val isForceableWaiting = downloadState is DownloadState.Waiting && downloadState.canForce && downloadState.transferId != null
+    val isBusy = downloadState !is DownloadState.Idle &&
+        downloadState !is DownloadState.Error &&
+        downloadState !is DownloadState.Installed &&
+        !isPaused &&
+        !isForceableWaiting
     val targetInstalled = selectedVersion?.version == app.installedVersion
     val actionLabel = when {
+        isPaused -> "Riprendi download"
+        isForceableWaiting -> "Scarica comunque"
         isBusy -> "Installazione in corso"
         selectedVersion == null -> null
         targetInstalled -> "Apri"
@@ -141,10 +153,20 @@ fun DetailScreen(
                     FluidHeroMetric("Categoria", app.entry.category),
                 ),
                 actionLabel = actionLabel,
-                onAction = selectedVersion?.let {
-                    {
-                        if (targetInstalled) onOpen(app.entry.packageName) else onInstall(selectedChannel)
+                onAction = when {
+                    isPaused -> {
+                        { (downloadState as DownloadState.Paused).transferId?.let(onResumeTransfer) }
                     }
+                    isForceableWaiting -> {
+                        { (downloadState as DownloadState.Waiting).transferId?.let(onForceTransfer) }
+                    }
+                    isBusy -> null
+                    selectedVersion != null -> {
+                        {
+                            if (targetInstalled) onOpen(app.entry.packageName) else onInstall(selectedChannel)
+                        }
+                    }
+                    else -> null
                 },
                 modifier = Modifier.testTag("detail-hero"),
             )
@@ -175,7 +197,15 @@ fun DetailScreen(
         }
 
         if (app.downloadState !is DownloadState.Idle) {
-            item { DownloadStatusCard(app.downloadState) }
+            item {
+                DownloadStatusCard(
+                    state = app.downloadState,
+                    onPauseTransfer = onPauseTransfer,
+                    onResumeTransfer = onResumeTransfer,
+                    onForceTransfer = onForceTransfer,
+                    onCancelTransfer = onCancelTransfer,
+                )
+            }
         }
 
         if (app.entry.screenshots.isNotEmpty()) {
@@ -388,7 +418,13 @@ private fun HistoryVersionPane(
 }
 
 @Composable
-private fun DownloadStatusCard(state: DownloadState) {
+private fun DownloadStatusCard(
+    state: DownloadState,
+    onPauseTransfer: (String) -> Unit,
+    onResumeTransfer: (String) -> Unit,
+    onForceTransfer: (String) -> Unit,
+    onCancelTransfer: (String) -> Unit,
+) {
     val title: String
     val detail: String
     val progress: Float?
@@ -400,9 +436,19 @@ private fun DownloadStatusCard(state: DownloadState) {
             progress = null
         }
         is DownloadState.Downloading -> {
-            title = "Download ${(state.progress * 100).toInt().coerceIn(0, 100)}%"
-            detail = "Sto scaricando l’APK verificato."
-            progress = state.progress.coerceIn(0f, 1f)
+            title = downloadLabel(state)
+            detail = "Scaricamento dell’APK."
+            progress = state.progress
+        }
+        is DownloadState.Paused -> {
+            title = downloadLabel(state)
+            detail = "Scaricamento in pausa."
+            progress = state.progress
+        }
+        is DownloadState.Waiting -> {
+            title = downloadLabel(state)
+            detail = state.reason
+            progress = null
         }
         is DownloadState.Verifying -> {
             title = "Verifica del pacchetto"
@@ -439,6 +485,29 @@ private fun DownloadStatusCard(state: DownloadState) {
             Text(detail, style = MaterialTheme.typography.bodyMedium)
             if (progress != null) {
                 FluidProgressBar(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            }
+            when (state) {
+                is DownloadState.Downloading -> state.transferId?.let { id ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FluidButton("Pausa", onClick = { onPauseTransfer(id) }, style = FluidButtonStyle.Tinted)
+                        FluidButton("Annulla", onClick = { onCancelTransfer(id) }, style = FluidButtonStyle.Plain)
+                    }
+                }
+                is DownloadState.Paused -> state.transferId?.let { id ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FluidButton("Riprendi", onClick = { onResumeTransfer(id) }, style = FluidButtonStyle.Filled)
+                        FluidButton("Annulla", onClick = { onCancelTransfer(id) }, style = FluidButtonStyle.Plain)
+                    }
+                }
+                is DownloadState.Waiting -> state.transferId?.let { id ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.canForce) {
+                            FluidButton("Scarica comunque", onClick = { onForceTransfer(id) }, style = FluidButtonStyle.Filled)
+                        }
+                        FluidButton("Annulla", onClick = { onCancelTransfer(id) }, style = FluidButtonStyle.Plain)
+                    }
+                }
+                else -> Unit
             }
         }
     }

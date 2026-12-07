@@ -75,7 +75,7 @@ private fun Int.failureCode(): String = when (this) {
 }
 
 private fun Int.failureMessage(systemMessage: String): String = when (this) {
-    PackageInstaller.STATUS_FAILURE_ABORTED -> "Installazione annullata."
+    PackageInstaller.STATUS_FAILURE_ABORTED -> "Installazione annullata o bloccata da Play Protect."
     PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android ha bloccato l’installazione."
     PackageInstaller.STATUS_FAILURE_CONFLICT -> "La firma non coincide con l’app già installata."
     PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "L’APK non è compatibile con questo dispositivo."
