@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pampa.store.ui.PampaStoreApp
 import com.pampa.store.viewmodel.StoreViewModel
 import com.pampa.store.work.UpdateCheckWorker
@@ -40,10 +41,13 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             pendingRoute = StoreDeepLinks.destination(intent)
         }
+        val store = application as PampaStoreApplication
+        store.ensureAccountHostAsync()
         UpdateCheckWorker.schedule(this)
         lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
+                    store.onForegroundResume()
                     viewModel.refreshInstalledApps()
                     // Il permesso notifiche si revoca dalle impostazioni di sistema, cioè fuori da
                     // qui: l'unico momento in cui possiamo accorgercene è tornando in primo piano.
@@ -52,8 +56,11 @@ class MainActivity : ComponentActivity() {
             },
         )
         setContent {
+            val accountHost by store.accountHostState.collectAsStateWithLifecycle()
             PampaStoreApp(
                 viewModel = viewModel,
+                accountHost = accountHost,
+                appLock = store.appLock,
                 pendingRoute = pendingRoute,
                 onRouteConsumed = { pendingRoute = null },
             )

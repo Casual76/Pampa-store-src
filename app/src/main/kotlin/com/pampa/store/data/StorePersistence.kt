@@ -1,6 +1,7 @@
 package com.pampa.store.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -34,25 +35,24 @@ class StorePersistence(private val context: Context) {
         encodeDefaults = true
     }
 
-    val preferences: Flow<StorePreferences> = context.storeDataStore.data.map { values ->
-        StorePreferences(
-            themeMode = values[Keys.themeMode] ?: AppThemeMode.SYSTEM.name,
-            accentSource = values[Keys.accentSource] ?: AccentSource.PRESET.name,
-            accentPreset = values[Keys.accentPreset] ?: AccentPresetId.NEBULA_76.storageName,
-            defaultChannel = values[Keys.defaultChannel] ?: Channel.STABLE.name,
-            storeUpdateChannel = values[Keys.storeUpdateChannel] ?: Channel.STABLE.name,
-            autoCheckStoreUpdates = values[Keys.autoCheckStoreUpdates] ?: true,
-            pureBlack = values[Keys.pureBlack] ?: false,
-            hapticsEnabled = values[Keys.hapticsEnabled] ?: true,
-            glassPreference = values[Keys.glassPreference]?.takeIf(Float::isFinite),
-            glassMotionLight = values[Keys.glassMotionLight] ?: false,
-        )
-    }
+    val preferences: Flow<StorePreferences> = context.storeDataStore.data.map(::readPreferences)
+
+    private fun readPreferences(values: Preferences): StorePreferences = StorePreferences(
+        themeMode = values[Keys.themeMode] ?: AppThemeMode.SYSTEM.name,
+        accentSource = values[Keys.accentSource] ?: AccentSource.PRESET.name,
+        accentPreset = values[Keys.accentPreset] ?: AccentPresetId.NEBULA_76.storageName,
+        defaultChannel = values[Keys.defaultChannel] ?: Channel.STABLE.name,
+        storeUpdateChannel = values[Keys.storeUpdateChannel] ?: Channel.STABLE.name,
+        autoCheckStoreUpdates = values[Keys.autoCheckStoreUpdates] ?: true,
+        pureBlack = values[Keys.pureBlack] ?: false,
+        hapticsEnabled = values[Keys.hapticsEnabled] ?: true,
+        glassPreference = values[Keys.glassPreference]?.takeIf(Float::isFinite),
+        glassMotionLight = values[Keys.glassMotionLight] ?: false,
+    )
 
     suspend fun updatePreferences(transform: (StorePreferences) -> StorePreferences) {
-        val current = preferences.first()
-        val updated = transform(current)
         context.storeDataStore.edit { values ->
+            val updated = transform(readPreferences(values))
             values[Keys.themeMode] = updated.themeMode
             values[Keys.accentSource] = updated.accentSource
             values[Keys.accentPreset] = updated.accentPreset

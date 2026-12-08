@@ -33,6 +33,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.pampa.store.R
 import com.pampa.store.StoreDestination
+import com.pampa.store.account.StoreAccountHost
+import com.pampa.store.account.StoreAccountState
+import dev.antigravity.fluidengine.account.host.HostSession
+import dev.antigravity.fluidengine.security.FluidAppLock
+import dev.antigravity.fluidengine.security.FluidAppLockHost
 import com.pampa.store.data.StoreEvent
 import com.pampa.store.data.StoreEventTone
 import com.pampa.store.data.StoreUiState
@@ -100,6 +105,26 @@ internal object Routes {
     const val Transfers = "transfers"
     const val Notifications = "notifications"
     const val NotificationHealth = "notifications/health"
+    const val AccountSignIn = "account/signin"
+    const val AccountGoogle = "account/google"
+    const val AccountProfile = "account/profile"
+    const val AccountSecurity = "account/security"
+    const val AccountMethods = "account/methods"
+    const val AccountDevices = "account/devices"
+    const val AccountPlaces = "account/places"
+    const val AccountPlaceAccess = "account/places/access"
+    const val AccountAppearance = "account/appearance"
+    const val AccountBackup = "account/backup"
+    const val AccountActivity = "account/activity"
+    const val AccountApps = "account/apps"
+    const val AccountRecoveryCode = "account/recovery"
+    const val AccountQrTransfer = "account/transfer"
+
+    val accountPages = listOf(
+        AccountSignIn, AccountGoogle, AccountProfile, AccountSecurity, AccountMethods, AccountDevices,
+        AccountPlaces, AccountPlaceAccess, AccountAppearance, AccountBackup, AccountActivity, AccountApps,
+        AccountRecoveryCode, AccountQrTransfer,
+    )
     fun detail(appId: String) = "detail/${Uri.encode(appId)}"
 }
 
@@ -190,12 +215,15 @@ internal fun PampaStoreApp(
     viewModel: StoreViewModel,
     pendingRoute: StoreDestination? = null,
     onRouteConsumed: () -> Unit = {},
+    appLock: FluidAppLock? = null,
+    accountHost: StoreAccountHost? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val transferItems by viewModel.transfers.items.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    PampaTheme(preferences = state.preferences) {
-        // Il QR del foglio di condivisione (engine-qr), pronto per l'account e le persone (Fasi 3 e 4).
+    val session = accountHost?.session?.state?.collectAsStateWithLifecycle()?.value ?: HostSession.SignedOut
+    val accountState = accountHost?.controller?.state?.collectAsStateWithLifecycle()?.value ?: StoreAccountState()
+    val content: @Composable () -> Unit = {
+        val transferItems by viewModel.transfers.items.collectAsStateWithLifecycle()
+        val context = LocalContext.current
         ProvideFluidQr {
             FluidMotionPolicyProvider {
                 FluidScreenSurface(modifier = Modifier.fillMaxSize()) {
@@ -207,9 +235,15 @@ internal fun PampaStoreApp(
                     val openTransfers: () -> Unit = { navController.push(Routes.Transfers) }
                     val openAccount: () -> Unit = { navController.selectTab(Routes.Account) }
 
-                    LaunchedEffect(pendingRoute) {
-                        when (val target = pendingRoute ?: return@LaunchedEffect) {
+                    LaunchedEffect(pendingRoute, accountHost) {
+                        val target = pendingRoute ?: return@LaunchedEffect
+                        if (target is StoreDestination.AccountSection && accountHost == null) return@LaunchedEffect
+                        when (target) {
                             is StoreDestination.Tab -> navController.selectTab(target.route)
+                            is StoreDestination.AccountSection -> {
+                                navController.selectTab(Routes.Account)
+                                navController.push("account/${target.section}")
+                            }
                             is StoreDestination.App -> {
                                 val appId = viewModel.uiState.awaitCatalogAppId(target.packageName)
                                 navController.selectTab(Routes.Catalog)
@@ -314,7 +348,27 @@ internal fun PampaStoreApp(
                                         onOpenTransfers = openTransfers,
                                         onOpenNotificationCenter = { navController.push(Routes.Notifications) },
                                         onOpenNotificationHealth = { navController.push(Routes.NotificationHealth) },
+                                        account = session.asAccountState(accountState),
+                                        accountMessage = when {
+                                            accountState.tampered -> stringResource(R.string.hub_custody_tampered)
+                                            accountState.needsDoor -> stringResource(R.string.hub_custody_behind)
+                                            accountHost != null && session == HostSession.SignedOut && accountState.hasRemoteExit ->
+                                                stringResource(R.string.hub_remote_exit)
+                                            else -> null
+                                        },
+                                        onOpenAccountPage = if (accountHost == null) null else navController::push,
                                     )
+                                }
+                            }
+                            if (accountHost != null) for (accountRoute in Routes.accountPages) {
+                                composable(accountRoute) {
+                                    PushedPage(shell) {
+                                        AccountHubPage(
+                                            accountRoute, accountHost, state, viewModel, appLock,
+                                            open = navController::push,
+                                            back = { navController.popBackStack() },
+                                        )
+                                    }
                                 }
                             }
                             // Il dettaglio non è una scheda: si apre da destra sopra la scheda da cui si
@@ -376,6 +430,9 @@ internal fun PampaStoreApp(
                 }
             }
         }
+    }
+    PampaTheme(preferences = state.preferences) {
+        if (appLock == null) content() else FluidAppLockHost(lock = appLock, content = content)
     }
 }
 

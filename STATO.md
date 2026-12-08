@@ -3,7 +3,7 @@
 - **Ultimo aggiornamento:** 2026-12-08
 - **Branch corrente:** `t3/pampa-store-engine-r35-hub` (base `origin/master` @ `b5a6bc6`)
 - **Submodule `engine/`:** aggiornato al commit R35 **`5616b73c29e1872aaee6a30436ce9ab4d1bf52db`** (`origin/t3/liquid-glass-engine`, `4.0.0-dev`)
-- **Stato corrente:** **Fase 2 completata e verificata — avvio Fase 3 (Hub Pampa Account)**
+- **Stato corrente:** **Fase 3 completata e verificata — avvio Fase 4 (Hub Persone, Rubrica, Chat & FCM)**
 
 ---
 
@@ -15,8 +15,8 @@
 | Fase 0 | Fondamenta build Linux/Gradle, `.gitattributes`, `engine.properties`, nuovi moduli R35, `PampaStoreApplication`, fix `MainActivity` | **Completata** | `pampa-store-f0-lint-green` (`assembleDebug`+`testDebugUnitTest`+`lintDebug` 0 errori) + review GPT-6.2 Sol xhigh + `pampa-store-f0-final` (`testDebugUnitTest`+`lintDebug` verde, 0 errori, `SECRET_HITS=0`) |
 | Fase 1 | Store Core 2.0: `engine-transfer`, SHA-256 APK, `engine-notify`, fix versioning beta, `ToolCard` Aria `store/app` | **Completata** | Impl GPT-6.2 Sol xhigh + review Claude Primary xhigh (B1, A1–A2, M1–M6, Bassi tutti risolti) + `pampa-store-f1-review-fixes-4` (`assembleDebug` + 86/86 test + `lintDebug` 0 errori, `SECRET_HITS=0`) |
 | Fase 2 | Salto Estetico UI 4.0 R35 (`FluidIcons`, toolbar dichiarata, `FluidExpandableSearch`, `FluidDropletActionButton`, `FluidGlassTabs`, `FluidSelect`, `FluidCheckbox`, `FluidSweep`) | **Completata** | Impl Claude Primary xhigh + review GPT-6.2 Sol xhigh (3 Alti, 7 Medi, 1 Basso tutti risolti) + `pampa-store-f2-review-fixes-5` (`assembleDebug` + `compileDebugAndroidTestKotlin` + 117/117 test + `lintDebug` 0 errori, `SECRET_HITS=0`) |
-| Fase 3 | Hub Pampa Account (`engine-account-host`, passkey PRF, Google, custodia, QR transfer, `AppearanceStore`, `PlacesStore`/`PlacesConsent`, `StoreBackupJob`) | **In corso** | Avviata |
-| Fase 4 | Hub Persone, Rubrica, Chat (`PeopleChatMethods` M-20, `PeopleGroups` M-26 con `groups = false`, `PeopleChatSeals` M-41) e `engine-push-fcm` | In attesa | `ST-01` (`attachSeals`) confermato per R36; procedere puliti senza wrapper temporanei |
+| Fase 3 | Hub Pampa Account (`engine-account-host`, passkey PRF, Google, custodia, QR transfer, `AppearanceStore`, `PlacesStore`/`PlacesConsent`, `StoreBackupJob`) | **Completata** | Impl GPT-6.2 Sol xhigh + review Claude Primary xhigh (1 bloccante, 2 alti, 10 medi e bassi tutti risolti + allineamento contratti server `POST /v1/keys/reset` e `DELETE /v1/passkeys/{id}` verificati con `Fluid engine v4`) + `pampa-store-f3-server-align-1` (`assembleDebug` + `compileDebugAndroidTestKotlin` + 145/145 test + `lintDebug` 0 errori, `SECRET_HITS=0`) |
+| Fase 4 | Hub Persone, Rubrica, Chat (`PeopleChatMethods` M-20, `PeopleGroups` M-26 con `groups = false`, `PeopleChatSeals` M-41) e `engine-push-fcm` | **In corso** | R35 confermata per Fase 4 (`R36` arriverà con `ST-01`..`ST-06`); procedere puliti senza wrapper temporanei per `PeopleChatSeals` |
 | Fase 5 | Coordinamento `Fluid engine v4` / `Pampa Mail`, hardening sicurezza IPC/R8, accessibilità 200%/RTL/chiaro-scuro | In attesa | — |
 | Fase 6 | Verifica su dispositivo reale Tab S9 (`R52X50DKRBW`) via PC locale (`GPT-6.2 Sol xhigh`) + video README | In attesa | Richiede prenotazione Tab S9 dal thread `Fluid engine v4` |
 
@@ -36,9 +36,13 @@
 
 ## Coordinamenti esterni previsti
 
-- **Fluid Engine:** `[Fluid engine v4](t3-thread://v2/0c1f503b-15df-4bc4-b7b1-2a6da10718fe/de03f6aa-4554-40f4-8fd1-abdcf2ed6bd5)` — **CONFERMATI per R36 (2026-12-07):**
+- **Fluid Engine:** `[Fluid engine v4](t3-thread://v2/0c1f503b-15df-4bc4-b7b1-2a6da10718fe/de03f6aa-4554-40f4-8fd1-abdcf2ed6bd5)` — **CONFERMATI per R36 (2026-12-07 / 2026-12-08):**
   - **`ST-01`:** `PeopleChatMethods.attachSeals(people, seals)` + `PeopleChatOptions.seals = false` di serie, instradamento `chat.seal.*` sotto serratura `g`/punto d'uscita, `sendCheck`/`sealOutgoing`, `unsealed`/`waiting` (niente wrapper temporanei lato Store).
   - **`ST-02`:** `AccountChangedBroadcaster` con `BroadcastOptions.setShareIdentityEnabled(true)` su API ≥ 34 (`F8.72`).
+  - **`ST-03`:** `CustodyService.reset(...)` con `savePending` + `Idempotency-Key` (+ nota gap server `recoveryAuth` in `POST /v1/keys/reset`). Verificato che oggi `POST /v1/keys/reset` accetta solo `{ confirm: "ricomincia", epoch, doors }` e `assertDoorOwners` richiede `recovery_codes` esistente per `"recovery"`.
+  - **`ST-04`:** `AccountSession.updateDisplayName(...)` sotto `lock` con broadcast `"state"`.
+  - **`ST-05`:** `KeyCustody.verifyTags` con porte `prf:*`/`recovery` rimosse legittimamente. Verificato che `DELETE /v1/passkeys/{id}` e `DELETE /v1/recovery` rimuovono già le rispettive porte nello stesso batch atomico lato server.
+  - **`ST-06`:** `Idempotency-Key` su `CustodyService.ensureDeviceDoor`, `addPrfDoor`, `rotate`.
   - Prenotazione finestra Tab S9 per Fase 6.
 - **Pampa Mail:** `[Pampa Mail](t3-thread://v2/0c1f503b-15df-4bc4-b7b1-2a6da10718fe/mcp:7ad2781d-1c3d-435f-a14c-c3c3022f4572)` — contratto IPC `chat.*`, pagina consenso `chat.request` (M-45), stato `groups = false` e piano attivazione `chat.seal.*` su R36.
 

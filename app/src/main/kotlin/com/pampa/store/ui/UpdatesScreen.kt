@@ -2,7 +2,7 @@ package com.pampa.store.ui
 
 import android.Manifest
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
+import dev.antigravity.fluidengine.security.rememberFluidLockSafeLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -727,7 +727,7 @@ private fun UpdateAllCapsule(
 private fun RequestNotificationPermissionOnce(missing: Boolean) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     var asked by rememberSaveable { mutableStateOf(false) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val launcher = rememberFluidLockSafeLauncher(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(missing, asked) {
         if (missing && !asked) {
             asked = true

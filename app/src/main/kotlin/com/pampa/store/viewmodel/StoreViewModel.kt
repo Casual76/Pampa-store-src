@@ -51,6 +51,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     engine.openApp(packageName)
   }
   fun installApp(appId: String, channel: Channel?) = engine.installApp(appId, channel)
+  fun enqueueRestoredApps(packages: Set<String>) = engine.enqueueRestoredApps(packages)
   fun updateOne(appId: String) = engine.updateOne(appId)
   fun installVersion(appId: String, version: VersionInfo) = engine.installVersion(appId, version)
   fun cancelPendingReinstall() = engine.cancelPendingReinstall()

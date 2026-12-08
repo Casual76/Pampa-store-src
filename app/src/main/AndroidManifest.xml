@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Permesso normale (API 31+): permette USER_ACTION_NOT_REQUIRED sugli aggiornamenti di app installate dallo Store. -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
@@ -72,6 +74,7 @@
             android:name=".StoreOpenActivity"
             android:excludeFromRecents="true"
             android:exported="true"
+            android:launchMode="standard"
             android:noHistory="true"
             android:theme="@style/Theme.PampaStore.Open">
             <intent-filter>
@@ -98,6 +101,15 @@
             <meta-data
                 android:name="dev.antigravity.fluidengine.ai.TOOL_HOST"
                 android:value="1" />
+        </provider>
+
+        <!-- AccountHostProvider verifica firma e UID del chiamante a ogni call(). -->
+        <provider
+            android:name=".account.StoreAccountHostProvider"
+            android:authorities="${applicationId}.account"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider">
+            <meta-data android:name="dev.pampa.account.HOST" android:value="1" />
         </provider>
 
         <!-- WorkManager si inizializza on-demand tramite PampaStoreApplication.workManagerConfiguration. -->

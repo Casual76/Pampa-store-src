@@ -2,6 +2,9 @@ package com.pampa.store.engine
 
 import android.content.Context
 import com.pampa.store.BuildConfig
+import com.pampa.store.PampaStoreApplication
+import com.pampa.store.account.StoreAccountHost
+import com.pampa.store.account.restoreCandidates
 import com.pampa.store.R
 import com.pampa.store.data.AppEntry
 import com.pampa.store.data.BuildVersion
@@ -99,6 +102,7 @@ class StoreEngine internal constructor(
   private val persistence: StorePersistence = StorePersistence(context),
   private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
   private val releaseUrl: (RepositoryRef, VersionInfo) -> String = RepositoryRef::releaseAssetUrl,
+  private val accountHost: (() -> StoreAccountHost)? = null,
 ) {
   private val notifications = StoreNotifications(context)
 
@@ -448,16 +452,32 @@ class StoreEngine internal constructor(
   fun setOwnershipFilter(filter: com.pampa.store.data.OwnershipFilter) = _uiState.update { it.copy(ownershipFilter = filter) }
 
   fun updatePreferences(transform: (StorePreferences) -> StorePreferences) {
-    scope.launch { persistence.updatePreferences(transform) }
+    scope.launch {
+      val host = accountHost?.invoke()
+      if (host == null) persistence.updatePreferences(transform)
+      else if (host.appearance.update(transform) && host.signedIn() != null) host.syncAppearanceLater()
+    }
   }
 
-  fun openInstallSettings() = appService.openInstallSettings()
+  private val appLock get() = (context.applicationContext as? PampaStoreApplication)?.appLock
 
-  fun openNotificationSettings() = notifications.openSettings()
+  fun openInstallSettings() {
+    appLock?.allowLeaving()
+    appService.openInstallSettings()
+  }
+
+  fun openNotificationSettings() {
+    appLock?.allowLeaving()
+    notifications.openSettings()
+  }
 
   fun openApp(packageName: String): Boolean {
+    appLock?.allowLeaving()
     val launched = appService.launch(packageName)
-    if (!launched) _uiState.update { it.copy(warning = "L’app non espone un’attività avviabile.") }
+    if (!launched) {
+      appLock?.cancelLeaving()
+      _uiState.update { it.copy(warning = "L’app non espone un’attività avviabile.") }
+    }
     return launched
   }
 
@@ -474,6 +494,14 @@ class StoreEngine internal constructor(
       return
     }
     enqueueAll(listOf(QueueEntry(appId = appId, name = app.entry.name, channel = target, targetVersion = version.version)))
+  }
+
+  fun enqueueRestoredApps(packages: Set<String>) {
+    enqueueAll(_uiState.value.apps.restoreCandidates(packages).mapNotNull { app ->
+      if (appService.isInstalled(app.entry.packageName)) return@mapNotNull null
+      val version = app.entry.versionFor(Channel.STABLE) ?: return@mapNotNull null
+      QueueEntry(app.entry.id, app.entry.name, Channel.STABLE, version.version)
+    })
   }
 
   /** Aggiorna una sola app sul canale da cui e' installata. */
@@ -501,7 +529,9 @@ class StoreEngine internal constructor(
     _uiState.update {
       it.copy(pendingReinstall = PendingReinstall(appId = appId, appName = app.entry.name, packageName = app.entry.packageName, version = version))
     }
+    appLock?.allowLeaving()
     if (!appService.requestUninstall(app.entry.packageName)) {
+      appLock?.cancelLeaving()
       cancelPendingReinstall()
       announce(
         id = "uninstall-failed-$appId",
@@ -991,6 +1021,7 @@ class StoreEngine internal constructor(
         StoreEngine(
           context = app,
           transfers = FluidTransfers.from(app),
+          accountHost = (app as? PampaStoreApplication)?.let { store -> { store.accountHost } },
         ).also { instance = it }
       }
     }

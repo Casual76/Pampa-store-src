@@ -4,26 +4,29 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.pampa.store.BuildConfig
+import com.pampa.store.account.sharedAccentColor
 import com.pampa.store.R
 import com.pampa.store.data.AccentSource
 import com.pampa.store.data.AppThemeMode
 import com.pampa.store.data.Channel
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.enumOrDefault
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.ui.PampaAccountAvatar
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
+import dev.antigravity.fluidengine.ui.fluid.icons.History
+import dev.antigravity.fluidengine.ui.fluid.icons.Link
+import dev.antigravity.fluidengine.ui.fluid.icons.LocationOn
+import dev.antigravity.fluidengine.ui.fluid.icons.Palette
+import dev.antigravity.fluidengine.ui.fluid.icons.PhoneAndroid
 import dev.antigravity.fluidengine.qr.FluidQrLicenses
-import dev.antigravity.fluidengine.ui.fluid.FluidAlert
-import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidEngineLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
@@ -31,7 +34,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassPreference
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
 import dev.antigravity.fluidengine.ui.fluid.FluidHero
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroMetric
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
@@ -60,14 +62,6 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 
-/**
- * La scheda «Account», al posto di «Altro» (decisione D1 di Alessio): il posto dove arriverà l'Hub
- * Pampa Account e dove stanno già le impostazioni dello Store.
- *
- * L'ordine è quello dell'Hub: chi sei (Pampa Account, Fase 3), le persone (Fase 4), poi trasferimenti
- * e notifiche, l'aspetto, l'installazione, lo Store e le licenze. Le prime due sezioni sono pronte ma
- * **non fanno niente**: nessuna rete, nessuna chiamata a un server, nessuna identità o chiave creata.
- */
 @Composable
 fun AccountScreen(
     state: StoreUiState,
@@ -86,14 +80,18 @@ fun AccountScreen(
     onOpenTransfers: () -> Unit = {},
     onOpenNotificationCenter: () -> Unit = {},
     onOpenNotificationHealth: () -> Unit = {},
+    account: AccountState = AccountState.SignedOut,
+    onOpenAccountPage: ((String) -> Unit)? = null,
+    accountMessage: String? = null,
 ) {
     val preferences = state.preferences
+    val selectableAccents = preferences.selectableAccents()
     val themeMode = enumOrDefault(preferences.themeMode, AppThemeMode.SYSTEM)
     val defaultChannel = enumOrDefault(preferences.defaultChannel, Channel.STABLE)
     val storeChannel = enumOrDefault(preferences.storeUpdateChannel, Channel.STABLE)
     val channelLabels = Channel.entries.associateWith { channelLabel(it) }
     val activeTransfers = state.updateQueue.activeCount()
-    var accountInfo by rememberSaveable { mutableStateOf(false) }
+    val profile = (account as? AccountState.SignedIn)?.profile
     val refreshLabel = stringResource(R.string.action_refresh_catalog)
 
     FluidScreen(
@@ -102,29 +100,56 @@ fun AccountScreen(
         titleFacets = listOf(themeModeLabel(themeMode), selectedAccentLabel(state)),
         isRefreshing = state.isRefreshing,
         onRefresh = onRefresh,
-        ambient = FluidAmbient(tone = FluidHeroTone.Secondary, motif = FluidHeroMotif.Dots),
+        ambient = FluidAmbient(tone = FluidHeroTone.Secondary),
         toolbar = {
             button(StoreToolbarIds.Refresh, FluidIcons.Refresh, refreshLabel, onClick = onRefresh)
         },
     ) {
-        // Pampa Account: pronto per l'accesso (Fase 3). Oggi dice solo che non sei connesso, e perché.
         item {
             FluidHero(
                 tone = FluidHeroTone.Secondary,
-                motif = FluidHeroMotif.Dots,
                 eyebrow = stringResource(R.string.account_hero_eyebrow),
-                value = stringResource(R.string.account_hero_value),
-                title = stringResource(R.string.account_hero_title),
-                description = stringResource(R.string.account_hero_description),
+                value = profile?.displayName?.ifBlank { stringResource(R.string.account_hero_eyebrow) }
+                    ?: stringResource(R.string.account_hero_value),
+                title = stringResource(if (profile == null) R.string.account_hero_title else R.string.hub_signed_in),
+                description = stringResource(if (profile == null) R.string.hub_signed_out_detail else R.string.hub_signed_in_detail),
                 icon = FluidIcons.Person,
                 metrics = listOf(
-                    FluidHeroMetric(stringResource(R.string.account_metric_status), stringResource(R.string.account_status_signed_out)),
-                    FluidHeroMetric(stringResource(R.string.account_metric_devices), "—"),
+                    FluidHeroMetric(stringResource(R.string.account_metric_status),
+                        stringResource(if (profile == null) R.string.account_status_signed_out else R.string.hub_signed_in)),
                 ),
-                actionLabel = stringResource(R.string.account_hero_action),
-                onAction = { accountInfo = true },
+                actionLabel = stringResource(if (profile == null) R.string.hub_signin else R.string.hub_profile),
+                onAction = { onOpenAccountPage?.invoke(if (profile == null) Routes.AccountSignIn else Routes.AccountProfile) },
                 modifier = Modifier.testTag("account-hero"),
             )
+        }
+
+        if (accountMessage != null) item { FluidSectionFootnote(accountMessage) }
+        if (onOpenAccountPage != null) item {
+            FluidListGroup(glass = true) {
+                if (profile != null) {
+                    FluidListRow(
+                        title = stringResource(R.string.hub_profile),
+                        subtitle = "",
+                        leading = { PampaAccountAvatar(account) },
+                        onClick = { onOpenAccountPage(Routes.AccountProfile) },
+                    )
+                    FluidListDivider()
+                    HubRow(R.string.hub_devices, icon = FluidIcons.PhoneAndroid) { onOpenAccountPage(Routes.AccountDevices) }
+                    FluidListDivider()
+                    HubRow(R.string.hub_backup, icon = FluidIcons.CloudUpload) { onOpenAccountPage(Routes.AccountBackup) }
+                    FluidListDivider()
+                    HubRow(R.string.hub_activity, icon = FluidIcons.History) { onOpenAccountPage(Routes.AccountActivity) }
+                    FluidListDivider()
+                    HubRow(R.string.hub_apps, icon = FluidIcons.Link) { onOpenAccountPage(Routes.AccountApps) }
+                    FluidListDivider()
+                }
+                HubRow(R.string.hub_security, icon = FluidIcons.Security) { onOpenAccountPage(Routes.AccountSecurity) }
+                FluidListDivider()
+                HubRow(R.string.hub_places, icon = FluidIcons.LocationOn) { onOpenAccountPage(Routes.AccountPlaces) }
+                FluidListDivider()
+                HubRow(R.string.hub_appearance, icon = FluidIcons.Palette) { onOpenAccountPage(Routes.AccountAppearance) }
+            }
         }
 
         // Persone e chat: la voce riepilogativa (Fase 4). Nessuna identità, nessuna chiave.
@@ -218,7 +243,7 @@ fun AccountScreen(
             settings = preferences.toEngineSettings(),
             onSettingsChange = onAppearanceChange,
             brand = PampaBrand,
-            presets = PampaSelectablePresets,
+            presets = selectableAccents,
             glass = true,
             glassPreference = preferences.glassPreference.sanitizedGlassPreference() ?: FluidGlassPreference.Default,
             onGlassPreferenceChange = onGlassPreferenceChange,
@@ -349,15 +374,6 @@ fun AccountScreen(
         }
     }
 
-    if (accountInfo) {
-        FluidAlert(
-            onDismissRequest = { accountInfo = false },
-            title = stringResource(R.string.account_info_title),
-            icon = FluidIcons.Person,
-            message = stringResource(R.string.account_info_message),
-            actions = listOf(FluidAlertAction(stringResource(R.string.action_ok), { accountInfo = false })),
-        )
-    }
 }
 
 /** Il canale come schede di vetro, centrate sotto la riga che lo spiega. */
@@ -392,6 +408,8 @@ private fun themeModeLabel(mode: AppThemeMode): String = stringResource(
 private fun selectedAccentLabel(state: StoreUiState): String =
     if (enumOrDefault(state.preferences.accentSource, AccentSource.PRESET) == AccentSource.DYNAMIC) {
         stringResource(R.string.accent_material_you)
+    } else if (sharedAccentColor.matches(state.preferences.accentPreset)) {
+        stringResource(R.string.hub_shared_accent)
     } else {
         state.preferences.selectedAccentPreset().label
     }
