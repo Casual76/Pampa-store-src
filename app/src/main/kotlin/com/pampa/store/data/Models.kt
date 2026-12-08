@@ -104,6 +104,34 @@ enum class OwnershipFilter(val label: String) {
     UPDATABLE("Aggiornabili"),
 }
 
+/**
+ * L'ordine del catalogo. È solo un modo di guardare la lista: non cambia cosa c'è, quindi non vive
+ * nell'engine dello Store ma nella schermata, e [sortedFor] è puro per poterlo provare.
+ */
+enum class CatalogSort {
+    /** Alfabetico, senza badare alle maiuscole: com'era prima che l'ordine si potesse scegliere. */
+    NAME,
+    /** Prima chi ha un aggiornamento, poi le installate, poi il resto; a parità il nome. */
+    UPDATES,
+    /** Prima le installate (aggiornabili comprese), poi il resto; a parità il nome. */
+    INSTALLED,
+}
+
+fun List<StoreApp>.sortedFor(sort: CatalogSort): List<StoreApp> {
+    val byName = compareBy<StoreApp, String>(String.CASE_INSENSITIVE_ORDER) { it.entry.name }
+    return when (sort) {
+        CatalogSort.NAME -> sortedWith(byName)
+        CatalogSort.UPDATES -> sortedWith(
+            compareByDescending<StoreApp> { it.hasUpdate }
+                .thenByDescending { it.installedVersion != null }
+                .then(byName),
+        )
+        CatalogSort.INSTALLED -> sortedWith(
+            compareByDescending<StoreApp> { it.installedVersion != null }.then(byName),
+        )
+    }
+}
+
 enum class AppThemeMode(val label: String) {
     SYSTEM("Sistema"),
     LIGHT("Chiaro"),
@@ -153,6 +181,13 @@ data class StorePreferences(
     val pureBlack: Boolean = false,
     /** Le vibrazioni dell'engine, tutte. Dalla 1.9.0; accese di serie, com'erano prima dell'interruttore. */
     val hapticsEnabled: Boolean = true,
+    /**
+     * Il cursore della chiarezza del vetro (F8.134 / F10.8c), da `0` (trasparente) a `0,5` (il vetro di serie).
+     * `null` è «di serie» (`FluidGlassPreference.Default`): un'installazione che aggiorna non ha la chiave.
+     */
+    val glassPreference: Float? = null,
+    /** La luce che segue l'inclinazione sul vetro Liquid (4.0). Spenta di serie: accenderla apre l'accelerometro. */
+    val glassMotionLight: Boolean = false,
 )
 
 data class InstallPrerequisites(

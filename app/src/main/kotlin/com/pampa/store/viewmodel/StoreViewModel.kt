@@ -43,6 +43,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
   fun setDefaultChannel(channel: Channel) = engine.updatePreferences { it.copy(defaultChannel = channel.name) }
   fun setStoreUpdateChannel(channel: Channel) = engine.updatePreferences { it.copy(storeUpdateChannel = channel.name) }
   fun setAutoCheckStoreUpdates(enabled: Boolean) = engine.updatePreferences { it.copy(autoCheckStoreUpdates = enabled) }
+  fun setGlassPreference(value: Float) = engine.updatePreferences { it.copy(glassPreference = value) }
+  fun setGlassMotionLight(enabled: Boolean) = engine.updatePreferences { it.copy(glassMotionLight = enabled) }
   fun openInstallSettings() = engine.openInstallSettings()
   fun openNotificationSettings() = engine.openNotificationSettings()
   fun openApp(packageName: String) {
@@ -55,8 +57,13 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
   fun updateAll() {
     engine.updateAll()
   }
+  /** Solo le app scelte con le caselle della scheda Aggiornamenti (lo Store compreso, col suo id). */
+  fun updateSelected(appIds: Set<String>) {
+    engine.updateSelected(appIds)
+  }
   fun installStoreUpdate() = engine.installStoreUpdate()
   fun retryFailed() = engine.retryFailed()
+  fun retryApp(appId: String): Boolean = engine.retryApp(appId)
   fun clearQueue() = engine.clearQueue()
   fun checkStoreUpdateNow() = engine.checkStoreUpdateNow()
   fun clearMessage() = engine.clearMessage()

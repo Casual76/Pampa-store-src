@@ -2,6 +2,7 @@ package com.pampa.store.engine
 
 import android.content.Context
 import com.pampa.store.BuildConfig
+import com.pampa.store.R
 import com.pampa.store.data.AppEntry
 import com.pampa.store.data.BuildVersion
 import com.pampa.store.data.CachedCatalog
@@ -178,6 +179,7 @@ class StoreEngine internal constructor(
             if (parkedInstalls.remove(transferId, pending)) {
               scope.launch { runCatching { persistence.removePendingApkInstall(pending.appId) } }
               setInstallState(pending.appId, DownloadState.Error(transferError(item.failure), "download_failed"))
+              queueSignals.trySend(Unit)
             }
           }
           null, FluidTransferState.Cancelled -> {
@@ -186,6 +188,7 @@ class StoreEngine internal constructor(
               if (_uiState.value.updateQueue.any { it.appId == pending.appId }) {
                 setInstallState(pending.appId, DownloadState.Error("Download annullato.", "download_cancelled"))
               }
+              queueSignals.trySend(Unit)
             }
           }
         }
@@ -369,8 +372,8 @@ class StoreEngine internal constructor(
       .onFailure { error ->
         _uiState.update { state ->
           state.copy(
-            error = if (state.apps.isEmpty()) error.message ?: "Impossibile caricare il catalogo." else null,
-            warning = if (state.apps.isNotEmpty()) "Stai vedendo l’ultimo catalogo disponibile. Tocca per riprovare." else null,
+            error = if (state.apps.isEmpty()) error.message ?: context.getString(R.string.catalog_load_error) else null,
+            warning = if (state.apps.isNotEmpty()) context.getString(R.string.catalog_offline_warning) else null,
             isUsingCache = state.apps.isNotEmpty(),
           )
         }
@@ -388,6 +391,9 @@ class StoreEngine internal constructor(
             ?: state.apps.firstOrNull { it.entry.id == app.entry.id }?.downloadState
             ?: DownloadState.Idle
           app.copy(downloadState = download)
+        },
+        selectedCategory = state.selectedCategory?.takeIf { selected ->
+          resolved.any { it.entry.category == selected }
         },
         storeReleases = catalog.storeReleases,
         isUsingCache = usingCache,
@@ -522,14 +528,21 @@ class StoreEngine internal constructor(
    * Accoda tutto quello che e' aggiornabile. Lo Store va per ultimo di proposito: installare se
    * stessi termina il processo, e qualunque cosa fosse ancora in coda dietro non partirebbe mai.
    */
-  fun updateAll(): Int {
+  fun updateAll(): Int = updateSelected(selection = null)
+
+  /**
+   * Aggiorna solo le app scelte nella scheda Aggiornamenti ([selection] sono gli id, [STORE_APP_ID]
+   * compreso per lo Store stesso); `null` vuol dire tutte, cioè [updateAll]. Le regole sono quelle di
+   * sempre: il canale da cui l'app è installata, una alla volta nella coda.
+   */
+  fun updateSelected(selection: Set<String>?): Int {
     val state = _uiState.value
-    val apps = state.updatableApps.mapNotNull { app ->
+    val apps = state.updatableApps.filter { selection == null || it.entry.id in selection }.mapNotNull { app ->
       val channel = app.installedChannel ?: return@mapNotNull null
       val version = app.entry.versionFor(channel) ?: return@mapNotNull null
       QueueEntry(appId = app.entry.id, name = app.entry.name, channel = channel, targetVersion = version.version)
     }
-    val store = state.storeUpdate?.let { update ->
+    val store = state.storeUpdate?.takeIf { selection == null || STORE_APP_ID in selection }?.let { update ->
       QueueEntry(appId = STORE_APP_ID, name = STORE_APP_NAME, channel = enumOrDefault(state.preferences.storeUpdateChannel, Channel.STABLE), targetVersion = update.version.version)
     }
     val all = apps + listOfNotNull(store)
@@ -555,6 +568,29 @@ class StoreEngine internal constructor(
     queueSignals.trySend(Unit)
   }
 
+  /**
+   * Riprova una singola voce fallita della coda mantenendo esattamente canale e `explicitVersion`
+   * (es. una release scelta dalla cronologia). Ritorna `true` se esisteva una voce fallita per [appId].
+   */
+  fun retryApp(appId: String): Boolean {
+    var retried = false
+    _uiState.update { state ->
+      val hasFailed = state.updateQueue.any { it.appId == appId && it.isFailed }
+      if (!hasFailed) return@update state
+      retried = true
+      state.copy(
+        updateQueue = state.updateQueue.map { entry ->
+          if (entry.appId == appId && entry.isFailed) entry.copy(state = DownloadState.Queued, started = false) else entry
+        },
+        apps = state.apps.map { app ->
+          if (app.entry.id == appId) app.copy(downloadState = DownloadState.Queued) else app
+        },
+      )
+    }
+    if (retried) queueSignals.trySend(Unit)
+    return retried
+  }
+
   fun clearQueue() {
     val dropped = _uiState.value.updateQueue.filterNot(QueueEntry::isRunning).map(QueueEntry::appId).toSet()
     if (dropped.isEmpty()) return
@@ -571,6 +607,7 @@ class StoreEngine internal constructor(
       scope.launch { runCatching { persistence.removePendingApkInstall(pending.appId) } }
     }
     dropped.forEach { readyInstalls.remove(it) }
+    queueSignals.trySend(Unit)
   }
 
   private fun enqueueAll(candidates: List<QueueEntry>) {
@@ -611,7 +648,17 @@ class StoreEngine internal constructor(
   private fun takeNextQueueEntry(): QueueEntry? {
     while (true) {
       val state = _uiState.value
-      val next = state.updateQueue.firstOrNull(QueueEntry::isWaiting) ?: return null
+      // Precedenza assoluta alle altre app rispetto all'auto-aggiornamento dello Store:
+      // installare se stessi termina il processo, quindi lo Store parte solo quando non ci sono
+      // altre app in attesa, in corso o sospese (Paused/Waiting) nella coda.
+      val appNext = state.updateQueue.firstOrNull { it.isWaiting && it.appId != STORE_APP_ID }
+      val otherAppsPending = state.updateQueue.any { it.appId != STORE_APP_ID && !it.isFinished } ||
+        parkedInstalls.values.any { it.appId != STORE_APP_ID }
+      val next = appNext ?: if (!otherAppsPending) {
+        state.updateQueue.firstOrNull { it.isWaiting && it.appId == STORE_APP_ID }
+      } else {
+        null
+      } ?: return null
       val started = next.copy(started = true)
       val updated = state.copy(updateQueue = state.updateQueue.map { if (it === next) started else it })
       if (_uiState.compareAndSet(state, updated)) return started

@@ -3,6 +3,7 @@ package com.pampa.store.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -43,6 +44,8 @@ class StorePersistence(private val context: Context) {
             autoCheckStoreUpdates = values[Keys.autoCheckStoreUpdates] ?: true,
             pureBlack = values[Keys.pureBlack] ?: false,
             hapticsEnabled = values[Keys.hapticsEnabled] ?: true,
+            glassPreference = values[Keys.glassPreference]?.takeIf(Float::isFinite),
+            glassMotionLight = values[Keys.glassMotionLight] ?: false,
         )
     }
 
@@ -58,6 +61,11 @@ class StorePersistence(private val context: Context) {
             values[Keys.autoCheckStoreUpdates] = updated.autoCheckStoreUpdates
             values[Keys.pureBlack] = updated.pureBlack
             values[Keys.hapticsEnabled] = updated.hapticsEnabled
+            // Nessuna chiave è «di serie»: così chi non ha mai toccato il cursore segue il valore dell'engine
+            // anche quando l'engine lo cambierà.
+            val glass = updated.glassPreference?.takeIf(Float::isFinite)
+            if (glass == null) values.remove(Keys.glassPreference) else values[Keys.glassPreference] = glass
+            values[Keys.glassMotionLight] = updated.glassMotionLight
         }
     }
 
@@ -133,6 +141,8 @@ class StorePersistence(private val context: Context) {
         val autoCheckStoreUpdates = booleanPreferencesKey("auto_check_store_updates")
         val pureBlack = booleanPreferencesKey("pure_black")
         val hapticsEnabled = booleanPreferencesKey("haptics_enabled")
+        val glassPreference = floatPreferencesKey("glass_preference")
+        val glassMotionLight = booleanPreferencesKey("glass_motion_light")
         val catalogJson = stringPreferencesKey("catalog_json")
         val catalogSavedAt = longPreferencesKey("catalog_saved_at")
         val announcedVersions = stringPreferencesKey("announced_versions")

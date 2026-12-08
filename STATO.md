@@ -1,9 +1,9 @@
 # Pampa Store Android — Stato Operativo Migrazione R35 & Hub Account
 
-- **Ultimo aggiornamento:** 2026-12-07
+- **Ultimo aggiornamento:** 2026-12-08
 - **Branch corrente:** `t3/pampa-store-engine-r35-hub` (base `origin/master` @ `b5a6bc6`)
 - **Submodule `engine/`:** aggiornato al commit R35 **`5616b73c29e1872aaee6a30436ce9ab4d1bf52db`** (`origin/t3/liquid-glass-engine`, `4.0.0-dev`)
-- **Stato corrente:** **Fase 1 completata e verificata — avvio Fase 2 (Salto Estetico UI 4.0 R35)**
+- **Stato corrente:** **Fase 2 completata e verificata — avvio Fase 3 (Hub Pampa Account)**
 
 ---
 
@@ -14,8 +14,8 @@
 | Audit | Ispezione `:app`, aggiornamento `engine/` a R35, lettura docs/CHANGELOG/schede, redazione `PIANO.md` e `STATO.md` | **Completata** | Decisioni D1–D7 confermate da Alessio |
 | Fase 0 | Fondamenta build Linux/Gradle, `.gitattributes`, `engine.properties`, nuovi moduli R35, `PampaStoreApplication`, fix `MainActivity` | **Completata** | `pampa-store-f0-lint-green` (`assembleDebug`+`testDebugUnitTest`+`lintDebug` 0 errori) + review GPT-6.2 Sol xhigh + `pampa-store-f0-final` (`testDebugUnitTest`+`lintDebug` verde, 0 errori, `SECRET_HITS=0`) |
 | Fase 1 | Store Core 2.0: `engine-transfer`, SHA-256 APK, `engine-notify`, fix versioning beta, `ToolCard` Aria `store/app` | **Completata** | Impl GPT-6.2 Sol xhigh + review Claude Primary xhigh (B1, A1–A2, M1–M6, Bassi tutti risolti) + `pampa-store-f1-review-fixes-4` (`assembleDebug` + 86/86 test + `lintDebug` 0 errori, `SECRET_HITS=0`) |
-| Fase 2 | Salto Estetico UI 4.0 R35 (`FluidIcons`, toolbar dichiarata, `FluidExpandableSearch`, `FluidDropletActionButton`, `FluidGlassTabs`, `FluidSelect`, `FluidCheckbox`, `FluidSweep`) | **In corso** | Avviata |
-| Fase 3 | Hub Pampa Account (`engine-account-host`, passkey PRF, Google, custodia, QR transfer, `AppearanceStore`, `PlacesStore`/`PlacesConsent`, `StoreBackupJob`) | In attesa | — |
+| Fase 2 | Salto Estetico UI 4.0 R35 (`FluidIcons`, toolbar dichiarata, `FluidExpandableSearch`, `FluidDropletActionButton`, `FluidGlassTabs`, `FluidSelect`, `FluidCheckbox`, `FluidSweep`) | **Completata** | Impl Claude Primary xhigh + review GPT-6.2 Sol xhigh (3 Alti, 7 Medi, 1 Basso tutti risolti) + `pampa-store-f2-review-fixes-5` (`assembleDebug` + `compileDebugAndroidTestKotlin` + 117/117 test + `lintDebug` 0 errori, `SECRET_HITS=0`) |
+| Fase 3 | Hub Pampa Account (`engine-account-host`, passkey PRF, Google, custodia, QR transfer, `AppearanceStore`, `PlacesStore`/`PlacesConsent`, `StoreBackupJob`) | **In corso** | Avviata |
 | Fase 4 | Hub Persone, Rubrica, Chat (`PeopleChatMethods` M-20, `PeopleGroups` M-26 con `groups = false`, `PeopleChatSeals` M-41) e `engine-push-fcm` | In attesa | `ST-01` (`attachSeals`) confermato per R36; procedere puliti senza wrapper temporanei |
 | Fase 5 | Coordinamento `Fluid engine v4` / `Pampa Mail`, hardening sicurezza IPC/R8, accessibilità 200%/RTL/chiaro-scuro | In attesa | — |
 | Fase 6 | Verifica su dispositivo reale Tab S9 (`R52X50DKRBW`) via PC locale (`GPT-6.2 Sol xhigh`) + video README | In attesa | Richiede prenotazione Tab S9 dal thread `Fluid engine v4` |

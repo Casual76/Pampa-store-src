@@ -10,7 +10,7 @@ internal sealed interface StoreDestination {
         Home("home"),
         Catalog("catalog"),
         Updates(StoreNotifications.RouteUpdates),
-        More("more"),
+        Account("account"),
     }
 
     data class App(val packageName: String) : StoreDestination
@@ -50,7 +50,17 @@ internal object StoreDeepLinks {
         }
     }.build()
 
-    private fun tab(route: String?) = StoreDestination.Tab.entries.firstOrNull { it.route == route }
+    /**
+     * La scheda di una rotta. `more` è la scheda «Altro» fino alla 1.9.x: un collegamento salvato (o un'app
+     * Pampa che non si è ancora aggiornata) arriva ad «Account», che ne ha preso il posto. Le sezioni
+     * dell'Hub Account (accesso, Google, dispositivi, aspetto e luoghi comuni) aprono la stessa scheda,
+     * pronta a scendere alla sezione quando l'Hub arriverà (Fase 3).
+     */
+    private fun tab(route: String?): StoreDestination.Tab? =
+        StoreDestination.Tab.entries.firstOrNull { it.route == route }
+            ?: StoreDestination.Tab.Account.takeIf { route in accountAliases }
+
+    private val accountAliases = setOf("more", "signin", "google", "devices", "appearance", "places")
 
     private fun app(packageName: String?): StoreDestination.App? =
         packageName?.takeIf { it.length <= 255 && packagePattern.matches(it) }?.let(StoreDestination::App)

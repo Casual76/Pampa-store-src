@@ -9,8 +9,10 @@ import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.FluidAccentChoice
 import dev.antigravity.fluidengine.ui.fluid.FluidAppearance
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassPreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -117,5 +119,57 @@ class AppearanceMappingTest {
         assertEquals(AccentPresetId.entries.size - 1, PampaSelectablePresets.size)
         assertFalse(PampaSelectablePresets.any { it.name == PampaBrand.name })
         assertEquals(AccentPresetId.NEBULA_76.storageName, PampaBrand.name)
+    }
+
+    // --- Aspetto 4.0: il cursore del vetro e la luce in movimento ---
+
+    @Test
+    fun anUpdatedInstallHasTheEngineGlassAndNoMotionLight() {
+        val prefs = StorePreferences()
+        assertNull("nessuna chiave è «di serie»", prefs.glassPreference)
+        assertNull(prefs.toEngineSettings().glassPreference)
+        assertFalse("la luce in movimento è spenta di serie", prefs.glassMotionLight)
+    }
+
+    @Test
+    fun theGlassSliderRoundTripsThroughTheEngineSettings() {
+        for (value in listOf(FluidGlassPreference.Transparent, 0.12f, 0.3f, FluidGlassPreference.Default)) {
+            val saved = StorePreferences(glassPreference = value)
+            assertEquals(value, saved.toEngineSettings().glassPreference!!, 0f)
+            assertEquals(saved, saved.withEngineSettings(saved.toEngineSettings()))
+        }
+    }
+
+    @Test
+    fun theSectionWritingTheSliderReachesThePreferences() {
+        val saved = StorePreferences()
+        val after = saved.withEngineSettings(saved.toEngineSettings().copy(glassPreference = 0.2f))
+        assertEquals(0.2f, after.glassPreference!!, 0f)
+        // Il resto non si tocca.
+        assertEquals(saved.copy(glassPreference = 0.2f), after)
+    }
+
+    @Test
+    fun anOutOfRangeOrBrokenGlassValueReadsAsTheDefault() {
+        // F10.8c: oltre «di serie» (la metà colorata di prima) si legge di serie, e un valore rotto non rompe il cursore.
+        assertEquals(FluidGlassPreference.Default, StorePreferences(glassPreference = 0.9f).toEngineSettings().glassPreference!!, 0f)
+        assertEquals(FluidGlassPreference.Transparent, StorePreferences(glassPreference = -1f).toEngineSettings().glassPreference!!, 0f)
+        assertNull(StorePreferences(glassPreference = Float.NaN).toEngineSettings().glassPreference)
+    }
+
+    @Test
+    fun theMotionLightIsNotAnEngineSettingAndSurvivesTheSection() {
+        val saved = StorePreferences(glassMotionLight = true)
+        // La sezione riscrive le impostazioni dell'engine intere: la luce, che non ne fa parte, resta com'era.
+        val after = saved.withEngineSettings(FluidAppearance.withThemeMode(saved.toEngineSettings(), ThemeMode.DARK))
+        assertTrue(after.glassMotionLight)
+        assertEquals(AppThemeMode.DARK.name, after.themeMode)
+    }
+
+    @Test
+    fun sanitizingKeepsTheSliderCourse() {
+        assertNull((null as Float?).sanitizedGlassPreference())
+        assertNull(Float.POSITIVE_INFINITY.sanitizedGlassPreference())
+        assertEquals(0.25f, 0.25f.sanitizedGlassPreference()!!, 0f)
     }
 }

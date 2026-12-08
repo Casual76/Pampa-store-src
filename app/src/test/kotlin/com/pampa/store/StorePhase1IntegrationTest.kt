@@ -467,6 +467,142 @@ class StorePhase1IntegrationTest {
         assertTrue(openActivity.flags and ActivityInfo.FLAG_NO_HISTORY != 0)
     }
 
+    @Test
+    @Config(sdk = [32])
+    fun storeSelfUpdateWaitsBehindPausedAppAndResetsDisappearedCategory() = runBlocking<Unit> {
+        allowApkInstallation()
+        val bigPayload = ByteArray(2 * 1024 * 1024) { (it % 197).toByte() }
+        val storePayload = "store-apk".toByteArray()
+        val appA = fixtureApp("alpha", sizeBytes = bigPayload.size.toLong(), sha256 = hash(bigPayload))
+            .copy(category = "Utility")
+        val storeVer = VersionInfo(
+            version = "99.0.0",
+            releaseTag = "v99.0.0",
+            apkAsset = "store.apk",
+            sizeBytes = storePayload.size.toLong(),
+            sha256 = hash(storePayload),
+        )
+        // Indice con storeReleases + appA
+        val index = StoreIndexManifest(
+            apps = listOf(com.pampa.store.data.StoreIndexEntry(id = appA.id, repoOwner = "Casual76", repoName = "Alpha")),
+            storeReleases = StoreReleaseChannels(stable = storeVer),
+        )
+        var appFetchCount = 0
+        val records = InMemoryFluidTransferStore()
+        val transfers = FluidTransfers(
+            store = records,
+            config = dev.antigravity.fluidengine.transfer.FluidTransferConfig(maxAutoRetries = 0, progressIntervalMillis = 20L),
+            conditions = { FluidConditions() },
+            conditionChanges = null,
+        )
+        val catalog = CatalogClient(httpClient = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { request ->
+            if (request.url.toString().contains("Pampa-store")) {
+                respond(Json.encodeToString(index))
+            } else {
+                appFetchCount += 1
+                val entry = if (appFetchCount == 1) appA else appA.copy(category = "Strumenti")
+                respond(Json.encodeToString(com.pampa.store.data.AppManifest(entry)))
+            }
+        }))
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val installedOrder = mutableListOf<String>()
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                    "/alpha" -> rangeServer(bigPayload).dispatch(request)
+                    "/store" -> MockResponse().setBody(Buffer().write(storePayload))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            server.start()
+            val engine = com.pampa.store.engine.StoreEngine(
+                context = app,
+                transfers = transfers,
+                catalogClient = catalog,
+                scope = scope,
+                releaseUrl = { _, version ->
+                    if (version.version == "99.0.0") server.url("/store").toString()
+                    else server.url("/alpha").toString()
+                },
+                installApk = { _, pkg ->
+                    flow {
+                        installedOrder += pkg
+                        emit(InstallEvent.Success)
+                    }
+                },
+            )
+            try {
+                withTimeout(10_000) { engine.uiState.first { !it.isLoading && !it.isRefreshing && it.storeUpdate != null } }
+                // 1) Verifica azzeramento categoria scomparsa dopo refresh
+                engine.setCategory("Utility")
+                assertEquals("Utility", engine.uiState.value.selectedCategory)
+                engine.refreshCatalog(initial = false)
+                withTimeout(10_000) {
+                    engine.uiState.first { !it.isRefreshing && it.apps.first().entry.category == "Strumenti" }
+                }
+                assertEquals(null, engine.uiState.value.selectedCategory)
+
+                // 2) Accoda appA + Store: metti in pausa appA e verifica che lo Store NON parta prima di appA!
+                engine.installApp(appA.id, Channel.STABLE)
+                engine.installStoreUpdate()
+                val reqA = withTimeout(10_000) {
+                    transfers.items.first { records.load().any { r -> r.request.tag == appA.id } }
+                    records.load().single { it.request.tag == appA.id }.request
+                }
+                val run1 = async { transfers.runQueue() }
+                withTimeout(10_000) {
+                    engine.uiState.first { st ->
+                        val s = st.updateQueue.firstOrNull { it.appId == appA.id }?.state
+                        s is DownloadState.Downloading && s.downloaded > 0
+                    }
+                }
+                engine.pauseTransfer(reqA.id)
+                withTimeout(10_000) {
+                    engine.uiState.first { st ->
+                        st.updateQueue.firstOrNull { it.appId == appA.id }?.state is DownloadState.Paused
+                    }
+                }
+                run1.await()
+                // Lo Store deve restare in coda (non ancora scaricato né installato) mentre appA è in pausa!
+                assertFalse(records.load().any { it.request.tag == STORE_APP_ID })
+                assertTrue(installedOrder.isEmpty())
+
+                // Riprende appA → si installa appA, poi parte e si installa lo Store per ultimo!
+                shadowOf(app.packageManager).setPackageArchiveInfo(reqA.file.absolutePath, android.content.pm.PackageInfo().apply {
+                    packageName = appA.packageName
+                    versionName = appA.stable!!.version
+                })
+                engine.resumeTransfer(reqA.id)
+                transfers.settle()
+                transfers.runQueue()
+                withTimeout(10_000) {
+                    engine.uiState.first { st ->
+                        st.updateQueue.firstOrNull { it.appId == appA.id }?.state is DownloadState.Installed
+                    }
+                }
+                val reqStore = withTimeout(10_000) {
+                    transfers.items.first { records.load().any { r -> r.request.tag == STORE_APP_ID } }
+                    records.load().single { it.request.tag == STORE_APP_ID }.request
+                }
+                shadowOf(app.packageManager).setPackageArchiveInfo(reqStore.file.absolutePath, android.content.pm.PackageInfo().apply {
+                    packageName = app.packageName
+                    versionName = storeVer.version
+                })
+                transfers.runQueue()
+                withTimeout(10_000) {
+                    engine.uiState.first { st ->
+                        st.updateQueue.firstOrNull { it.appId == STORE_APP_ID }?.state is DownloadState.Installed
+                    }
+                }
+                assertEquals(listOf(appA.packageName, app.packageName), installedOrder)
+            } finally {
+                scope.cancel()
+                catalog.close()
+                transfers.close()
+            }
+        }
+    }
+
     private fun allowApkInstallation() {
         shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
     }

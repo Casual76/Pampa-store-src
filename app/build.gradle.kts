@@ -104,6 +104,9 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // Le prove Robolectric della UI disegnano il vetro vero (GraphicsMode.NATIVE): 512 MB, il tetto di
+        // serie di Gradle, non bastano a tenere le schermate di vetro di una suite intera.
+        unitTests.all { it.maxHeapSize = "2048m" }
         animationsDisabled = true
     }
 

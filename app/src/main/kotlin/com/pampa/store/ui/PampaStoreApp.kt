@@ -6,24 +6,22 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
@@ -33,31 +31,52 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.pampa.store.R
 import com.pampa.store.StoreDestination
 import com.pampa.store.data.StoreEvent
 import com.pampa.store.data.StoreEventTone
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.viewmodel.StoreViewModel
+import dev.antigravity.fluidengine.foundation.transfer.FluidTransferControls
+import dev.antigravity.fluidengine.foundation.transfer.FluidTransferOverview
+import dev.antigravity.fluidengine.notify.FluidNotify
+import dev.antigravity.fluidengine.qr.ProvideFluidQr
 import dev.antigravity.fluidengine.ui.fluid.FluidChromeController
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBar
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicyProvider
 import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHealthPage
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationSettingsPage
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScrollToTopBus
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectHost
+import dev.antigravity.fluidengine.ui.fluid.FluidSweepHost
+import dev.antigravity.fluidengine.ui.fluid.FluidTabBadge
 import dev.antigravity.fluidengine.ui.fluid.FluidTabItem
-import dev.antigravity.fluidengine.ui.fluid.FluidTabRail
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.ProvideFluidChrome
+import dev.antigravity.fluidengine.ui.fluid.activity.FluidActivityHost
+import dev.antigravity.fluidengine.ui.fluid.activity.FluidActivityHostState
+import dev.antigravity.fluidengine.ui.fluid.activity.rememberFluidActivityHostState
+import dev.antigravity.fluidengine.ui.fluid.fluidChromePages
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassModalObscured
+import dev.antigravity.fluidengine.ui.fluid.icons.Apps
+import dev.antigravity.fluidengine.ui.fluid.icons.Download
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Home
+import dev.antigravity.fluidengine.ui.fluid.icons.Person
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidChromeController
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidFloatingTabBarScrollConnection
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidNotificationHostState
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.antigravity.fluidengine.ui.fluid.transfer.FluidTransferActivity
+import dev.antigravity.fluidengine.ui.fluid.transfer.FluidTransfersPage
 import dev.antigravity.fluidengine.ui.fluidphysics.FluidMorphMenuHost
 import dev.antigravity.fluidengine.ui.fluidphysics.LocalFluidMorphMenuState
 import dev.antigravity.fluidengine.ui.fluidphysics.rememberFluidMorphMenuState
@@ -69,27 +88,60 @@ import dev.antigravity.fluidengine.ui.page.rememberFluidPageHostState
 import dev.antigravity.fluidengine.ui.theme.FluidScreenSurface
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 
-private object Routes {
+internal object Routes {
     val Home = StoreDestination.Tab.Home.route
     val Catalog = StoreDestination.Tab.Catalog.route
     val Updates = StoreDestination.Tab.Updates.route
-    val More = StoreDestination.Tab.More.route
+    val Account = StoreDestination.Tab.Account.route
     const val Detail = "detail/{appId}"
+    const val Transfers = "transfers"
+    const val Notifications = "notifications"
+    const val NotificationHealth = "notifications/health"
     fun detail(appId: String) = "detail/${Uri.encode(appId)}"
 }
 
-private val topLevelItems = listOf(
-    FluidTabItem(Routes.Home, "Home", Icons.Rounded.Home),
-    FluidTabItem(Routes.Catalog, "Catalogo", Icons.Rounded.Apps),
-    FluidTabItem(Routes.Updates, "Aggiornamenti", Icons.Rounded.Download),
-    FluidTabItem(Routes.More, "Altro", Icons.Rounded.Tune),
-)
-
-private val topLevelRouteOrder = topLevelItems.map(FluidTabItem::route)
+/** Le quattro schede, nell'ordine della pillola: Home, Catalogo, Aggiornamenti, Account (D1). */
+internal val topLevelRouteOrder = listOf(Routes.Home, Routes.Catalog, Routes.Updates, Routes.Account)
 
 private fun topLevelRouteFor(route: String): String? = topLevelRouteOrder.firstOrNull { it == route }
+
+/** Le schede con le parole della lingua e il segno sugli aggiornamenti in attesa. */
+@Composable
+internal fun storeTabItems(pendingUpdates: Int): List<FluidTabItem> {
+    val home = stringResource(R.string.tab_home)
+    val catalog = stringResource(R.string.tab_catalog)
+    val updates = stringResource(R.string.tab_updates)
+    val account = stringResource(R.string.tab_account)
+    val badgeDescription = if (pendingUpdates > 0) {
+        pluralStringResource(R.plurals.badge_updates_ready, pendingUpdates, pendingUpdates)
+    } else {
+        null
+    }
+    return remember(home, catalog, updates, account, pendingUpdates, badgeDescription) {
+        listOf(
+            FluidTabItem(Routes.Home, home, FluidIcons.Home, filledIcon = FluidIcons.Filled.Home),
+            FluidTabItem(Routes.Catalog, catalog, FluidIcons.Apps, filledIcon = FluidIcons.Filled.Apps),
+            FluidTabItem(
+                Routes.Updates,
+                updates,
+                FluidIcons.Download,
+                badge = if (pendingUpdates > 0) {
+                    FluidTabBadge(count = pendingUpdates, contentDescription = badgeDescription)
+                } else {
+                    null
+                },
+                filledIcon = FluidIcons.Filled.Download,
+            ),
+            FluidTabItem(Routes.Account, account, FluidIcons.Person, filledIcon = FluidIcons.Filled.Person),
+        )
+    }
+}
+
+/** Gli aggiornamenti in attesa, il segno sulla scheda: le app più lo Store stesso. */
+internal val StoreUiState.pendingUpdates: Int get() = updateCount + if (storeUpdate != null) 1 else 0
 
 internal suspend fun Flow<StoreUiState>.awaitCatalogAppId(packageName: String): String? {
     val state = first { state ->
@@ -100,8 +152,9 @@ internal suspend fun Flow<StoreUiState>.awaitCatalogAppId(packageName: String): 
 
 /**
  * Di quanto si sposta chi passa da una scheda all'altra, nell'ordine della barra: positivo se
- * [toRoute] sta dopo [fromRoute], negativo se sta prima, zero se non sono due schede (il dettaglio
- * non è una scheda, e un passo laterale verso di lui direbbe «sei tornato» mentre si va avanti).
+ * [toRoute] sta dopo [fromRoute], negativo se sta prima, zero se non sono due schede (il dettaglio, i
+ * trasferimenti e le notifiche non sono schede, e un passo laterale verso di loro direbbe «sei
+ * tornato» mentre si va avanti).
  *
  * È il `peer` di `FluidNavHost`: due schede fanno il passo laterale, nel verso che la barra implica;
  * tutto il resto è una pagina che si apre da destra e si chiude sotto il dito.
@@ -112,14 +165,15 @@ internal fun tabStep(fromRoute: String?, toRoute: String?): Int {
     return if (from < 0 || to < 0) 0 else (to - from).coerceIn(-1, 1)
 }
 
-private fun String?.isDetailRoute(): Boolean = this == Routes.Detail
+/** Una pagina spinta da destra (dettaglio, trasferimenti, notifiche): la pillola delle schede le esce di sotto. */
+internal fun String?.hidesTabBar(): Boolean = this != null && topLevelRouteFor(this) == null
 
 /**
  * Passa a un'altra scheda.
  *
  * Com'era con `NavHost`: la pila resta `[Home, scheda]`, e il back da una scheda torna a Home prima
- * di uscire. Si risale fino alla radice (che qui è Home e non esce mai dalla pila, quindi le schede
- * non si accumulano) e si salva lo stato di quelle lasciate, così tornandoci la lista è dov'era.
+ * di uscire. Si risale fino alla radice e si salva lo stato di quelle lasciate, così tornandoci la
+ * lista è dov'era.
  */
 private fun NavHostController.selectTab(route: String) {
     navigate(route) {
@@ -129,10 +183,7 @@ private fun NavHostController.selectTab(route: String) {
     }
 }
 
-internal val LocalStoreHorizontalPadding = staticCompositionLocalOf { 20.dp }
-
-/** Vero se la pagina sta accanto al rail del tablet e non sopra la barra del telefono. */
-internal val LocalStoreUsesRail = staticCompositionLocalOf { false }
+private fun NavHostController.push(route: String) = navigate(route) { launchSingleTop = true }
 
 @Composable
 internal fun PampaStoreApp(
@@ -141,136 +192,184 @@ internal fun PampaStoreApp(
     onRouteConsumed: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val transferItems by viewModel.transfers.items.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     PampaTheme(preferences = state.preferences) {
-        FluidMotionPolicyProvider {
-            FluidScreenSurface(modifier = Modifier.fillMaxSize()) {
-                val navController = rememberNavController()
-                val pages = rememberFluidPageHostState()
-                val backStackEntry by navController.currentBackStackEntryAsState()
-                val route = backStackEntry?.destination?.route
+        // Il QR del foglio di condivisione (engine-qr), pronto per l'account e le persone (Fasi 3 e 4).
+        ProvideFluidQr {
+            FluidMotionPolicyProvider {
+                FluidScreenSurface(modifier = Modifier.fillMaxSize()) {
+                    val navController = rememberNavController()
+                    val pages = rememberFluidPageHostState()
+                    val backStackEntry by navController.currentBackStackEntryAsState()
+                    val route = backStackEntry?.destination?.route
+                    val openApp: (String) -> Unit = { navController.push(Routes.detail(it)) }
+                    val openTransfers: () -> Unit = { navController.push(Routes.Transfers) }
+                    val openAccount: () -> Unit = { navController.selectTab(Routes.Account) }
 
-                LaunchedEffect(pendingRoute) {
-                    when (val target = pendingRoute ?: return@LaunchedEffect) {
-                        is StoreDestination.Tab -> navController.selectTab(target.route)
-                        is StoreDestination.App -> {
-                            val appId = viewModel.uiState.awaitCatalogAppId(target.packageName)
-                            navController.selectTab(Routes.Catalog)
-                            if (appId != null) {
-                                navController.navigate(Routes.detail(appId)) { launchSingleTop = true }
+                    LaunchedEffect(pendingRoute) {
+                        when (val target = pendingRoute ?: return@LaunchedEffect) {
+                            is StoreDestination.Tab -> navController.selectTab(target.route)
+                            is StoreDestination.App -> {
+                                val appId = viewModel.uiState.awaitCatalogAppId(target.packageName)
+                                navController.selectTab(Routes.Catalog)
+                                if (appId != null) navController.push(Routes.detail(appId))
                             }
+                        }
+                        onRouteConsumed()
+                    }
+
+                    // Fra due schede la pagina fa il passo laterale nel verso della barra.
+                    val peer = remember {
+                        FluidPeerMove<NavBackStackEntry> { from, to ->
+                            tabStep(from.destination.route, to.destination.route)
                         }
                     }
-                    onRouteConsumed()
-                }
 
-                // Fra due schede la pagina fa il passo laterale nel verso della barra.
-                val peer = remember {
-                    FluidPeerMove<NavBackStackEntry> { from, to ->
-                        tabStep(from.destination.route, to.destination.route)
-                    }
-                }
-
-                PampaNavigationSuite(
-                    currentRoute = route,
-                    pages = pages,
-                    events = viewModel.events,
-                    onSelect = navController::selectTab,
-                ) { shell ->
-                    FluidNavHost(
-                        navController = navController,
-                        startDestination = Routes.Home,
-                        modifier = Modifier.fillMaxSize(),
-                        peer = peer,
-                        state = pages,
-                    ) {
-                        composable(Routes.Home) {
-                            TabPage(shell) {
-                                HomeScreen(
-                                    state = state,
-                                    onRefresh = viewModel::refreshCatalog,
-                                    onOpenApp = { navController.navigate(Routes.detail(it)) },
-                                    onOpenCatalog = { navController.navigate(Routes.Catalog) },
-                                    onShowUpdates = { navController.navigate(Routes.Updates) },
-                                    onLaunchApp = viewModel::openApp,
-                                )
+                    PampaNavigationSuite(
+                        currentRoute = route,
+                        pages = pages,
+                        events = viewModel.events,
+                        pendingUpdates = state.pendingUpdates,
+                        transferOverview = viewModel.transfers.overview,
+                        transferControls = viewModel.transfers,
+                        onOpenTransfers = openTransfers,
+                        onSelect = navController::selectTab,
+                    ) { shell ->
+                        FluidNavHost(
+                            navController = navController,
+                            startDestination = Routes.Home,
+                            modifier = Modifier.fillMaxSize(),
+                            peer = peer,
+                            state = pages,
+                        ) {
+                            composable(Routes.Home) {
+                                TabPage(shell) {
+                                    HomeScreen(
+                                        state = state,
+                                        onRefresh = viewModel::refreshCatalog,
+                                        onOpenApp = openApp,
+                                        onOpenCatalog = { navController.selectTab(Routes.Catalog) },
+                                        onShowUpdates = { navController.selectTab(Routes.Updates) },
+                                        onLaunchApp = viewModel::openApp,
+                                        onOpenAccount = openAccount,
+                                        onOpenTransfers = openTransfers,
+                                    )
+                                }
                             }
-                        }
-                        composable(Routes.Catalog) {
-                            TabPage(shell) {
-                                CatalogScreen(
-                                    state = state,
-                                    onRefresh = viewModel::refreshCatalog,
-                                    onSearch = viewModel::setSearchQuery,
-                                    onCategory = viewModel::setCategory,
-                                    onOwnership = viewModel::setOwnershipFilter,
-                                    onOpenApp = { navController.navigate(Routes.detail(it)) },
-                                    onLaunchApp = viewModel::openApp,
-                                )
+                            composable(Routes.Catalog) {
+                                TabPage(shell) {
+                                    CatalogScreen(
+                                        state = state,
+                                        onRefresh = viewModel::refreshCatalog,
+                                        onSearch = viewModel::setSearchQuery,
+                                        onCategory = viewModel::setCategory,
+                                        onOwnership = viewModel::setOwnershipFilter,
+                                        onOpenApp = openApp,
+                                        onLaunchApp = viewModel::openApp,
+                                        onOpenAccount = openAccount,
+                                    )
+                                }
                             }
-                        }
-                        composable(Routes.Updates) {
-                            TabPage(shell) {
-                                UpdatesScreen(
-                                    state = state,
-                                    onRefresh = viewModel::refreshCatalog,
-                                    onUpdateAll = viewModel::updateAll,
-                                    onUpdateOne = viewModel::updateOne,
-                                    onInstallStoreUpdate = viewModel::installStoreUpdate,
-                                    onRetryFailed = viewModel::retryFailed,
-                                    onClearQueue = viewModel::clearQueue,
-                                    onOpenApp = { navController.navigate(Routes.detail(it)) },
-                                    onOpenCatalog = { navController.navigate(Routes.Catalog) },
-                                    onOpenInstallSettings = viewModel::openInstallSettings,
-                                    onPauseTransfer = viewModel::pauseTransfer,
-                                    onResumeTransfer = viewModel::resumeTransfer,
-                                    onForceTransfer = viewModel::forceTransfer,
-                                    onCancelTransfer = viewModel::cancelTransfer,
-                                )
+                            composable(Routes.Updates) {
+                                TabPage(shell) {
+                                    UpdatesScreen(
+                                        state = state,
+                                        onRefresh = viewModel::refreshCatalog,
+                                        onUpdateAll = viewModel::updateAll,
+                                        onUpdateOne = viewModel::updateOne,
+                                        onInstallStoreUpdate = viewModel::installStoreUpdate,
+                                        onRetryFailed = viewModel::retryFailed,
+                                        onClearQueue = viewModel::clearQueue,
+                                        onOpenApp = openApp,
+                                        onOpenCatalog = { navController.selectTab(Routes.Catalog) },
+                                        onOpenInstallSettings = viewModel::openInstallSettings,
+                                        onPauseTransfer = viewModel::pauseTransfer,
+                                        onResumeTransfer = viewModel::resumeTransfer,
+                                        onForceTransfer = viewModel::forceTransfer,
+                                        onCancelTransfer = viewModel::cancelTransfer,
+                                        onUpdateSelected = viewModel::updateSelected,
+                                        onOpenTransfers = openTransfers,
+                                        onOpenAccount = openAccount,
+                                    )
+                                }
                             }
-                        }
-                        composable(Routes.More) {
-                            TabPage(shell) {
-                                MoreScreen(
-                                    state = state,
-                                    onRefresh = viewModel::refreshCatalog,
-                                    onAppearanceChange = { next ->
-                                        viewModel.updatePreferences { it.withEngineSettings(next) }
-                                    },
-                                    onDefaultChannel = viewModel::setDefaultChannel,
-                                    onStoreChannel = viewModel::setStoreUpdateChannel,
-                                    onAutoCheck = viewModel::setAutoCheckStoreUpdates,
-                                    onCheckStoreUpdate = viewModel::checkStoreUpdateNow,
-                                    onInstallStoreUpdate = viewModel::installStoreUpdate,
-                                    onOpenInstallSettings = viewModel::openInstallSettings,
-                                    onOpenNotificationSettings = viewModel::openNotificationSettings,
-                                )
+                            composable(Routes.Account) {
+                                TabPage(shell) {
+                                    AccountScreen(
+                                        state = state,
+                                        onRefresh = viewModel::refreshCatalog,
+                                        onAppearanceChange = { next ->
+                                            viewModel.updatePreferences { it.withEngineSettings(next) }
+                                        },
+                                        onGlassPreferenceChange = viewModel::setGlassPreference,
+                                        onGlassMotionLightChange = viewModel::setGlassMotionLight,
+                                        onDefaultChannel = viewModel::setDefaultChannel,
+                                        onStoreChannel = viewModel::setStoreUpdateChannel,
+                                        onAutoCheck = viewModel::setAutoCheckStoreUpdates,
+                                        onCheckStoreUpdate = viewModel::checkStoreUpdateNow,
+                                        onInstallStoreUpdate = viewModel::installStoreUpdate,
+                                        onOpenInstallSettings = viewModel::openInstallSettings,
+                                        onOpenNotificationSettings = viewModel::openNotificationSettings,
+                                        onOpenTransfers = openTransfers,
+                                        onOpenNotificationCenter = { navController.push(Routes.Notifications) },
+                                        onOpenNotificationHealth = { navController.push(Routes.NotificationHealth) },
+                                    )
+                                }
                             }
-                        }
-                        // Il dettaglio non è una scheda: si apre da destra sopra la scheda da cui si
-                        // arriva e si chiude col dito. Non lascia lo spazio della barra, che gli
-                        // esce di sotto insieme alla pagina.
-                        composable(
-                            route = Routes.Detail,
-                            arguments = listOf(navArgument("appId") { type = NavType.StringType }),
-                        ) { entry ->
-                            val appId = entry.arguments?.getString("appId").orEmpty()
-                            DetailPage(shell) {
-                                DetailScreen(
-                                    app = state.apps.firstOrNull { it.entry.id == appId },
-                                    preferences = state.preferences,
-                                    prerequisites = state.prerequisites,
-                                    onBack = { navController.popBackStack() },
-                                    onInstall = { channel -> viewModel.installApp(appId, channel) },
-                                    onInstallVersion = { version ->
-                                        viewModel.installVersion(appId, version)
-                                    },
-                                    onOpen = viewModel::openApp,
-                                    onOpenInstallSettings = viewModel::openInstallSettings,
-                                    onPauseTransfer = viewModel::pauseTransfer,
-                                    onResumeTransfer = viewModel::resumeTransfer,
-                                    onForceTransfer = viewModel::forceTransfer,
-                                    onCancelTransfer = viewModel::cancelTransfer,
-                                )
+                            // Il dettaglio non è una scheda: si apre da destra sopra la scheda da cui si
+                            // arriva e si chiude col dito. La pillola gli esce di sotto insieme alla pagina.
+                            composable(
+                                route = Routes.Detail,
+                                arguments = listOf(navArgument("appId") { type = NavType.StringType }),
+                            ) { entry ->
+                                val appId = entry.arguments?.getString("appId").orEmpty()
+                                PushedPage(shell) {
+                                    DetailScreen(
+                                        app = state.apps.firstOrNull { it.entry.id == appId },
+                                        preferences = state.preferences,
+                                        prerequisites = state.prerequisites,
+                                        onBack = { navController.popBackStack() },
+                                        onInstall = { channel -> viewModel.installApp(appId, channel) },
+                                        onInstallVersion = { version -> viewModel.installVersion(appId, version) },
+                                        onRetryApp = { viewModel.retryApp(appId) },
+                                        onOpen = viewModel::openApp,
+                                        onOpenInstallSettings = viewModel::openInstallSettings,
+                                        onPauseTransfer = viewModel::pauseTransfer,
+                                        onResumeTransfer = viewModel::resumeTransfer,
+                                        onForceTransfer = viewModel::forceTransfer,
+                                        onCancelTransfer = viewModel::cancelTransfer,
+                                        onRefresh = viewModel::refreshCatalog,
+                                    )
+                                }
+                            }
+                            // La pagina «Trasferimenti» dell'engine: pausa, ripresa, «Fallo comunque», velocità
+                            // e tempo che manca, dalla coda vera di engine-transfer.
+                            composable(Routes.Transfers) {
+                                PushedPage(shell) {
+                                    FluidTransfersPage(
+                                        items = transferItems,
+                                        controls = viewModel.transfers,
+                                        onBack = { navController.popBackStack() },
+                                    )
+                                }
+                            }
+                            composable(Routes.Notifications) {
+                                PushedPage(shell) {
+                                    FluidNotificationSettingsPage(
+                                        center = remember(context) { FluidNotify.get(context).center },
+                                        onBack = { navController.popBackStack() },
+                                        onOpenHealth = { navController.push(Routes.NotificationHealth) },
+                                    )
+                                }
+                            }
+                            composable(Routes.NotificationHealth) {
+                                PushedPage(shell) {
+                                    FluidNotificationHealthPage(
+                                        center = remember(context) { FluidNotify.get(context).center },
+                                        onBack = { navController.popBackStack() },
+                                    )
+                                }
                             }
                         }
                     }
@@ -280,66 +379,66 @@ internal fun PampaStoreApp(
     }
 }
 
-/** Quello che le pagine prendono dal guscio: il registro della barra, il «torna in cima» e il tipo di navigazione. */
+/** Quello che le pagine prendono dal guscio: il registro della barra e il «torna in cima». */
 internal class StoreShell(
     val chrome: FluidChromeController,
     val scrollToTop: FluidScrollToTopBus,
-    val useRail: Boolean,
 )
 
 /**
- * Una scheda: la lista lascia in fondo lo spazio della barra (che la copre), o a sinistra quello del
- * rail. Per pagina e non per guscio: mentre il dettaglio si apre la scheda sotto è ancora composta, e
- * deve tenere i suoi margini finché non è coperta.
+ * Una scheda: la lista lascia in fondo lo spazio della pillola, che la copre. Per pagina e non per
+ * guscio: mentre il dettaglio si apre la scheda sotto è ancora composta, e deve tenere i suoi margini
+ * finché non è coperta.
  */
 @Composable
 private fun TabPage(shell: StoreShell, content: @Composable () -> Unit) {
     ProvideFluidChrome(
         controller = shell.chrome,
-        bottomInset = if (shell.useRail) 0.dp else FluidFloatingTabBarDefaults.ContentInset,
+        bottomInset = FluidFloatingTabBarDefaults.ContentInset,
         scrollToTop = shell.scrollToTop,
-    ) {
-        CompositionLocalProvider(
-            LocalStoreHorizontalPadding provides if (shell.useRail) 108.dp else 20.dp,
-            LocalStoreUsesRail provides shell.useRail,
-            content = content,
-        )
-    }
+        content = content,
+    )
 }
 
-/** Il dettaglio: niente barra sotto, niente rail accanto. */
+/** Una pagina spinta da destra: niente pillola sotto. */
 @Composable
-private fun DetailPage(shell: StoreShell, content: @Composable () -> Unit) {
+private fun PushedPage(shell: StoreShell, content: @Composable () -> Unit) {
     ProvideFluidChrome(
         controller = shell.chrome,
         bottomInset = 0.dp,
         scrollToTop = shell.scrollToTop,
-    ) {
-        CompositionLocalProvider(
-            LocalStoreHorizontalPadding provides 20.dp,
-            LocalStoreUsesRail provides false,
-            content = content,
-        )
-    }
+        content = content,
+    )
 }
 
 /**
  * Il guscio, nella forma che ha un'app vera.
  *
- * Barra, host dei modali, host del menù che si trasforma e host delle notifiche sono tutti fratelli
- * del contenuto e leggono tutti lo stesso backdrop. È l'unico montaggio in cui un pop-up esce
- * *sopra* la capsula di navigazione, e il motivo per cui serve: un pannello su cui la barra può
- * appoggiarsi non è un modale.
+ * **Una sola pillola flottante in basso, su ogni schermo** (D2, come ClasseViva in Fase 12): niente rail
+ * sul tablet, dove lo spazio in più va alle pagine (colonne e misura più larga, [LocalStoreLayout]).
  *
- * La barra (o il rail) è una sola e sta ferma fuori dall'host delle pagine: esce insieme al
- * dettaglio che si apre e rientra insieme a quello che si chiude, **col dito**, perché legge
- * l'avanzamento dell'host e non un interruttore (vedi [tabBarHidden]).
+ * Gli host stanno tutti qui, fratelli del contenuto e sopra la pillola, e leggono lo stesso backdrop:
+ * - l'host delle attività ([FluidActivityHost]), **dentro** quello dei modali perché la sua card è un
+ *   popover: la pillola dei trasferimenti ([FluidTransferActivity]) prende il posto del titolo in ogni
+ *   barra dichiarata;
+ * - le tendine `FluidSelect` ([FluidSelectHost]), nella stessa finestra del contenuto così rifrangono;
+ * - l'onda delle conferme ([FluidSweepHost]) intorno alle pagine;
+ * - modali, menu che si trasforma e notifiche in cima, sopra la pillola: un pannello su cui la barra
+ *   può appoggiarsi non è un modale.
+ *
+ * La pillola sta ferma fuori dall'host delle pagine: esce insieme a una pagina spinta da destra e
+ * rientra con quella che si chiude, **col dito**, perché legge l'avanzamento dell'host (vedi [tabBarHidden]).
  */
 @Composable
-private fun PampaNavigationSuite(
+internal fun PampaNavigationSuite(
     currentRoute: String?,
     pages: FluidPageHostState,
     events: Flow<StoreEvent>,
+    pendingUpdates: Int,
+    /** Il flusso, non il valore: lo raccoglie solo la pillola, così l'avanzamento non ricompone il guscio. */
+    transferOverview: StateFlow<FluidTransferOverview>,
+    transferControls: FluidTransferControls,
+    onOpenTransfers: () -> Unit,
     onSelect: (String) -> Unit,
     content: @Composable (StoreShell) -> Unit,
 ) {
@@ -349,10 +448,12 @@ private fun PampaNavigationSuite(
     val modalHost = rememberFluidGlassModalHostState()
     val notificationHost = rememberFluidNotificationHostState()
     val morphMenu = rememberFluidMorphMenuState()
+    val activities = rememberFluidActivityHostState()
+    val sweep = rememberFluidSweepController()
     val tabBarScroll = rememberFluidFloatingTabBarScrollConnection()
-    val layoutDirection = LocalLayoutDirection.current
+    val tabItems = storeTabItems(pendingUpdates)
 
-    // Prima che navigation abbia una rotta si è su Home; il dettaglio non ha una scheda.
+    // Prima che navigation abbia una rotta si è su Home; una pagina spinta non ha una scheda.
     val tabRoute = if (currentRoute == null) Routes.Home else topLevelRouteFor(currentRoute)
     val onTab = tabRoute != null
 
@@ -381,89 +482,110 @@ private fun PampaNavigationSuite(
         }
     }
 
+    // La tab bar non si smonta al fotogramma 0 di un push (quando la rotta è già cambiata ma
+    // `pages.isMoving` parte nel SideEffect): resta montata finché il movimento non si posa su
+    // una pagina senza schede, così l'uscita è sempre continua e il back annullato non salta.
+    var settledHidden by remember { mutableStateOf(!onTab) }
+    LaunchedEffect(onTab, pages.isMoving) {
+        if (!pages.isMoving) settledHidden = !onTab
+    }
+    val showTabBar = onTab || pages.isMoving || !settledHidden
+
     CompositionLocalProvider(
         LocalFluidGlassModalHostState provides modalHost,
         LocalFluidNotificationHostState provides notificationHost,
         LocalFluidMorphMenuState provides morphMenu,
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp
-            val backdrop = controller.activeBackdrop.value ?: fallbackBackdrop
-            val shell = remember(controller, scrollToTop, useRail) { StoreShell(controller, scrollToTop, useRail) }
-            // 0 al suo posto, 1 fuori dallo schermo: letto quando si posa, mai in composizione.
-            val hidden: () -> Float = {
-                tabBarHidden(
-                    moving = pages.isMoving,
-                    fromHidden = (pages.from as? NavBackStackEntry)?.destination?.route.isDetailRoute(),
-                    toHidden = (pages.to as? NavBackStackEntry)?.destination?.route.isDetailRoute(),
-                    progress = pages.progress,
-                    restHidden = !onTab,
-                )
-            }
+        FluidActivityHost(activities) {
+            // I trasferimenti in giro nella pillola di attività, al posto del titolo; il tocco apre la pagina.
+            TransferPill(activities, transferOverview, transferControls, onOpenTransfers)
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val layout = StoreLayout(wide = maxWidth >= StoreLayout.WideBreakpoint)
+                val backdrop = controller.activeBackdrop.value ?: fallbackBackdrop
+                val shell = remember(controller, scrollToTop) { StoreShell(controller, scrollToTop) }
+                // 0 al suo posto, 1 fuori dallo schermo: letto quando si posa, mai in composizione.
+                val hidden: () -> Float = {
+                    tabBarHidden(
+                        moving = pages.isMoving,
+                        fromHidden = (pages.from as? NavBackStackEntry)?.destination?.route.hidesTabBar(),
+                        toHidden = (pages.to as? NavBackStackEntry)?.destination?.route.hidesTabBar(),
+                        progress = pages.progress,
+                        restHidden = settledHidden,
+                    )
+                }
 
-            ProvideFluidChrome(controller = controller, bottomInset = 0.dp, scrollToTop = scrollToTop) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        // Il rail non si ripiega: sul tablet ha una colonna sua e non toglie
-                        // spazio al contenuto, quindi non c'e' niente da recuperare scorrendo.
-                        .then(if (useRail) Modifier else Modifier.nestedScroll(tabBarScroll))
-                        .fluidGlassModalObscured(),
-                ) { content(shell) }
-            }
+                FluidSelectHost(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CompositionLocalProvider(LocalStoreLayout provides layout) {
+                            ProvideFluidChrome(controller = controller, bottomInset = 0.dp, scrollToTop = scrollToTop) {
+                                FluidSweepHost(controller = sweep, modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .fluidChromePages()
+                                            .nestedScroll(tabBarScroll)
+                                            .fluidGlassModalObscured(),
+                                    ) { content(shell) }
+                                }
+                            }
+                        }
 
-            if (onTab || pages.isMoving) {
-                if (useRail) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .slideOffStart(layoutDirection, hidden)
-                            .systemBarsPadding()
-                            .padding(start = 14.dp),
-                    ) {
-                        FluidTabRail(
-                            items = topLevelItems,
-                            selectedRoute = lastTab.route,
-                            onSelect = { onSelect(it.route) },
-                            onReselect = { scrollToTop.request() },
-                            backdrop = backdrop,
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .slideOffBottom(hidden)
-                            .navigationBarsPadding()
-                            .padding(
-                                horizontal = FluidFloatingTabBarDefaults.HorizontalMargin,
-                                vertical = FluidFloatingTabBarDefaults.BottomMargin,
-                            ),
-                    ) {
-                        FluidFloatingTabBar(
-                            items = topLevelItems,
-                            selectedRoute = lastTab.route,
-                            onSelect = { onSelect(it.route) },
-                            onReselect = { scrollToTop.request() },
-                            scrollConnection = tabBarScroll,
-                            backdrop = backdrop,
-                        )
+                        if (showTabBar) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .slideOffBottom(hidden)
+                                    .navigationBarsPadding()
+                                    .padding(
+                                        horizontal = FluidFloatingTabBarDefaults.HorizontalMargin,
+                                        vertical = FluidFloatingTabBarDefaults.BottomMargin,
+                                    )
+                                    // Sul tablet la pillola resta una pillola, centrata, invece di un nastro largo
+                                    // quanto lo schermo: lo spazio in più è delle pagine.
+                                    .widthIn(max = TabBarMaxWidth)
+                                    .testTag("store-tab-bar"),
+                            ) {
+                                FluidFloatingTabBar(
+                                    items = tabItems,
+                                    selectedRoute = lastTab.route,
+                                    onSelect = { onSelect(it.route) },
+                                    onReselect = { scrollToTop.request() },
+                                    scrollConnection = tabBarScroll,
+                                    backdrop = backdrop,
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            // Sopra la barra, ed e' esattamente il motivo per cui questi tre host stanno qui
-            // alla radice invece che dentro la pagina che li usa.
-            FluidGlassModalHost(state = modalHost, backdrop = backdrop)
-            FluidMorphMenuHost(state = morphMenu, backdrop = backdrop)
-            FluidNotificationHost(
-                state = notificationHost,
-                backdrop = backdrop,
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
+                // Sopra la barra E sopra FluidSelectHost, così modali, menu MORPH e notifiche stanno
+                // sempre in cima alle tendine.
+                FluidGlassModalHost(state = modalHost, backdrop = backdrop)
+                FluidMorphMenuHost(state = morphMenu, backdrop = backdrop)
+                FluidNotificationHost(
+                    state = notificationHost,
+                    backdrop = backdrop,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
         }
     }
 }
+
+/** La pillola dei trasferimenti, in un punto suo: è l'unica a leggere l'avanzamento, che cambia di continuo. */
+@Composable
+private fun TransferPill(
+    activities: FluidActivityHostState,
+    overview: StateFlow<FluidTransferOverview>,
+    controls: FluidTransferControls,
+    onOpen: () -> Unit,
+) {
+    val current by overview.collectAsStateWithLifecycle()
+    FluidTransferActivity(activities, current, controls, onOpen = onOpen)
+}
+
+/** Quanto può allargarsi la pillola delle schede: quattro schede comode, non tutto lo schermo del tablet. */
+private val TabBarMaxWidth = 520.dp
 
 /** Un valore ricordato fuori dallo stato di Compose: si scrive durante la composizione senza riscriverla. */
 private class LastTab {
@@ -481,13 +603,3 @@ private fun Modifier.slideOffBottom(hidden: () -> Float): Modifier = layout { me
         placeable.place(0, (placeable.height * hidden().coerceIn(0f, 1f)).roundToInt())
     }
 }
-
-/** Lo stesso per il rail: esce dal lato da cui è ancorato (a sinistra, a destra nelle lingue da destra a sinistra). */
-private fun Modifier.slideOffStart(direction: LayoutDirection, hidden: () -> Float): Modifier =
-    layout { measurable, constraints ->
-        val placeable = measurable.measure(constraints)
-        val sign = if (direction == LayoutDirection.Rtl) 1 else -1
-        layout(placeable.width, placeable.height) {
-            placeable.place((sign * placeable.width * hidden().coerceIn(0f, 1f)).roundToInt(), 0)
-        }
-    }
