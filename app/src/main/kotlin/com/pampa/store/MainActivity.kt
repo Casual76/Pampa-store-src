@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
         UpdateCheckWorker.schedule(this)
         lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) store.onForegroundStop()
                 if (event == Lifecycle.Event.ON_RESUME) {
                     store.onForegroundResume()
                     viewModel.refreshInstalledApps()

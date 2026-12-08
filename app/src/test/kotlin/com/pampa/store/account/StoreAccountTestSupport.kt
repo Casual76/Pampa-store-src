@@ -17,10 +17,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 internal const val FirstDevice = "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 internal const val SecondDevice = "dev_bbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -31,8 +35,13 @@ class AccountTestApplication : PampaStoreApplication() {
     internal override val accountHost get() = testHost
 }
 
-internal fun loginPayload(id: String = FirstDevice, kind: String = "full", expiresIn: Int = 900) = buildJsonObject {
-    put("accountId", TestAccount)
+internal fun loginPayload(
+    id: String = FirstDevice,
+    kind: String = "full",
+    expiresIn: Int = 900,
+    accountId: String = TestAccount,
+) = buildJsonObject {
+    put("accountId", accountId)
     put("deviceId", id)
     put("displayName", "Test Person")
     put("kind", kind)
@@ -50,6 +59,7 @@ internal class TestPhone(
     val custody: MemoryCustodyVault = MemoryCustodyVault(),
     val places: MemoryCustodyVault = MemoryCustodyVault(),
     val key: SoftwareDeviceKey = SoftwareDeviceKey(),
+    val chatGrants: MemoryCustodyVault = MemoryCustodyVault(),
 ) {
     val notifications = CopyOnWriteArrayList<List<String>>()
     val schedule = CopyOnWriteArrayList<Boolean>()
@@ -64,6 +74,7 @@ internal class TestPhone(
     private fun openHost() = StoreAccountHost.forTesting(
         context, server, custody, places, key, root, AppPolicy(devBuild = true),
         notify = { notifications += it }, scheduleBackup = { schedule += it }, scope = scope,
+        chatGrantsVault = chatGrants,
     )
 }
 
@@ -109,6 +120,9 @@ internal class HubTestServer : AccountHttp {
     var tamperKeys = false
     var remotePrefs: JsonArray = JsonArray(emptyList())
     val volumes = sortedMapOf<Long, ByteArray>()
+    val pushTokens = LinkedHashMap<String, String?>()
+    private val syncCollections = LinkedHashMap<String, LinkedHashMap<String, JsonObject>>()
+    private var syncSeq = 0L
     private var epoch = 0
     private var rootEpoch = 0
     private var epochKind = "first"
@@ -212,6 +226,7 @@ internal class HubTestServer : AccountHttp {
                 rootEpoch = nextEpoch
                 epochKind = "reset"
                 doors.clear()
+                syncCollections.clear()
                 incomingDoors.forEach { d -> doors[checkNotNull(d.text("doorId"))] = d }
                 StoreAccountApi.Empty
             }
@@ -237,6 +252,67 @@ internal class HubTestServer : AccountHttp {
                     }
                     path.endsWith("/received") -> StoreAccountApi.Empty.also { offers[id] = value("""{"state":"taken"}""") }
                     else -> offers.getValue(id)
+                }
+            }
+            operation.startsWith("PUT /v1/devices/") && path.endsWith("/push") -> {
+                val deviceId = path.removePrefix("/v1/devices/").removeSuffix("/push")
+                check("token" in body) { "PUT /v1/devices/{id}/push deve contenere il campo token" }
+                val tokenElem = body["token"]
+                val token = when {
+                    tokenElem == null || tokenElem is JsonNull -> null
+                    tokenElem is JsonPrimitive && tokenElem.isString -> {
+                        val value = tokenElem.content
+                        check(value.length in 1..4096 && PUSH_TOKEN_PATTERN.matches(value)) { "token push non valido: $value" }
+                        value
+                    }
+                    else -> error("campo token non valido")
+                }
+                pushTokens[deviceId] = token
+                buildJsonObject { put("push", token != null) }
+            }
+            operation.startsWith("GET /v1/sync/") -> {
+                val collection = path.removePrefix("/v1/sync/").substringBefore('/')
+                val rows = syncCollections[collection]?.values?.toList().orEmpty()
+                buildJsonObject {
+                    put("records", JsonArray(rows))
+                    put("checkpoint", syncSeq)
+                }
+            }
+            operation.startsWith("POST /v1/sync/") -> {
+                val collection = path.removePrefix("/v1/sync/").substringBefore('/')
+                val store = syncCollections.getOrPut(collection) { LinkedHashMap() }
+                val accepted = mutableListOf<JsonObject>()
+                val conflicts = mutableListOf<JsonObject>()
+                for (change in body.rows("changes")) {
+                    val recordId = checkNotNull(change.text("recordId"))
+                    val baseVersion = (change["baseVersion"] as? JsonPrimitive)?.longOrNull ?: 0L
+                    val existing = store[recordId]
+                    val currentVersion = (existing?.get("version") as? JsonPrimitive)?.longOrNull ?: 0L
+                    if (existing != null && currentVersion != baseVersion) {
+                        conflicts += existing
+                    } else {
+                        val nextVersion = currentVersion + 1
+                        syncSeq++
+                        val stored = buildJsonObject {
+                            put("recordId", recordId)
+                            put("version", nextVersion)
+                            put("deleted", change.flag("deleted"))
+                            put("keyVersion", (change["keyVersion"] as? JsonPrimitive)?.longOrNull ?: epoch.toLong().coerceAtLeast(1L))
+                            change.text("ciphertext")?.let { put("ciphertext", it) }
+                            put("seq", syncSeq)
+                        }
+                        store[recordId] = stored
+                        accepted += buildJsonObject {
+                            put("recordId", recordId)
+                            put("version", nextVersion)
+                        }
+                    }
+                }
+                buildJsonObject {
+                    put("seq", syncSeq)
+                    put("accepted", JsonArray(accepted))
+                    put("applied", JsonArray(emptyList()))
+                    put("conflicts", JsonArray(conflicts))
                 }
             }
             operation == "GET /v1/prefs" -> buildJsonObject {
@@ -270,4 +346,8 @@ internal class HubTestServer : AccountHttp {
     })
 
     private fun value(raw: String) = Json.parseToJsonElement(raw) as JsonObject
+
+    private companion object {
+        val PUSH_TOKEN_PATTERN = Regex("^[A-Za-z0-9:_.\\-]+$")
+    }
 }

@@ -131,6 +131,7 @@ internal fun AccountHubPage(
     lock: FluidAppLock?,
     open: (String) -> Unit,
     back: () -> Unit,
+    argument: String? = null,
 ) {
     val activity = LocalContext.current.hubActivity() ?: return
     val session by host.session.state.collectAsStateWithLifecycle()
@@ -153,6 +154,10 @@ internal fun AccountHubPage(
         Routes.AccountApps -> ConnectedAppsPage(page)
         Routes.AccountRecoveryCode -> RecoveryCodePage(page)
         Routes.AccountQrTransfer -> TransferPage(page)
+        Routes.AccountPeople -> PeoplePage(page)
+        Routes.AccountPeopleAdd -> PeoplePage(page, startAdding = true)
+        Routes.AccountChat -> ChatHubPage(page)
+        Routes.AccountPersonDetail -> PersonDetailPage(page, argument.orEmpty())
     }
 }
 
@@ -369,6 +374,7 @@ private fun ProfilePage(page: HubPage) {
     val account = page.session.asAccountState(page.state) as? AccountState.SignedIn
     var edit by rememberSaveable { mutableStateOf(false) }
     var delete by rememberSaveable { mutableStateOf(false) }
+    var forceDelete by rememberSaveable { mutableStateOf(false) }
     var signOut by rememberSaveable { mutableStateOf(false) }
     val deleting = page.state.profile?.text("status") == "deleting"
     HubScreen(R.string.hub_profile, page.back, page.message(), { page.action { refreshProfile() } }) {
@@ -411,10 +417,25 @@ private fun ProfilePage(page: HubPage) {
         }
     }
     if (delete) HubConfirm(R.string.hub_delete_account, R.string.hub_delete_account_detail, { delete = false }, destructive = true) {
-        page.action {
-            change("DELETE", "/v1/account", page.credentials, strong = true)
-            refreshProfile()
+        page.run({
+            try {
+                deleteAccount(page.credentials)
+                false
+            } catch (_: com.pampa.store.account.GroupsExitPendingException) {
+                true
+            }
+        }) { needsForce ->
+            if (needsForce) forceDelete = true
         }
+    }
+    if (forceDelete) HubConfirm(
+        R.string.people_groups_exit_pending_title,
+        R.string.people_groups_exit_pending,
+        { forceDelete = false },
+        confirm = R.string.hub_delete_anyway,
+        destructive = true,
+    ) {
+        page.action { deleteAccount(page.credentials, forceGroupsExit = true) }
     }
     if (signOut) HubConfirm(R.string.hub_signout, R.string.hub_signout_detail, { signOut = false }) {
         page.run({ signOut() }) { page.back() }
@@ -428,6 +449,7 @@ private fun SecurityPage(page: HubPage) {
     var recovery by remember { mutableStateOf("") }
     var rotate by rememberSaveable { mutableStateOf(false) }
     var reset by rememberSaveable { mutableIntStateOf(0) }
+    var forceReset by rememberSaveable { mutableStateOf(false) }
 
     HubScreen(R.string.hub_security, page.back, page.message(), { page.action { refreshProfile() } }) {
         if (page.state.tampered) item { FluidSectionFootnote(stringResource(R.string.hub_custody_tampered)) }
@@ -490,9 +512,30 @@ private fun SecurityPage(page: HubPage) {
     when (reset) {
         1 -> HubConfirm(R.string.hub_reset, R.string.hub_reset_detail, { reset = 0 }, confirm = R.string.hub_continue, destructive = true) { reset = 2 }
         2 -> HubConfirm(R.string.hub_reset, R.string.hub_reset_final, { reset = 0 }, confirm = R.string.hub_reset, destructive = true) {
-            page.run({ reset(page.credentials) }) { code ->
-                if (code != null) page.open(Routes.AccountRecoveryCode)
+            page.run({
+                try {
+                    reset(page.credentials) to false
+                } catch (_: com.pampa.store.account.GroupsExitPendingException) {
+                    null to true
+                }
+            }) { (code, needsForce) ->
+                if (needsForce) {
+                    forceReset = true
+                } else if (code != null) {
+                    page.open(Routes.AccountRecoveryCode)
+                }
             }
+        }
+    }
+    if (forceReset) HubConfirm(
+        R.string.people_groups_exit_pending_title,
+        R.string.people_groups_exit_pending,
+        { forceReset = false },
+        confirm = R.string.hub_reset_anyway,
+        destructive = true,
+    ) {
+        page.run({ reset(page.credentials, forceGroupsExit = true) }) { code ->
+            if (code != null) page.open(Routes.AccountRecoveryCode)
         }
     }
 }

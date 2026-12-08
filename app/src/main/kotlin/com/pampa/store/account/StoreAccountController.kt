@@ -50,7 +50,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -82,6 +84,9 @@ internal data class StoreAccountState(
 }
 
 internal class StoreAccountInput(@param:StringRes val label: Int) : Exception()
+
+/** M-26 § 3.8 punto 10 · Restano uscite dai gruppi da completare prima di eliminare l'account o fare «Ricomincia». */
+internal class GroupsExitPendingException(val remaining: Int) : Exception()
 
 internal interface AccountCredentials {
     suspend fun passkey(options: String, create: Boolean): FluidPasskeyResult
@@ -216,6 +221,9 @@ internal class StoreAccountController(
             updatePendingCode()
             notice(R.string.hub_offline)
             null
+        } catch (_: GroupsExitPendingException) {
+            notice(R.string.people_groups_exit_pending)
+            null
         } catch (e: StoreAccountInput) {
             notice(e.label)
             null
@@ -229,24 +237,66 @@ internal class StoreAccountController(
     }
 
     fun resume() {
-        host.scope.launch {
-            if (host.signedIn() == null) {
-                _state.update { it.copy(hasRemoteExit = session.lastRemoteExit != 0L, hasCustody = false) }
-                return@launch
+        host.scope.launch { refreshNow() }
+    }
+
+    /**
+     * Il rientro, aspettato fino in fondo: lo usano il campanello (`k = account`, revoca da remoto compresa) e il
+     * controllo di ripiego, che hanno pochi secondi e vogliono sapere quando è finito.
+     */
+    suspend fun refreshNow() {
+        if (host.signedIn() == null) {
+            _state.update { it.copy(hasRemoteExit = session.lastRemoteExit != 0L, hasCustody = false) }
+            return
+        }
+        host.syncAppearanceLater()
+        host.syncPush()
+        perform { refreshLocked() }
+    }
+
+    /**
+     * Verifica revoca/stato garantita (A6): per campanelli `k = account` e chiusura WebSocket `4003` aspetta il lock
+     * invece di saltare il controllo se il controller era momentaneamente occupato.
+     */
+    suspend fun checkRevocationOrRefresh() {
+        if (host.signedIn() == null) {
+            _state.update { it.copy(hasRemoteExit = session.lastRemoteExit != 0L, hasCustody = false) }
+            return
+        }
+        operation.withLock {
+            try {
+                withContext(Dispatchers.IO) { refreshLocked() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: CustodyTamperedException) {
+                _state.update { it.copy(tampered = true, notice = R.string.hub_custody_tampered) }
+            } catch (_: CustodyBehindException) {
+                needsDoor()
+            } catch (_: CustodyKeyLostException) {
+                needsDoor()
+            } catch (_: Exception) {
             }
-            host.syncAppearanceLater()
-            perform {
-                host.preparePlaces()
-                val hasLocalCustody = host.keyring.hasCustody
-                _state.update { it.copy(hasCustody = hasLocalCustody, hasRemoteExit = false) }
-                if (hasLocalCustody) custody.refreshWorkKeys()
-                refreshProfile()
-                if (host.keyring.hasCustody) {
-                    reconcilePendingForgottenDoors()
-                    custody.catchUp()
-                    _state.update { it.copy(needsDoor = false, tampered = false, hasCustody = true) }
-                    host.syncPlaces()
-                }
+        }
+    }
+
+    private suspend fun refreshLocked() {
+        host.preparePlaces()
+        val hasLocalCustody = host.keyring.hasCustody
+        _state.update { it.copy(hasCustody = hasLocalCustody, hasRemoteExit = false) }
+        if (hasLocalCustody) custody.refreshWorkKeys()
+        refreshProfile()
+        // «I tuoi dispositivi» e `chat.hello` contano gli altri dispositivi: solo con la persona attiva.
+        if (host.people.exists) runCatching { host.people.updateDevices(api.get("/v1/devices")) }
+        if (host.keyring.hasCustody) {
+            reconcilePendingForgottenDoors()
+            custody.catchUp()
+            _state.update { it.copy(needsDoor = false, tampered = false, hasCustody = true) }
+            host.syncPlaces()
+            host.people.completePendingPersonaResetIfNeeded()
+            if (!host.people.exists) {
+                runCatching { host.people.restoreFromServerIfPresent() }
+            } else {
+                runCatching { host.people.syncCopies() }
             }
         }
     }
@@ -524,10 +574,11 @@ internal class StoreAccountController(
      *   payload esatto `{ confirm, epoch, doors }`, poi aggiorna `auth` + porta tramite `POST /v1/recovery`
      *   e restituisce il codice da mostrare sotto `FLAG_SECURE`.
      */
-    suspend fun reset(credentials: AccountCredentials): RecoveryCode? {
+    suspend fun reset(credentials: AccountCredentials, forceGroupsExit: Boolean = false): RecoveryCode? {
         val account = host.signedIn() ?: throw StoreAccountInput(R.string.hub_signin_required)
         val view = custody.keysView()
         if (!view.started) return startEncryption(credentials)
+        val startGen = host.people.currentConsentSession()?.first
         val reauthPasskey = reauthenticate(credentials)
         val prf = reauthPasskey?.prfOutput()
         val syncedPrfDoor = try {
@@ -540,12 +591,18 @@ internal class StoreAccountController(
             prf?.fill(0)
         }
         val reauthHook = reauth(credentials)
+        // M-26 § 3.8 punto 10 · Prima di «Ricomincia» lo Store esce dai gruppi; se ne restano chiede conferma (M3).
+        val remaining = host.people.leaveGroupsBeforeExit()
+        if (remaining != 0 && !forceGroupsExit) throw GroupsExitPendingException(remaining)
         if (syncedPrfDoor != null) {
             val pending = buildResetPending(account.accountId, view.epoch, listOf(syncedPrfDoor))
             api.change("POST", "/v1/keys/reset", pending.upload.toJson(), reauthenticate = reauthHook)
             withContext(NonCancellable) {
+                host.people.markPendingPersonaReset(account.accountId, account.displayName)
                 host.keyring.saveCustody(pending.custody, host.policy.workKeyGrants())
                 host.clearPendingDoorRemovals()
+                // A4 · Nuova persona e `personaChanged()` subito dopo il salvataggio custodia, prima di chiamate secondarie.
+                host.people.personaAfterReset(account.displayName, expectedGen = startGen)
                 runCatching { api.strong(reauthHook) { custody.ensureDeviceDoor(pending.custody) } }
                 custodyReady()
             }
@@ -555,8 +612,11 @@ internal class StoreAccountController(
         val pending = buildResetPending(account.accountId, view.epoch, listOf(DoorSecret.recovery(newCode)))
         api.change("POST", "/v1/keys/reset", pending.upload.toJson(), reauthenticate = reauthHook)
         return withContext(NonCancellable) {
+            host.people.markPendingPersonaReset(account.accountId, account.displayName)
             host.keyring.saveCustody(pending.custody, host.policy.workKeyGrants())
             host.clearPendingDoorRemovals()
+            // A4 · Nuova persona e `personaChanged()` prima delle operazioni secondarie fallibili (`POST /v1/recovery`).
+            host.people.personaAfterReset(account.displayName, expectedGen = startGen)
             runCatching { api.strong(reauthHook) { custody.ensureDeviceDoor(pending.custody) } }
             val recoveryDoorJson = pending.upload.doors.first().toJson()
             val recoveryBody = buildJsonObject {
@@ -586,7 +646,24 @@ internal class StoreAccountController(
         return base.reset(doors)
     }
 
-    suspend fun signOut() = session.signOut()
+    suspend fun signOut() {
+        // B1 · Prima dell'uscita volontaria sincronizziamo le copie cifrate `K_com(persona)` / `K_com(rubrica)` e
+        // ripuliamo il token FCM lato server (`{"token":null}`).
+        withTimeoutOrNull(3_000L) { runCatching { host.people.syncCopies() } }
+        withTimeoutOrNull(2_000L) { host.clearPushTokenBestEffort() }
+        session.signOut()
+    }
+
+    /**
+     * «Elimina l'account»: prima lo Store esce dai gruppi (M-26 § 3.8 punto 10); se restano uscite pendenti e
+     * [forceGroupsExit] è `false`, solleva [GroupsExitPendingException] così la UI chiede «Aspetta» o «Elimina lo stesso».
+     */
+    suspend fun deleteAccount(credentials: AccountCredentials, forceGroupsExit: Boolean = false) {
+        val remaining = host.people.leaveGroupsBeforeExit()
+        if (remaining != 0 && !forceGroupsExit) throw GroupsExitPendingException(remaining)
+        change("DELETE", "/v1/account", credentials, strong = true)
+        refreshProfile()
+    }
 
     suspend fun revokeDevice(deviceId: String, credentials: AccountCredentials) {
         if (host.signedIn()?.deviceId == deviceId) {
@@ -752,6 +829,8 @@ internal class StoreAccountController(
         } else null
         clearRemoteState(hasRemoteExit = false)
         session.adopt(response, profile?.text("displayName") ?: name, devicePackage)
+        // A5 · Ogni nuovo ingresso (anche sulla stessa coppia account/dispositivo) rinnova generazione, `signIn` e `g`.
+        host.signedIn()?.let { adopted -> host.people.onNewSignIn(adopted.accountId, adopted.deviceId) }
         if (profile != null) publishProfile(profile)
         host.syncAppearanceLater()
     }

@@ -45,8 +45,6 @@ import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
 import dev.antigravity.fluidengine.ui.fluid.icons.CloudDownload
 import dev.antigravity.fluidengine.ui.fluid.icons.Download
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
-import dev.antigravity.fluidengine.ui.fluid.icons.Forum
-import dev.antigravity.fluidengine.ui.fluid.icons.Groups
 import dev.antigravity.fluidengine.ui.fluid.icons.Info
 import dev.antigravity.fluidengine.ui.fluid.icons.Notifications
 import dev.antigravity.fluidengine.ui.fluid.icons.NotificationsActive
@@ -83,6 +81,7 @@ fun AccountScreen(
     account: AccountState = AccountState.SignedOut,
     onOpenAccountPage: ((String) -> Unit)? = null,
     accountMessage: String? = null,
+    people: PeopleSummary? = null,
 ) {
     val preferences = state.preferences
     val selectableAccents = preferences.selectableAccents()
@@ -152,27 +151,12 @@ fun AccountScreen(
             }
         }
 
-        // Persone e chat: la voce riepilogativa (Fase 4). Nessuna identità, nessuna chiave.
+        // Persone e chat (Fase 4): voci vive, con lo stato della rubrica, del sì di Pampa Mail e del campanello.
+        // Nessuna identità e nessuna chiave in questa scheda: solo conteggi e stati.
         item { FluidSectionHeader(stringResource(R.string.account_people_header), detail = stringResource(R.string.account_people_detail)) }
         item {
             FluidListGroup(glass = true, modifier = Modifier.testTag("account-people")) {
-                FluidListRow(
-                    title = stringResource(R.string.account_people_title),
-                    subtitle = stringResource(R.string.account_people_subtitle),
-                    tone = FluidTone.Info,
-                    leading = { Icon(FluidIcons.Groups, contentDescription = null) },
-                    badge = { FluidGlassBadge(text = stringResource(R.string.badge_soon)) },
-                    disclosure = false,
-                )
-                FluidListDivider()
-                FluidListRow(
-                    title = stringResource(R.string.account_chat_title),
-                    subtitle = stringResource(R.string.account_chat_subtitle),
-                    tone = FluidTone.Info,
-                    leading = { Icon(FluidIcons.Forum, contentDescription = null) },
-                    badge = { FluidGlassBadge(text = stringResource(R.string.badge_soon)) },
-                    disclosure = false,
-                )
+                PeopleAccountRows(people, onOpenAccountPage)
             }
         }
 

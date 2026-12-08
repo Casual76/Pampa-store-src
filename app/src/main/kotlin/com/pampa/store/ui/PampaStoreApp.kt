@@ -119,13 +119,19 @@ internal object Routes {
     const val AccountApps = "account/apps"
     const val AccountRecoveryCode = "account/recovery"
     const val AccountQrTransfer = "account/transfer"
+    /** Fase 4 · «Persone e rubrica», aggiunta rapida F7, il dettaglio di un contatto e «Chat e permessi». */
+    const val AccountPeople = "account/people"
+    const val AccountPeopleAdd = "account/people.add"
+    const val AccountChat = "account/chat"
+    const val AccountPersonDetail = "account/people/person/{code}"
 
     val accountPages = listOf(
         AccountSignIn, AccountGoogle, AccountProfile, AccountSecurity, AccountMethods, AccountDevices,
         AccountPlaces, AccountPlaceAccess, AccountAppearance, AccountBackup, AccountActivity, AccountApps,
-        AccountRecoveryCode, AccountQrTransfer,
+        AccountRecoveryCode, AccountQrTransfer, AccountPeople, AccountPeopleAdd, AccountChat,
     )
     fun detail(appId: String) = "detail/${Uri.encode(appId)}"
+    fun personDetail(code: String) = "account/people/person/${Uri.encode(code)}"
 }
 
 /** Le quattro schede, nell'ordine della pillola: Home, Catalogo, Aggiornamenti, Account (D1). */
@@ -237,12 +243,23 @@ internal fun PampaStoreApp(
 
                     LaunchedEffect(pendingRoute, accountHost) {
                         val target = pendingRoute ?: return@LaunchedEffect
-                        if (target is StoreDestination.AccountSection && accountHost == null) return@LaunchedEffect
+                        if ((target is StoreDestination.AccountSection || target is StoreDestination.PeopleContact) && accountHost == null) {
+                            return@LaunchedEffect
+                        }
                         when (target) {
                             is StoreDestination.Tab -> navController.selectTab(target.route)
                             is StoreDestination.AccountSection -> {
                                 navController.selectTab(Routes.Account)
                                 navController.push("account/${target.section}")
+                            }
+                            is StoreDestination.PeopleContact -> {
+                                val resolvedCode = accountHost?.people?.resolveContactCodeForPid(target.pid)
+                                navController.selectTab(Routes.Account)
+                                if (resolvedCode != null) {
+                                    navController.push(Routes.personDetail(resolvedCode))
+                                } else {
+                                    navController.push(Routes.AccountPeople)
+                                }
                             }
                             is StoreDestination.App -> {
                                 val appId = viewModel.uiState.awaitCatalogAppId(target.packageName)
@@ -349,6 +366,7 @@ internal fun PampaStoreApp(
                                         onOpenNotificationCenter = { navController.push(Routes.Notifications) },
                                         onOpenNotificationHealth = { navController.push(Routes.NotificationHealth) },
                                         account = session.asAccountState(accountState),
+                                        people = rememberPeopleSummary(accountHost, session is HostSession.SignedIn),
                                         accountMessage = when {
                                             accountState.tampered -> stringResource(R.string.hub_custody_tampered)
                                             accountState.needsDoor -> stringResource(R.string.hub_custody_behind)
@@ -369,6 +387,20 @@ internal fun PampaStoreApp(
                                             back = { navController.popBackStack() },
                                         )
                                     }
+                                }
+                            }
+                            if (accountHost != null) composable(
+                                route = Routes.AccountPersonDetail,
+                                arguments = listOf(navArgument("code") { type = NavType.StringType }),
+                            ) { entry ->
+                                val code = entry.arguments?.getString("code").orEmpty()
+                                PushedPage(shell) {
+                                    AccountHubPage(
+                                        Routes.AccountPersonDetail, accountHost, state, viewModel, appLock,
+                                        open = navController::push,
+                                        back = { navController.popBackStack() },
+                                        argument = code,
+                                    )
                                 }
                             }
                             // Il dettaglio non è una scheda: si apre da destra sopra la scheda da cui si

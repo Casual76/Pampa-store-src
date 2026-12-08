@@ -106,10 +106,11 @@ class StorePhase1IntegrationTest {
         assertTrue(transfers.notifications is LiveTransferNotifications)
         val channels = manager.notificationChannels.associateBy { it.id }
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channels.getValue("updates").importance)
-        assertEquals("Aggiornamenti disponibili", channels.getValue("updates").name)
+        assertEquals(app.getString(R.string.notify_channel_updates_name), channels.getValue("updates").name)
         assertEquals(NotificationManager.IMPORTANCE_HIGH, channels.getValue("people").importance)
         assertEquals(NotificationManager.IMPORTANCE_HIGH, channels.getValue("account").importance)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channels.getValue("chat_reserve").importance)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channels.getValue("chat_reserve_silent").importance)
     }
 
     @Test

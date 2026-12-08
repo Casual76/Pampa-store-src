@@ -3,8 +3,8 @@ package com.pampa.store
 import android.content.Intent
 import android.net.Uri
 import com.pampa.store.platform.StoreNotifications
-import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
 import dev.antigravity.fluidengine.account.AccountSections
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
 
 internal sealed interface StoreDestination {
     enum class Tab(val route: String) : StoreDestination {
@@ -20,24 +20,42 @@ internal sealed interface StoreDestination {
         Devices(AccountSections.DEVICES),
         Appearance(AccountSections.APPEARANCE),
         Places(AccountSections.PLACES),
+        /** Fase 4 · «Persone e rubrica» (`pampastore://account/people`). */
+        People(SECTION_PEOPLE),
+        /** F7 Mail · Aggiunta rapida persona (`section = people.add`, `pampastore://account/people.add`). */
+        PeopleAdd(SECTION_PEOPLE_ADD),
+        /** Fase 4 · «Chat e permessi» (`pampastore://account/chat`). */
+        Chat(SECTION_CHAT),
     }
+
+    /** F7 Mail · Dettaglio contatto da `section = people` + extra `pid` (`pampastore://account/people/pid/<pid>`). */
+    data class PeopleContact(val pid: String) : StoreDestination
 
     data class App(val packageName: String) : StoreDestination
 }
 
+/** Le sezioni dello Store che `engine-account` non nomina ancora: persone, aggiunta persona e Chat. */
+internal const val SECTION_PEOPLE = "people"
+internal const val SECTION_PEOPLE_ADD = "people.add"
+internal const val SECTION_CHAT = "chat"
+internal const val EXTRA_PID = "pid"
+
 internal object StoreDeepLinks {
     private const val Scheme = "pampastore"
+    private const val SegmentPid = "pid"
     const val UPDATES = "$Scheme://updates"
 
     fun destination(intent: Intent): StoreDestination? {
         val uri = intent.data
         if (intent.action == Intent.ACTION_VIEW && uri?.scheme == Scheme) {
-            return if (uri.host == AiAssistClientConfig.StoreSectionApp) {
-                app(uri.pathSegments.singleOrNull())
-            } else if (uri.host == AccountSections.ACCOUNT && uri.pathSegments.size == 1) {
-                section(uri.pathSegments.single())
-            } else {
-                (section(uri.host) ?: tab(uri.host))?.takeIf { uri.pathSegments.isEmpty() }
+            return when {
+                uri.host == AiAssistClientConfig.StoreSectionApp -> app(uri.pathSegments.singleOrNull())
+                uri.host == AccountSections.ACCOUNT && uri.pathSegments.size == 1 -> section(uri.pathSegments.single())
+                uri.host == AccountSections.ACCOUNT &&
+                    uri.pathSegments.size == 3 &&
+                    uri.pathSegments[0] == SECTION_PEOPLE &&
+                    uri.pathSegments[1] == SegmentPid -> validPid(uri.pathSegments[2])?.let(StoreDestination::PeopleContact)
+                else -> (section(uri.host) ?: tab(uri.host))?.takeIf { uri.pathSegments.isEmpty() }
             }
         }
         return tab(intent.safeStringExtra(StoreNotifications.ExtraRoute)) ?: openDestination(intent)
@@ -52,11 +70,20 @@ internal object StoreDeepLinks {
         }
     }
 
-    fun openDestination(intent: Intent): StoreDestination? =
-        section(intent.safeStringExtra(AiAssistClientConfig.StoreExtraSection)) ?: accountDestination(intent)
+    fun openDestination(intent: Intent): StoreDestination? {
+        val sec = intent.safeStringExtra(AiAssistClientConfig.StoreExtraSection)
+        if (sec == SECTION_PEOPLE) {
+            val pid = validPid(intent.safeStringExtra(EXTRA_PID))
+            return if (pid != null) StoreDestination.PeopleContact(pid) else StoreDestination.AccountSection.People
+        }
+        return section(sec) ?: accountDestination(intent)
+    }
 
     private fun section(value: String?): StoreDestination.AccountSection? =
         StoreDestination.AccountSection.entries.firstOrNull { it.section == value }
+
+    private fun validPid(value: String?): String? =
+        value?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 && pidPattern.matches(it) }
 
     private fun Intent.safeStringExtra(key: String): String? = runCatching { getStringExtra(key) }.getOrNull()
 
@@ -64,6 +91,10 @@ internal object StoreDeepLinks {
         when (destination) {
             is StoreDestination.Tab -> authority(destination.route)
             is StoreDestination.AccountSection -> authority(AccountSections.ACCOUNT).appendPath(destination.section)
+            is StoreDestination.PeopleContact -> authority(AccountSections.ACCOUNT)
+                .appendPath(SECTION_PEOPLE)
+                .appendPath(SegmentPid)
+                .appendPath(destination.pid)
             is StoreDestination.App -> authority(AiAssistClientConfig.StoreSectionApp).appendPath(destination.packageName)
         }
     }.build()
@@ -73,10 +104,11 @@ internal object StoreDeepLinks {
         StoreDestination.Tab.entries.firstOrNull { it.route == route }
             ?: StoreDestination.Tab.Account.takeIf { route in accountAliases }
 
-    private val accountAliases = setOf("more", "signin", "google", "devices", "appearance", "places")
+    private val accountAliases = setOf("more", "signin", "google", "devices", "appearance", "places", SECTION_PEOPLE, SECTION_PEOPLE_ADD, SECTION_CHAT)
 
     private fun app(packageName: String?): StoreDestination.App? =
         packageName?.takeIf { it.length <= 255 && packagePattern.matches(it) }?.let(StoreDestination::App)
 
     private val packagePattern = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+    private val pidPattern = Regex("[A-Za-z0-9_\\-]+")
 }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.pampa.store.R
 import com.pampa.store.StoreDeepLinks
 import com.pampa.store.data.PendingUpdate
 import dev.antigravity.fluidengine.notify.FluidNotify
@@ -13,6 +14,15 @@ import dev.antigravity.fluidengine.notify.FluidNotifyImportance
 import dev.antigravity.fluidengine.notify.FluidNotifyMessage
 
 internal object StoreNotifyChannels {
+    /** Richieste di contatto, cose condivise, «I tuoi dispositivi». */
+    const val PEOPLE = "people"
+
+    /** La notifica di riserva della Chat: generica, senza mittente né testo (F8.126c). */
+    const val CHAT_RESERVE = "chat_reserve"
+
+    /** Riserva silenziosa quando il suono non deve partire (`mailAlerts = false` o passaggio silenzioso). */
+    const val CHAT_RESERVE_SILENT = "chat_reserve_silent"
+
     val updates = FluidNotifyChannel(
         id = StoreNotifications.ChannelId,
         name = "Aggiornamenti disponibili",
@@ -22,10 +32,47 @@ internal object StoreNotifyChannels {
         category = NotificationCompat.CATEGORY_RECOMMENDATION,
     )
 
+    fun all(context: Context): List<FluidNotifyChannel> = listOf(
+        FluidNotifyChannel(
+            id = StoreNotifications.ChannelId,
+            name = context.getString(R.string.notify_channel_updates_name),
+            description = context.getString(R.string.notify_channel_updates_desc),
+            importance = FluidNotifyImportance.Normal,
+            summary = { count -> context.resources.getQuantityString(R.plurals.notify_updates_summary, count, count) },
+            category = NotificationCompat.CATEGORY_RECOMMENDATION,
+        ),
+        FluidNotifyChannel(
+            id = PEOPLE,
+            name = context.getString(R.string.notify_channel_people_name),
+            description = context.getString(R.string.notify_channel_people_desc),
+            importance = FluidNotifyImportance.Urgent,
+            category = NotificationCompat.CATEGORY_MESSAGE,
+        ),
+        FluidNotifyChannel(
+            id = "account",
+            name = context.getString(R.string.notify_channel_account_name),
+            description = context.getString(R.string.notify_channel_account_desc),
+            importance = FluidNotifyImportance.Urgent,
+            digestible = false,
+        ),
+        FluidNotifyChannel(
+            id = CHAT_RESERVE,
+            name = context.getString(R.string.notify_channel_chat_reserve_name),
+            description = context.getString(R.string.notify_channel_chat_reserve_desc),
+            importance = FluidNotifyImportance.Normal,
+        ),
+        FluidNotifyChannel(
+            id = CHAT_RESERVE_SILENT,
+            name = context.getString(R.string.notify_channel_chat_reserve_silent_name),
+            description = context.getString(R.string.notify_channel_chat_reserve_silent_desc),
+            importance = FluidNotifyImportance.Quiet,
+        ),
+    )
+
     val all = listOf(
         updates,
         FluidNotifyChannel(
-            id = "people",
+            id = PEOPLE,
             name = "Persone e condivisioni",
             description = "Richieste di contatto e contenuti condivisi con te",
             importance = FluidNotifyImportance.Urgent,
@@ -39,10 +86,16 @@ internal object StoreNotifyChannels {
             digestible = false,
         ),
         FluidNotifyChannel(
-            id = "chat_reserve",
+            id = CHAT_RESERVE,
             name = "Messaggi",
             description = "Avviso generico quando arriva un messaggio in attesa",
             importance = FluidNotifyImportance.Normal,
+        ),
+        FluidNotifyChannel(
+            id = CHAT_RESERVE_SILENT,
+            name = "Messaggi (silenzioso)",
+            description = "Avviso generico silenzioso per messaggi in attesa",
+            importance = FluidNotifyImportance.Quiet,
         ),
     )
 }

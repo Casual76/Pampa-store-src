@@ -1,17 +1,28 @@
 package com.pampa.store
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import androidx.work.Configuration
+import com.pampa.store.account.PeoplePollWorker
 import com.pampa.store.account.StoreAccountHost
 import com.pampa.store.platform.StoreNotifyChannels
 import dev.antigravity.fluidengine.account.host.backup.AccountHostOwner
 import dev.antigravity.fluidengine.account.host.backup.StoreBackupJob
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.notify.FluidNotifyConfig
+import dev.antigravity.fluidengine.people.PeopleClient
+import dev.antigravity.fluidengine.people.PeopleWorkHost
+import dev.antigravity.fluidengine.people.groups.PeopleGroups
+import dev.antigravity.fluidengine.push.PampaPushHost
 import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.antigravity.fluidengine.transfer.FluidTransferHost
 import dev.antigravity.fluidengine.transfer.FluidTransfers
 import dev.antigravity.fluidengine.transfer.LiveTransferNotifications
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,6 +30,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Punto di ingresso del processo di Pampa Store.
@@ -27,9 +41,17 @@ import kotlinx.coroutines.launch
  * WorkManager anche quando il processo viene avviato in sottofondo (aggiornamenti periodici,
  * trasferimenti, backup, coda persone/chat).
  */
-open class PampaStoreApplication : Application(), Configuration.Provider, FluidTransferHost, AccountHostOwner {
+open class PampaStoreApplication :
+    Application(),
+    Configuration.Provider,
+    FluidTransferHost,
+    AccountHostOwner,
+    PeopleWorkHost,
+    PampaPushHost {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val foregroundMutex = Mutex()
+    @Volatile private var foregroundRequested = false
     private val _accountHostState = MutableStateFlow<StoreAccountHost?>(null)
 
     internal open val accountHost: StoreAccountHost by lazy { StoreAccountHost.create(this) }
@@ -44,21 +66,119 @@ open class PampaStoreApplication : Application(), Configuration.Provider, FluidT
     }
 
     internal fun onForegroundResume() {
+        foregroundRequested = true
         appScope.launch {
-            val host = accountHost
-            _accountHostState.value = host
-            host.controller.resume()
+            foregroundMutex.withLock {
+                val host = accountHost
+                _accountHostState.value = host
+                if (!foregroundRequested) {
+                    host.people.foreground(false)
+                    return@withLock
+                }
+                host.controller.resume()
+                // Smistamento rimasto, scheda da pubblicare e canale aperto della casella: solo in primo piano.
+                host.people.foreground(true)
+            }
         }
+    }
+
+    /** Lo Store va in sottofondo: serializzato con [foregroundMutex], così uno stop prima dell'init non si perde (M2). */
+    internal fun onForegroundStop() {
+        foregroundRequested = false
+        appScope.launch {
+            foregroundMutex.withLock {
+                if (foregroundRequested) return@withLock
+                _accountHostState.value?.people?.foreground(false)
+            }
+        }
+    }
+
+    // ── PeopleWorkHost: il lavoro della coda in uscita, anche nel processo svegliato da WorkManager ─────────────────
+
+    /**
+     * Il cliente delle persone, già collegato al gestore della Chat (`PeopleChatMethods.attach`) quando l'host lo crea:
+     * anche a freddo, la riconciliazione gira prima del primo svuotamento. `null` senza account o senza persona (R3).
+     */
+    override fun peopleClient(): PeopleClient? = accountHost.people.peopleClient()
+
+    /** Il motore dei gruppi, solo con i gruppi accesi (mai in produzione, M-26). */
+    override fun peopleGroups(): PeopleGroups? = accountHost.people.peopleGroups()
+
+    // ── PampaPushHost: il campanello FCM, data-only e vuoto ─────────────────────────────────────────────────────────
+
+    override suspend fun onBell(data: Map<String, String>) {
+        val host = accountHost
+        if (host.signedIn() == null) return
+        val kind = data["k"]
+        var completed = false
+        try {
+            when (kind) {
+                null, BELL_MAIL -> host.people.ring(data)
+                BELL_ACCOUNT -> host.controller.checkRevocationOrRefresh()
+            }
+            completed = true
+        } catch (e: CancellationException) {
+            // A6 · Campanello FCM interrotto dal timeout Android (~9 s): accoda recupero durevole anche con FCM attivo.
+            enqueueBellRecovery(kind)
+            throw e
+        } catch (_: Exception) {
+            enqueueBellRecovery(kind)
+        } finally {
+            if (!completed) {
+                enqueueBellRecovery(kind)
+            }
+        }
+    }
+
+    /** Hook sovrascrivibile nelle prove per verificare il recupero durevole di un campanello FCM interrotto. */
+    internal open fun enqueueBellRecovery(kind: String?) {
+        runCatching { PeoplePollWorker.enqueueRecovery(this, kind) }
+    }
+
+    override suspend fun onPushToken(token: String) {
+        accountHost.push.onNewToken(token)
     }
 
     override fun storeBackupJob(): StoreBackupJob = accountHost.storeBackupJob
 
+    /**
+     * F8.126b · Allo sblocco del telefono la classe consegna si apre: usa `goAsync()` (M5) per completare lo
+     * smistamento entro il budget del ricevitore senza che il sistema interrompa il processo.
+     */
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val pending = runCatching { goAsync() }.getOrNull()
+            appScope.launch {
+                try {
+                    val finished = withTimeoutOrNull(UNLOCK_DISPATCH_MS) {
+                        runCatching { accountHost.people.dispatchPending() }
+                        true
+                    } == true
+                    if (!finished) enqueueBellRecovery(BELL_MAIL)
+                } finally {
+                    runCatching { pending?.finish() }
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        ContextCompat.registerReceiver(
+            this,
+            unlockReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_USER_UNLOCKED)
+                addAction(Intent.ACTION_USER_PRESENT)
+            },
+            // Le due azioni sono broadcast protetti: li manda solo il sistema. `NOT_EXPORTED` sotto Android 13
+            // chiederebbe a ContextCompat un permesso dinamico da dichiarare, senza proteggere niente in più.
+            ContextCompat.RECEIVER_EXPORTED,
+        )
         FluidNotify.install(
             this,
             FluidNotifyConfig(
-                channels = StoreNotifyChannels.all,
+                channels = StoreNotifyChannels.all(this),
                 smallIcon = R.drawable.ic_stat_update,
                 launchActivity = MainActivity::class.java,
             ),
@@ -79,4 +199,10 @@ open class PampaStoreApplication : Application(), Configuration.Provider, FluidT
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().build()
+
+    private companion object {
+        const val BELL_MAIL = "posta"
+        const val BELL_ACCOUNT = "account"
+        const val UNLOCK_DISPATCH_MS = 8_000L
+    }
 }
