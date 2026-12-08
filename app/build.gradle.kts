@@ -104,7 +104,11 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            if (hasReleaseSigning) {
+            if (providers.gradleProperty("pampa.qaReleaseAsDebugId").orNull == "true") {
+                applicationIdSuffix = ".debug"
+                versionNameSuffix = "-r8qa"
+                signingConfig = signingConfigs.getByName("debug")
+            } else if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
             proguardFiles(

@@ -112,5 +112,41 @@ Collaudo su dispositivo fisico **Samsung Galaxy Tab S9 (`R52X50DKRBW`, 1600×256
   1. Rimossi i `titleFacets` (`Sistema` / accento) da `AccountScreen` così la top bar compatta durante lo scroll sulle Licenze resta ancorata su **«Account»**; eliminata la doppia dicitura «Non connesso» nella hero (`Stato: Locale` + contatore app installate).
   2. Uniformate le icone iniziali nei `FluidListGroup` delle sottopagine Hub (`SignInPage` e `PlacesPage`) per eliminare il disallineamento del testo a sinistra.
   3. Eliminata la duplicazione del tasto `Apri` (`↗`) nella toolbar di `DetailScreen` quando l'azione principale centrale è già `Apri`.
-- **Note aperte non bloccanti:** la stringa *"codice del telefono"* in `Sicurezza` proviene da `FluidAppLockSettingsGroup` (`engine-security`); `15_account_dark.png` e lo spot-check `font_scale=2.0` su hardware (già coperti su tutte le 26 schermate in `StoreAccessibilityMatrixTest`) insieme a una lettura `gfxinfo` su build `release` senza `screenrecord` restano opzionali per un futuro giro rapido.
+- **Note aperte non bloccanti (Giro 1):** la stringa *"codice del telefono"* in `Sicurezza` proviene da `FluidAppLockSettingsGroup` (`engine-security`); i punti opzionali del Giro 1 (`Account Dark`, `font_scale=2.0` hardware e `gfxinfo`/cold start su build `release` R8 senza `screenrecord`) sono stati chiusi nel **Giro 2b** qui sotto.
+
+---
+
+## Giro 2b — Build reale `release` R8 (`1.9.1-r8qa`) su Tab S9 (2026-12-08)
+
+Collaudo dedicato alla **vera variante `release`** con R8 (`isMinifyEnabled = true`), `isShrinkResources = true`, ART Baseline Profile e tutti i 21 moduli `engine-*` in variante `release`, compilata con il flag QA opt-in `-Ppampa.qaReleaseAsDebugId=true` (`com.pampa.store.debug`, `1.9.1-r8qa`, `8.795.209 B`, SHA-256 `05d9552f9f31ed98117d26820f986a8f416f8e44c6cd5aa6e82027a182e69757`) per coesistere con la release di produzione `com.pampa.store` (`1.9.1`).
+
+- **Nota diagnostica build:** un tentativo intermedio di applicare `isMinifyEnabled = true` sulla variante `debug` aveva fatto collegare da AGP `engine-ui/src/debug/.../RecordedLayerGraph.kt` (reflection debug-only `ComposeDependencies`, assente in `src/release/` che è no-op). Spostando il flag QA opt-in dentro `buildTypes.release` (`COMPOSE_DEPS_HITS=0`), si testa esattamente il bytecode e le risorse R8 di produzione.
+- **Esecuzione su Tab S9 (`R52X50DKRBW`):** `Claude Opus 5.5` primario (`xhigh`) su `PC_fisso`, finestra `10:46–11:02 CET`, chiuso alle `10:53:57 CET` senza `screenrecord`, con ripristino completo + disinstallazione `.debug` + post-check indipendente `Fluid engine v4` 100% pulito (`com.pampa.store` `1.9.1` intatta).
+- **Ispezione visiva indipendente offline:** **Codex `gpt-6.2-sol` (`xhigh`)** su tutti gli 8 `.png` e i log in `D:\pampa-store-qa\run2b\` (sola lettura, zero `adb` / `device_*`).
+
+### Evidenze raccolte (`D:\pampa-store-qa\run2b\` su `PC_fisso`)
+
+- **Verifica rifiniture `2f9f5b0` in Chiaro (5 scatti):** `01_detail_r8_light.png`, `02_account_r8_light.png`, `03_account_licenses_r8_light.png`, `04_hub_signin_r8_light.png`, `05_hub_places_r8_light.png`.
+- **Copertura Scuro e `font_scale=2.0` reale (3 scatti):** `06_account_r8_dark.png`, `07_account_r8_dark_200.png`, `08_home_r8_dark_200.png`.
+- **Diagnostica:** `coldstart_r8.txt`, `gfxinfo_r8.txt`, `logcat_r8_check.txt`, `logcat_r8_full.txt` (`84.689` righe), `precheck.txt`, `postcheck.txt`.
+
+### Confronto metriche reali Tab S9 (Giro 1 `debug` + `screenrecord` vs Giro 2b `release` R8 pulito)
+
+| Metrica | Giro 1 (`debug` + `screenrecord`) | Giro 2b (`release` R8, no `screenrecord`) |
+|---|---|---|
+| Cold start (`LaunchState: COLD`, `TotalTime` / `WaitTime`) | `1.754 ms` / `1.756 ms` | **`424 ms`** / **`426 ms`** (`WARM` `461 ms`) |
+| Frame totali raccolti (`120 Hz`, budget `8,33 ms`) | `1.750` | `5.137` |
+| Janky frames | `348` (`19,89%`) | **`168` (`3,27%`)** |
+| CPU (`p50` / `p90` / `p95` / `p99`) | `14` / `36` / `48` / `109 ms` | **`11` / `18` / `23` / `48 ms`** |
+| GPU Skia OpenGL (`p50` / `p90` / `p95` / `p99`) | `5` / `7` / `8` / `11 ms` | **`6` / `7` / `8` / `12 ms`** |
+| Crash / ANR / errori R8 o serializzazione (`84.689` righe logcat) | `0` | **`0`** (`NoClassDefFoundError`, `VerifyError`, `SerializationException`, `MissingFieldException` = `0`) |
+
+### Verdetto ispezione visiva Giro 2b (`Codex gpt-6.2-sol xhigh`)
+
+- **Verdetto:** **APPROVATO CON NOTE** — **5/5 scatti Light `OK`** (tutte e tre le rifiniture di `2f9f5b0` verificate visivamente: top bar `DetailScreen` senza `↗` duplicato, hero `AccountScreen` con «Non connesso» unico + `Locale` + `9 Installate`, top bar docked Licenze ferma su «Account» con GPL-3.0 § 7 leggibile, icone uniformi a sinistra su `SignInPage` e `PlacesPage`). Catalogo live, `isShrinkResources` e tutti gli hub Account/Persone/Chat/Sicurezza/Trasferimenti funzionanti senza crash.
+- **Scuro (`06_account_r8_dark.png`, `NOTA`):** vetro scuro nitido e senza sbiancamenti, contrasti sulla barra `~9,3:1` («Home») e `~4,9:1` («Account» selezionato); chevron di disclosure di `FluidListRow` (`engine-ui`) più tenue (`~2,9:1`), segnalato a `Fluid engine v4`.
+- **Testo 200% reale (`07_account_r8_dark_200.png` e `08_home_r8_dark_200.png`, P2 upstream `engine-ui`):** i contenuti `:app` (hero, Stato/Installate, badge `Store 1.9.1-r8qa`, contatori, CTA, card app) reggono bene a `font_scale=2.0`, mentre nella pillola inferiore `FluidFloatingTabBar` (`engine-ui`, `TabWidth = 88.dp`, `MinLabelScale = 0.75f`) l'etichetta «Aggiornamenti» perde gli estremi («giorname») e tutte e 4 le etichette risultano tagliate sul bordo inferiore. **`Fluid engine v4` ha confermato che si tratta del bug Engine noto `FT-02a`, già in chiusura dentro `R36-G`** (condivisi entrambi i dettagli orizzontale e verticale dal QA visivo).
+
+final result: passed (R35 + R8 real-device verified; upstream `FT-02a` tracked in Engine `R36-G`)
+
 
