@@ -52,10 +52,6 @@
     <string name="percent_value">%1$d%%</string>
     <string name="channel_stable">Stable</string>
     <string name="channel_beta">Beta</string>
-    <string name="theme_system">System</string>
-    <string name="theme_light">Light</string>
-    <string name="theme_dark">Dark</string>
-    <string name="accent_material_you">Material You</string>
     <string name="cd_app_icon">Icon of %1$s</string>
     <string name="cd_screenshot">Screenshot %1$d of %2$d of %3$s</string>
     <string name="cd_select_update">Include %1$s in the update</string>
@@ -169,7 +165,7 @@
     <string name="account_hero_value">Guest</string>
     <string name="account_hero_title">Not signed in</string>
     <string name="account_metric_status">Status</string>
-    <string name="account_status_signed_out">Not signed in</string>
+    <string name="account_status_signed_out">Local</string>
     <string name="account_people_header">People and chat</string>
     <string name="account_people_detail">After sign-in</string>
     <string name="account_people_title">People and contacts</string>

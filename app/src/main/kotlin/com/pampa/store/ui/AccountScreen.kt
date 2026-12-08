@@ -10,10 +10,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.pampa.store.BuildConfig
-import com.pampa.store.account.sharedAccentColor
 import com.pampa.store.R
-import com.pampa.store.data.AccentSource
-import com.pampa.store.data.AppThemeMode
 import com.pampa.store.data.Channel
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.enumOrDefault
@@ -85,7 +82,6 @@ fun AccountScreen(
 ) {
     val preferences = state.preferences
     val selectableAccents = preferences.selectableAccents()
-    val themeMode = enumOrDefault(preferences.themeMode, AppThemeMode.SYSTEM)
     val defaultChannel = enumOrDefault(preferences.defaultChannel, Channel.STABLE)
     val storeChannel = enumOrDefault(preferences.storeUpdateChannel, Channel.STABLE)
     val channelLabels = Channel.entries.associateWith { channelLabel(it) }
@@ -96,7 +92,6 @@ fun AccountScreen(
     FluidScreen(
         title = stringResource(R.string.tab_account),
         subtitle = stringResource(R.string.account_subtitle),
-        titleFacets = listOf(themeModeLabel(themeMode), selectedAccentLabel(state)),
         isRefreshing = state.isRefreshing,
         onRefresh = onRefresh,
         ambient = FluidAmbient(tone = FluidHeroTone.Secondary),
@@ -114,8 +109,14 @@ fun AccountScreen(
                 description = stringResource(if (profile == null) R.string.hub_signed_out_detail else R.string.hub_signed_in_detail),
                 icon = FluidIcons.Person,
                 metrics = listOf(
-                    FluidHeroMetric(stringResource(R.string.account_metric_status),
-                        stringResource(if (profile == null) R.string.account_status_signed_out else R.string.hub_signed_in)),
+                    FluidHeroMetric(
+                        stringResource(R.string.account_metric_status),
+                        stringResource(if (profile == null) R.string.account_status_signed_out else R.string.hub_signed_in),
+                    ),
+                    FluidHeroMetric(
+                        stringResource(R.string.metric_installed),
+                        state.installedCount.toString(),
+                    ),
                 ),
                 actionLabel = stringResource(if (profile == null) R.string.hub_signin else R.string.hub_profile),
                 onAction = { onOpenAccountPage?.invoke(if (profile == null) Routes.AccountSignIn else Routes.AccountProfile) },
@@ -378,22 +379,3 @@ private fun ChannelTabs(
         )
     }
 }
-
-@Composable
-private fun themeModeLabel(mode: AppThemeMode): String = stringResource(
-    when (mode) {
-        AppThemeMode.SYSTEM -> R.string.theme_system
-        AppThemeMode.LIGHT -> R.string.theme_light
-        AppThemeMode.DARK -> R.string.theme_dark
-    },
-)
-
-@Composable
-private fun selectedAccentLabel(state: StoreUiState): String =
-    if (enumOrDefault(state.preferences.accentSource, AccentSource.PRESET) == AccentSource.DYNAMIC) {
-        stringResource(R.string.accent_material_you)
-    } else if (sharedAccentColor.matches(state.preferences.accentPreset)) {
-        stringResource(R.string.hub_shared_accent)
-    } else {
-        state.preferences.selectedAccentPreset().label
-    }

@@ -51,10 +51,6 @@
     <string name="percent_value">%1$d%%</string>
     <string name="channel_stable">Stable</string>
     <string name="channel_beta">Beta</string>
-    <string name="theme_system">Sistema</string>
-    <string name="theme_light">Chiaro</string>
-    <string name="theme_dark">Scuro</string>
-    <string name="accent_material_you">Material You</string>
     <string name="cd_app_icon">Icona di %1$s</string>
     <string name="cd_screenshot">Schermata %1$d di %2$d di %3$s</string>
     <string name="cd_select_update">Includi %1$s nell’aggiornamento</string>
@@ -168,7 +164,7 @@
     <string name="account_hero_value">Ospite</string>
     <string name="account_hero_title">Non connesso</string>
     <string name="account_metric_status">Stato</string>
-    <string name="account_status_signed_out">Non connesso</string>
+    <string name="account_status_signed_out">Locale</string>
     <string name="account_people_header">Persone e chat</string>
     <string name="account_people_detail">Dopo l’accesso</string>
     <string name="account_people_title">Persone e rubrica</string>

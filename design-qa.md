@@ -79,3 +79,38 @@ A separate crop was not required: the normalized 2160 x 2340 board keeps the her
 - [x] Run unit tests, Compose device tests, lint, debug/release builds, and APK signature verification.
 
 final result: passed
+
+---
+
+## Fluid Engine 4.0 R35 & Hub Pampa Account — Collaudo reale Tab S9 (2026-12-08)
+
+Collaudo su dispositivo fisico **Samsung Galaxy Tab S9 (`R52X50DKRBW`, 1600×2560 @ 120 Hz)** su `com.pampa.store.debug` (`1.9.1-debug`, commit `b88d269`), eseguito su `PC_fisso` (`GPT-6.2 Sol xhigh`) con ispezione visiva nativa su tutti i 14 screenshot `.png` e sull'intero walkthrough video `.mp4` (`Antigravity gemini-4-neon xhigh`).
+
+### Evidenze raccolte (`D:\pampa-store-qa\run1\` su `PC_fisso`)
+
+- **Chiaro (6 scatti):** `01_home_light.png`, `02_catalog_light.png`, `03_detail_light.png`, `04_updates_light.png`, `05_account_light.png`, `06_account_licenses_light.png`.
+- **Hub Account / Persone / Chat (5 scatti):** `07_hub_signin_light.png`, `08_hub_security_light.png`, `09_hub_places_light.png`, `10_hub_people_light.png`, `11_hub_chat_light.png`.
+- **Scuro (3 scatti):** `12_home_dark.png`, `13_catalog_dark.png`, `14_detail_dark.png`.
+- **Video walkthrough:** `pampa_store_walkthrough.mp4` (`22,73 s`, H.264 `1600×2560` @ `60 fps`, `16,26 MB`), verificato al 100% privacy-safe (solo Pampa Store, zero launcher o app esterne, account in stato Ospite).
+- **Diagnostica:** `gfxinfo.txt`, `logcat_check.txt`.
+
+### Metriche reali Tab S9
+
+| Metrica | Risultato |
+|---|---|
+| Cold start (`TotalTime` / `WaitTime`) | `1.754 ms` / `1.756 ms` |
+| Refresh rate display | `120 Hz` (budget `8,33 ms`) |
+| GPU Skia OpenGL (`p50` / `p90` / `p95` / `p99`) | **`5 ms` / `7 ms` / `8 ms` / `11 ms`** (0 frame ≥ `16 ms`, max `15 ms`) |
+| Frame totali (build `debug` con `screenrecord` 1600×2560@60fps) | `1.750` (`348` janky / `19,89%`, `p50=14 ms`, `p90=36 ms`, `p95=48 ms`, `p99=109 ms`) |
+| Stabilità (`logcat`) | **0 crash, 0 ANR**, 0 `FATAL EXCEPTION`, 0 `NoClassDefFoundError` / `VerifyError` |
+| Verifica guardia firma IPC dal vivo | 1 `SecurityException` attesa su `StoreToolHostProvider` contro client firmato release (`PampAI/Aria 1.4.0`), gestita senza crash |
+
+### Verdetto Design QA & Rifiniture applicate post-QA
+
+- **Verdetto:** **APPROVATO CON NOTE** — conformità piena a **D1/D2** (pillola flottante unica in basso a 4 schede `Home`, `Catalogo`, `Aggiornamenti`, `Account` senza rail laterale, layout tablet a 2 colonne pulito, ambient canvas Nebula e vetro rifrattivo 4.0 R35 nitidi in Chiaro e Scuro).
+- **Rifiniture applicate subito dopo l'ispezione visiva:**
+  1. Rimossi i `titleFacets` (`Sistema` / accento) da `AccountScreen` così la top bar compatta durante lo scroll sulle Licenze resta ancorata su **«Account»**; eliminata la doppia dicitura «Non connesso» nella hero (`Stato: Locale` + contatore app installate).
+  2. Uniformate le icone iniziali nei `FluidListGroup` delle sottopagine Hub (`SignInPage` e `PlacesPage`) per eliminare il disallineamento del testo a sinistra.
+  3. Eliminata la duplicazione del tasto `Apri` (`↗`) nella toolbar di `DetailScreen` quando l'azione principale centrale è già `Apri`.
+- **Note aperte non bloccanti:** la stringa *"codice del telefono"* in `Sicurezza` proviene da `FluidAppLockSettingsGroup` (`engine-security`); `15_account_dark.png` e lo spot-check `font_scale=2.0` su hardware (già coperti su tutte le 26 schermate in `StoreAccessibilityMatrixTest`) insieme a una lettura `gfxinfo` su build `release` senza `screenrecord` restano opzionali per un futuro giro rapido.
+

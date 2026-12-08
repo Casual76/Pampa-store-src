@@ -30,6 +30,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidCheckbox
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Security
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -88,7 +89,7 @@ internal fun PlacesPage(page: HubPage) {
             FluidListGroup(glass = true) {
                 HubRow(R.string.hub_place_add, icon = FluidIcons.Add, enabled = !page.state.busy) { edit = PlaceEdit(null) }
                 FluidListDivider()
-                HubRow(R.string.hub_place_access) { page.open(Routes.AccountPlaceAccess) }
+                HubRow(R.string.hub_place_access, icon = FluidIcons.Security) { page.open(Routes.AccountPlaceAccess) }
             }
         }
         if (places?.isEmpty() == true) item { FluidSectionFootnote(stringResource(R.string.hub_no_places)) }

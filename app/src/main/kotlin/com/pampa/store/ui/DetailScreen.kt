@@ -211,7 +211,7 @@ fun DetailScreen(
             if (onRefresh != null) {
                 button(StoreToolbarIds.Refresh, FluidIcons.Refresh, refreshLabel, onClick = onRefresh)
             }
-            if (app.installedVersion != null && app.entry.packageName.isNotBlank()) {
+            if (app.installedVersion != null && app.entry.packageName.isNotBlank() && action != DetailAction.Open) {
                 button(StoreToolbarIds.Open, FluidIcons.OpenInNew, openLabel, onClick = { onOpen(app.entry.packageName) })
             }
         },

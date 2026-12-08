@@ -3,7 +3,7 @@
 - **Ultimo aggiornamento:** 2026-12-08
 - **Branch corrente:** `t3/pampa-store-engine-r35-hub` (base `origin/master` @ `b5a6bc6`)
 - **Submodule `engine/`:** aggiornato al commit R35 **`5616b73c29e1872aaee6a30436ce9ab4d1bf52db`** (`origin/t3/liquid-glass-engine`, `4.0.0-dev`)
-- **Stato corrente:** **Fase 5 completata e verificata — avvio Fase 6 (Verifica su Tab S9 `R52X50DKRBW` + Video README)**
+- **Stato corrente:** **Tutte le Fasi (0–6) completate e verificate su branch `t3/pampa-store-engine-r35-hub`**
 
 ---
 
@@ -18,7 +18,7 @@
 | Fase 3 | Hub Pampa Account (`engine-account-host`, passkey PRF, Google, custodia, QR transfer, `AppearanceStore`, `PlacesStore`/`PlacesConsent`, `StoreBackupJob`) | **Completata** | Impl GPT-6.2 Sol xhigh + review Claude Primary xhigh (1 bloccante, 2 alti, 10 medi e bassi tutti risolti + allineamento contratti server `POST /v1/keys/reset` e `DELETE /v1/passkeys/{id}` verificati con `Fluid engine v4`) + `pampa-store-f3-server-align-1` (`assembleDebug` + `compileDebugAndroidTestKotlin` + 145/145 test + `lintDebug` 0 errori, `SECRET_HITS=0`) |
 | Fase 4 | Hub Persone, Rubrica, Chat (`PeopleChatMethods` M-20, `PeopleGroups` M-26 con `groups = false`, `PeopleChatSeals` M-41) e `engine-push-fcm` | **Completata** | Impl Claude Primary xhigh + review GPT-6.2 Sol xhigh (3 bloccanti B1–B3, 7 alti A1–A7, medi/bassi tutti risolti: sync `K_com(persona)`/`K_com(rubrica)`, recinzione generazione, `verifiedTlsSocket`, M-45 nome account+lock+`POST_NOTIFICATIONS`, deep link F7 `people`+`pid`/`people.add`, `PUT /v1/devices/{id}/push` strict) + `pampa-store-f4-review-fixes-4` (`assembleDebug` + `compileDebugAndroidTestKotlin` + 180/180 test + `lintDebug` 0 errori, `SECRET_HITS=0`) |
 | Fase 5 | Coordinamento `Fluid engine v4` / `Pampa Mail`, hardening sicurezza IPC/D2D/R8 (`assembleRelease`), accessibilità 200%/RTL/chiaro-scuro | **Completata** | Impl GPT-6.2 Sol xhigh + review Claude Primary xhigh (0 bloccanti; A2, M1–M4, B1–B4 risolti + 2 bug TalkBack `HubField`/`QrScannerScreen` corretti; A1 LibrePods GPL-3.0 § 7 tracciato per decisione titolare) + `pampa-store-f5-final-1` (`assembleRelease` 8,4 MiB + `assembleDebug` + `compileDebugAndroidTestKotlin` + **195/195 test** + `lintDebug` & `lintVitalRelease` 0 errori, `SECRET_HITS=0`) |
-| Fase 6 | Verifica su dispositivo reale Tab S9 (`R52X50DKRBW`) via PC locale (`GPT-6.2 Sol xhigh`) + video README | **In corso** | Richiesta finestra Tab S9 a `Fluid engine v4` (incluso collaudo APK minificato B5) |
+| Fase 6 | Verifica su dispositivo reale Tab S9 (`R52X50DKRBW`) via PC locale (`GPT-6.2 Sol xhigh`) + video README | **Completata** | Collaudo reale Tab S9 (`b88d269`, 0 crash / 0 ANR, cold start 1.754 ms, GPU Liquid Glass 120 Hz `p50=5 ms / p95=8 ms`, 14 screenshot Chiaro/Hub/Scuro + video 22,73 s in `D:\pampa-store-qa\run1\`, guardia firma IPC verificata dal vivo, post-check indipendente `Fluid engine v4` 100% pulito) + ispezione visiva `gemini-4-neon xhigh` (**APPROVATO CON NOTE**) + 3 rifiniture UI applicate + aggiornamento `design-qa.md` e `README.md` |
 
 ---
 

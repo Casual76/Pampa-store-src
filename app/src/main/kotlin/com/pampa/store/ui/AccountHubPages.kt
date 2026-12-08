@@ -320,7 +320,7 @@ internal fun SignInPage(page: HubPage) {
                         page.run({ login(page.credentials) }) { page.back() }
                     }
                     FluidListDivider()
-                    HubRow(R.string.hub_register, enabled = !page.state.busy) { register = true }
+                    HubRow(R.string.hub_register, icon = FluidIcons.Person, enabled = !page.state.busy) { register = true }
                     FluidListDivider()
                     HubRow(
                         R.string.hub_continue_google,
@@ -329,7 +329,7 @@ internal fun SignInPage(page: HubPage) {
                         enabled = page.controller.googleEnabled,
                     ) { page.open(Routes.AccountGoogle) }
                     FluidListDivider()
-                    HubRow(R.string.hub_signin_recovery, enabled = !page.state.busy) { recovery = !recovery }
+                    HubRow(R.string.hub_signin_recovery, icon = FluidIcons.Lock, enabled = !page.state.busy) { recovery = !recovery }
                 }
             }
         }
