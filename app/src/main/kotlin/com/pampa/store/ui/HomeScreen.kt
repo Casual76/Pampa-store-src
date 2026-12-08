@@ -19,7 +19,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
 import dev.antigravity.fluidengine.ui.fluid.FluidHero
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroMetric
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidLoadingBlock
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
@@ -78,7 +77,7 @@ fun HomeScreen(
         contentMaxWidth = layout.contentMaxWidth,
         // Il fondale della pagina. Serve perche' il vetro sopra una superficie piatta e' invisibile
         // per costruzione: una lente che rifrange un grigio uniforme produce un grigio uniforme.
-        ambient = FluidAmbient(tone = FluidHeroTone.Primary, motif = FluidHeroMotif.Ripples),
+        ambient = FluidAmbient(tone = FluidHeroTone.Primary),
         toolbar = {
             button(StoreToolbarIds.Refresh, FluidIcons.Refresh, refreshLabel, onClick = onRefresh)
             if (activeTransfers > 0) {
@@ -99,7 +98,6 @@ fun HomeScreen(
             item {
                 FluidHero(
                     tone = FluidHeroTone.Primary,
-                    motif = FluidHeroMotif.Ripples,
                     eyebrow = stringResource(R.string.home_hero_eyebrow),
                     value = heroValue,
                     title = heroTitle,

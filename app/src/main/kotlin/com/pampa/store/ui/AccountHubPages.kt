@@ -42,6 +42,7 @@ import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccountClient
 import dev.antigravity.fluidengine.account.host.HostSession
 import dev.antigravity.fluidengine.account.host.server.SessionKind
+import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.account.ui.PampaAccountAvatar
 import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.antigravity.fluidengine.security.FluidAppLockSettingsGroup
@@ -132,6 +133,33 @@ internal fun AccountHubPage(
     open: (String) -> Unit,
     back: () -> Unit,
     argument: String? = null,
+) = AccountHubPage(
+    route = route,
+    host = host,
+    storeState = storeState,
+    lock = lock,
+    open = open,
+    back = back,
+    argument = argument,
+    onAppearanceChange = { next -> viewModel.updatePreferences { it.withEngineSettings(next) } },
+    onGlassPreferenceChange = viewModel::setGlassPreference,
+    onGlassMotionLightChange = viewModel::setGlassMotionLight,
+    onRestoreApps = viewModel::enqueueRestoredApps,
+)
+
+@Composable
+internal fun AccountHubPage(
+    route: String,
+    host: StoreAccountHost,
+    storeState: StoreUiState,
+    lock: FluidAppLock?,
+    open: (String) -> Unit,
+    back: () -> Unit,
+    argument: String? = null,
+    onAppearanceChange: (EngineSettings) -> Unit = {},
+    onGlassPreferenceChange: (Float) -> Unit = {},
+    onGlassMotionLightChange: (Boolean) -> Unit = {},
+    onRestoreApps: (Set<String>) -> Unit = {},
 ) {
     val activity = LocalContext.current.hubActivity() ?: return
     val session by host.session.state.collectAsStateWithLifecycle()
@@ -148,8 +176,8 @@ internal fun AccountHubPage(
         Routes.AccountMethods -> MethodsPage(page)
         Routes.AccountPlaces -> PlacesPage(page)
         Routes.AccountPlaceAccess -> PlaceAccessPage(page)
-        Routes.AccountAppearance -> AppearancePage(page, storeState, viewModel)
-        Routes.AccountBackup -> BackupPage(page, storeState, viewModel::enqueueRestoredApps)
+        Routes.AccountAppearance -> AppearancePage(page, storeState, onAppearanceChange, onGlassPreferenceChange, onGlassMotionLightChange)
+        Routes.AccountBackup -> BackupPage(page, storeState, onRestoreApps)
         Routes.AccountActivity -> ActivityPage(page)
         Routes.AccountApps -> ConnectedAppsPage(page)
         Routes.AccountRecoveryCode -> RecoveryCodePage(page)
@@ -216,15 +244,19 @@ internal fun HubField(
     secret: Boolean = false,
     keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
     changed: (String) -> Unit,
-) = FluidTextField(
-    value = text,
-    onValueChange = { changed(it.take(limit)) },
-    label = stringResource(label),
-    glass = true,
-    secret = secret,
-    keyboardOptions = keyboardOptions,
-    modifier = Modifier.fillMaxWidth(),
-)
+) {
+    val labelText = stringResource(label)
+    FluidTextField(
+        value = text,
+        onValueChange = { changed(it.take(limit)) },
+        label = labelText,
+        placeholder = labelText,
+        glass = true,
+        secret = secret,
+        keyboardOptions = keyboardOptions,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
 
 @Composable
 internal fun HubConfirm(
@@ -272,7 +304,7 @@ internal fun HubEditText(
 }
 
 @Composable
-private fun SignInPage(page: HubPage) {
+internal fun SignInPage(page: HubPage) {
     var register by rememberSaveable { mutableStateOf(false) }
     var recovery by rememberSaveable { mutableStateOf(false) }
     FluidSecureWindowHold(active = recovery && page.signedIn == null, blockScreenshots = true)
@@ -443,7 +475,7 @@ private fun ProfilePage(page: HubPage) {
 }
 
 @Composable
-private fun SecurityPage(page: HubPage) {
+internal fun SecurityPage(page: HubPage) {
     var openRecovery by rememberSaveable { mutableStateOf(false) }
     FluidSecureWindowHold(active = openRecovery, blockScreenshots = true)
     var recovery by remember { mutableStateOf("") }
@@ -578,20 +610,26 @@ internal fun SignedInRequired(page: HubPage, @StringRes title: Int) {
 }
 
 @Composable
-private fun AppearancePage(page: HubPage, state: StoreUiState, viewModel: StoreViewModel) {
+private fun AppearancePage(
+    page: HubPage,
+    state: StoreUiState,
+    onAppearanceChange: (EngineSettings) -> Unit,
+    onGlassPreferenceChange: (Float) -> Unit,
+    onGlassMotionLightChange: (Boolean) -> Unit,
+) {
     val preferences = state.preferences
     val selectableAccents = preferences.selectableAccents()
     HubScreen(R.string.hub_appearance, page.back, page.message(), { page.action { page.host.appearance.synchronize() } }) {
         fluidAppearanceSection(
             settings = preferences.toEngineSettings(),
-            onSettingsChange = { next -> viewModel.updatePreferences { it.withEngineSettings(next) } },
+            onSettingsChange = onAppearanceChange,
             brand = PampaBrand,
             presets = selectableAccents,
             glass = true,
             glassPreference = preferences.glassPreference.sanitizedGlassPreference() ?: FluidGlassPreference.Default,
-            onGlassPreferenceChange = viewModel::setGlassPreference,
+            onGlassPreferenceChange = onGlassPreferenceChange,
             glassMotionLight = preferences.glassMotionLight,
-            onGlassMotionLightChange = viewModel::setGlassMotionLight,
+            onGlassMotionLightChange = onGlassMotionLightChange,
         )
     }
 }

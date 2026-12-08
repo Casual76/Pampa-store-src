@@ -208,7 +208,7 @@
     <string name="account_catalog_cache">Offline cache in use</string>
     <string name="account_catalog_online">Online sync</string>
     <string name="account_android_only">Pampa Store distributes Android apps only. The old Windows builds are historical and no longer supported.</string>
-    <string name="licenses_gpl_section7">GPL-3.0 § 7: the author of the Fluid Engine grants an additional permission to combine it with Google Play services, Google Identity, Credential Manager for Play services and Firebase Cloud Messaging, which the optional modules engine-auth-google and engine-push-fcm bring into the APK. They stay off until you sign in. The rest of the GPL-3.0 applies as it is: the source code goes to whoever receives the APK.</string>
+    <string name="licenses_gpl_section7">Under GPL-3.0 § 7, Alessio Pampaloni grants additional permission on his code in Pampa Store and Fluid Engine to combine and distribute them with Google Play services, Google Identity, Credential Manager for Play services, and Firebase Cloud Messaging (full text in LICENSES/Permesso-librerie-Google.md; LibrePods code in engine-ui is excluded). The optional engine-auth-google and engine-push-fcm modules require external configuration: Google runs only when chosen and Firebase starts only after account sign-in. The remaining GPL-3.0 terms apply, including making the corresponding source available to recipients.</string>
     <plurals name="updates_ready">
         <item quantity="one">update ready</item>
         <item quantity="other">updates ready</item>
@@ -397,8 +397,6 @@
     <string name="hub_reset">Start over</string>
     <string name="hub_reset_detail">Starting over replaces your encryption keys. Data encrypted with the old keys will be lost.</string>
     <string name="hub_reset_final">Confirm that you want to permanently lose access to the data encrypted with your current keys.</string>
-    <string name="hub_reset_needs_keys">Open encryption on this device before starting over.</string>
-    <string name="hub_reset_needs_passkey">Use a synced passkey that supports encryption to start over.</string>
     <string name="hub_restore_account">Restore account</string>
     <string name="hub_restore_backup">Restore apps from backup</string>
     <string name="hub_restore_none">No apps from this backup are available to install.</string>

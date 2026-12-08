@@ -54,6 +54,7 @@ import com.pampa.store.data.sortedFor
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferControls
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferOverview
+import dev.antigravity.fluidengine.qr.FluidQrLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.FluidSelectHost
@@ -623,20 +624,37 @@ class StoreUiPhase2Test {
         assertEquals(listOf(true), motionLight)
 
         scrollIntoView(hasTestTag("account-store-channel"))
-        scrollIntoView(hasText("ZXing"))
         scrollIntoView(hasText("Fluid Engine"))
+        scrollIntoView(hasText("ZXing"))
+        scrollIntoView(hasText("Bouncy Castle"))
         scrollIntoView(hasTestTag("account-gpl-section7"))
         assertTrue(count(hasText("§ 7", substring = true)) > 0)
         assertTrue(count(hasText("engine-push-fcm", substring = true)) > 0)
     }
 
     @Test
-    fun theLicenceListCarriesTheEngineZxingAndTheSection7Permission() {
-        val names = (dev.antigravity.fluidengine.qr.FluidQrLicenses + StoreThirdPartyLicenses).map { it.name }
-        assertTrue("ZXing" in names)
-        assertTrue("Fluid Engine" in names)
+    fun theLicenceListCarriesTheEngineAndThePhaseFiveAttributions() {
+        val names = (FluidQrLicenses + StoreThirdPartyLicenses).map { it.name }
+        assertTrue(
+            names.containsAll(
+                listOf(
+                    "Fluid Engine",
+                    "CameraX",
+                    "ZXing",
+                    "Bouncy Castle",
+                    "OkHttp, Okio",
+                    "SLF4J",
+                    "engine-auth-google",
+                    "engine-push-fcm",
+                ),
+            ),
+        )
         val permission = StoreThirdPartyLicenses.single { "§ 7" in it.name }
-        assertTrue("engine-auth-google" in permission.role && "engine-push-fcm" in permission.role)
+        assertTrue(
+            "Pampa Store" in permission.role &&
+                "Google Play services" in permission.role &&
+                "Firebase Cloud Messaging" in permission.role,
+        )
     }
 
     // ---------------------------------------------------------------------------------------------

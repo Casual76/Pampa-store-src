@@ -207,7 +207,7 @@
     <string name="account_catalog_cache">Cache offline attiva</string>
     <string name="account_catalog_online">Sincronizzazione online</string>
     <string name="account_android_only">Pampa Store distribuisce esclusivamente app Android. Le vecchie build Windows sono storiche e non più supportate.</string>
-    <string name="licenses_gpl_section7">GPL-3.0 § 7: l’autore del Fluid Engine concede un permesso aggiuntivo per unirlo con Google Play services, Google Identity, Credential Manager per Play services e Firebase Cloud Messaging, che i moduli opzionali engine-auth-google ed engine-push-fcm portano nell’APK. Restano spenti fino all’accesso. Il resto della GPL-3.0 vale com’è: i sorgenti vanno a chi riceve l’APK.</string>
+    <string name="licenses_gpl_section7">Ai sensi della GPL-3.0 § 7, Alessio Pampaloni concede sul proprio codice di Pampa Store e Fluid Engine un permesso aggiuntivo per combinarli e distribuirli con Google Play services, Google Identity, Credential Manager per Play services e Firebase Cloud Messaging (testo completo in LICENSES/Permesso-librerie-Google.md; resta escluso il codice di LibrePods in engine-ui). I moduli opzionali engine-auth-google ed engine-push-fcm richiedono una configurazione esterna: Google parte solo su scelta dell’utente e Firebase solo dopo l’accesso all’account. Valgono tutte le altre condizioni della GPL-3.0, inclusa la disponibilità dei sorgenti corrispondenti.</string>
     <plurals name="updates_ready">
         <item quantity="one">aggiornamento pronto</item>
         <item quantity="many">aggiornamenti pronti</item>
@@ -413,8 +413,6 @@
     <string name="hub_reset">Ricomincia</string>
     <string name="hub_reset_detail">Ricominciare sostituisce le chiavi di cifratura. I dati cifrati con le vecchie chiavi andranno persi.</string>
     <string name="hub_reset_final">Conferma di voler perdere definitivamente l’accesso ai dati cifrati con le chiavi attuali.</string>
-    <string name="hub_reset_needs_keys">Apri la cifratura su questo dispositivo prima di ricominciare.</string>
-    <string name="hub_reset_needs_passkey">Per ricominciare usa una passkey sincronizzata che supporta la cifratura.</string>
     <string name="hub_restore_account">Ripristina account</string>
     <string name="hub_restore_backup">Ripristina app da backup</string>
     <string name="hub_restore_none">Nessuna app di questo backup è disponibile per l’installazione.</string>
@@ -459,10 +457,12 @@
     <string name="hub_working">Operazione in corso…</string>
     <plurals name="hub_restore_offer">
         <item quantity="one">Avevi %d app Pampa: installarla?</item>
+        <item quantity="many">Avevi %d app Pampa: installarle?</item>
         <item quantity="other">Avevi %d app Pampa: installarle?</item>
     </plurals>
     <plurals name="hub_restore_available">
         <item quantity="one">%d app è disponibile per l’installazione.</item>
+        <item quantity="many">%d app sono disponibili per l’installazione.</item>
         <item quantity="other">%d app sono disponibili per l’installazione.</item>
     </plurals>
     <!-- Fase 4 · Persone, rubrica, Chat e campanello -->
@@ -600,6 +600,7 @@
     <string name="notify_channel_updates_desc">Avvisa quando è disponibile una nuova versione delle app installate o di Pampa Store.</string>
     <plurals name="notify_updates_summary">
         <item quantity="one">1 aggiornamento pronto</item>
+        <item quantity="many">%d aggiornamenti pronti</item>
         <item quantity="other">%d aggiornamenti pronti</item>
     </plurals>
     <string name="notify_channel_people_name">Persone e condivisioni</string>

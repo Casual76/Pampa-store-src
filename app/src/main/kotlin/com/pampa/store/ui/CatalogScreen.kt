@@ -27,7 +27,6 @@ import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.sortedFor
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidLoadingBlock
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
@@ -86,7 +85,6 @@ fun CatalogScreen(
         contentMaxWidth = layout.contentMaxWidth,
         ambient = FluidAmbient(
             tone = FluidHeroTone.SecondaryToTertiary,
-            motif = FluidHeroMotif.Cards,
         ),
         toolbar = {
             button(StoreToolbarIds.Refresh, FluidIcons.Refresh, refreshLabel, onClick = onRefresh)

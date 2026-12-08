@@ -121,6 +121,7 @@ internal class HubTestServer : AccountHttp {
     var remotePrefs: JsonArray = JsonArray(emptyList())
     val volumes = sortedMapOf<Long, ByteArray>()
     val pushTokens = LinkedHashMap<String, String?>()
+    var extraRoutes: Map<String, JsonObject> = emptyMap()
     private val syncCollections = LinkedHashMap<String, LinkedHashMap<String, JsonObject>>()
     private var syncSeq = 0L
     private var epoch = 0
@@ -330,6 +331,7 @@ internal class HubTestServer : AccountHttp {
             operation.startsWith("GET /v1/backups/") -> {
                 return@synchronized ServerResponse(200, volumes.getValue(path.substringAfterLast('/').toLong()), null)
             }
+            operation in extraRoutes -> extraRoutes.getValue(operation)
             else -> StoreAccountApi.Empty
         }
         if (dropAfter == operation) {

@@ -42,7 +42,9 @@
     <application
         android:name=".PampaStoreApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="Pampa Store"
         android:supportsRtl="true"
@@ -57,7 +59,6 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -97,7 +98,8 @@
         <provider
             android:name=".pampai.StoreToolHostProvider"
             android:authorities="${applicationId}.ai.tools"
-            android:exported="true">
+            android:exported="true"
+            tools:ignore="ExportedContentProvider">
             <meta-data
                 android:name="dev.antigravity.fluidengine.ai.TOOL_HOST"
                 android:value="1" />
@@ -122,6 +124,11 @@
                 android:name="androidx.work.WorkManagerInitializer"
                 tools:node="remove" />
         </provider>
+
+        <!--
+            FirebaseInitProvider, firebase_messaging_auto_init_enabled, analytics e notification delegation
+            sono disattivati nel manifest di engine-push-fcm (verificati da StoreSecurityHardeningTest).
+        -->
 
     </application>
 </manifest>

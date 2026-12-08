@@ -156,10 +156,12 @@ internal fun QrScannerScreen(
             }
         }
         item {
+            val pasteLabel = stringResource(R.string.hub_paste_qr)
             FluidTextField(
                 value = manual,
                 onValueChange = { manual = it.take(4096) },
-                label = stringResource(R.string.hub_paste_qr),
+                label = pasteLabel,
+                placeholder = pasteLabel,
                 secret = true,
                 glass = true,
                 modifier = Modifier.fillMaxWidth(),

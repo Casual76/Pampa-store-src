@@ -62,10 +62,17 @@ class Fase0BootstrapTest {
             "https://staging.pampa-apps.com",
             StoreBuildConfig.resolveAccountBaseUrl("  https://staging.pampa-apps.com/  "),
         )
-        val effective = StoreBuildConfig.resolveAccountBaseUrl(BuildConfig.ACCOUNT_BASE_URL)
+        val configured = BuildConfig.ACCOUNT_BASE_URL.trim().trimEnd('/')
         assertTrue(
-            "ACCOUNT_BASE_URL deve essere un URL http(s) valido: $effective",
-            effective.startsWith("https://") || effective.startsWith("http://127.0.0.1") || effective.startsWith("http://localhost"),
+            "ACCOUNT_BASE_URL deve essere configurato con schema HTTPS",
+            configured.startsWith("https://", ignoreCase = true),
+        )
+        val expectedNormalized = "https://" + configured.substringAfter("://")
+        val effective = StoreBuildConfig.resolveAccountBaseUrl(BuildConfig.ACCOUNT_BASE_URL)
+        assertEquals(
+            "ACCOUNT_BASE_URL configurato deve essere accettato senza ripiegare su un altro endpoint",
+            expectedNormalized,
+            effective,
         )
     }
 

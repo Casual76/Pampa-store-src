@@ -20,13 +20,13 @@ import com.pampa.store.data.enumOrDefault
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.ui.PampaAccountAvatar
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.qr.FluidQrLicenses
 import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
 import dev.antigravity.fluidengine.ui.fluid.icons.History
 import dev.antigravity.fluidengine.ui.fluid.icons.Link
 import dev.antigravity.fluidengine.ui.fluid.icons.LocationOn
 import dev.antigravity.fluidengine.ui.fluid.icons.Palette
 import dev.antigravity.fluidengine.ui.fluid.icons.PhoneAndroid
-import dev.antigravity.fluidengine.qr.FluidQrLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidEngineLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge

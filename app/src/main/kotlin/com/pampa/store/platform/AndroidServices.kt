@@ -6,9 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.net.toUri
 import com.pampa.store.data.InstallEvent
 import com.pampa.store.data.InstallPrerequisites
 import com.pampa.store.util.areVersionsEquivalent
@@ -21,8 +21,7 @@ import kotlinx.coroutines.flow.takeWhile
 
 class AndroidAppService(private val context: Context) {
     fun installPrerequisites(): InstallPrerequisites {
-        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-            context.packageManager.canRequestPackageInstalls()
+        val allowed = context.packageManager.canRequestPackageInstalls()
         return if (allowed) {
             InstallPrerequisites()
         } else {
@@ -45,7 +44,7 @@ class AndroidAppService(private val context: Context) {
         context.startActivity(
             Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${context.packageName}"),
+                "package:${context.packageName}".toUri(),
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
@@ -73,7 +72,7 @@ class AndroidAppService(private val context: Context) {
         if (packageName.isBlank()) return false
         return runCatching {
             context.startActivity(
-                Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
+                Intent(Intent.ACTION_DELETE, "package:$packageName".toUri())
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }.isSuccess
@@ -186,9 +185,7 @@ class AppInstaller(private val context: Context) {
             emit(InstallEvent.Failure("missing_file", "APK non trovato."))
             return@flow
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !context.packageManager.canRequestPackageInstalls()
-        ) {
+        if (!context.packageManager.canRequestPackageInstalls()) {
             emit(InstallEvent.Failure("permission", "Autorizza Pampa Store a installare app e riprova."))
             return@flow
         }

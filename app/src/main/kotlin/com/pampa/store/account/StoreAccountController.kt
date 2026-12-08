@@ -580,9 +580,9 @@ internal class StoreAccountController(
         if (!view.started) return startEncryption(credentials)
         val startGen = host.people.currentConsentSession()?.first
         val reauthPasskey = reauthenticate(credentials)
-        val prf = reauthPasskey?.prfOutput()
+        val prf = reauthPasskey.prfOutput()
         val syncedPrfDoor = try {
-            if (reauthPasskey != null && prf != null && reauthPasskey.authenticatorData.backedUp) {
+            if (prf != null && reauthPasskey.authenticatorData.backedUp) {
                 DoorSecret.prf(reauthPasskey.credentialId, prf, synced = true)
             } else {
                 null

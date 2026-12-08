@@ -3,7 +3,7 @@
 - **Ultimo aggiornamento:** 2026-12-08
 - **Branch corrente:** `t3/pampa-store-engine-r35-hub` (base `origin/master` @ `b5a6bc6`)
 - **Submodule `engine/`:** aggiornato al commit R35 **`5616b73c29e1872aaee6a30436ce9ab4d1bf52db`** (`origin/t3/liquid-glass-engine`, `4.0.0-dev`)
-- **Stato corrente:** **Fase 4 completata e verificata — avvio Fase 5 (Hardening Sicurezza IPC/D2D/R8 e Accessibilità)**
+- **Stato corrente:** **Fase 5 completata e verificata — avvio Fase 6 (Verifica su Tab S9 `R52X50DKRBW` + Video README)**
 
 ---
 
@@ -17,8 +17,8 @@
 | Fase 2 | Salto Estetico UI 4.0 R35 (`FluidIcons`, toolbar dichiarata, `FluidExpandableSearch`, `FluidDropletActionButton`, `FluidGlassTabs`, `FluidSelect`, `FluidCheckbox`, `FluidSweep`) | **Completata** | Impl Claude Primary xhigh + review GPT-6.2 Sol xhigh (3 Alti, 7 Medi, 1 Basso tutti risolti) + `pampa-store-f2-review-fixes-5` (`assembleDebug` + `compileDebugAndroidTestKotlin` + 117/117 test + `lintDebug` 0 errori, `SECRET_HITS=0`) |
 | Fase 3 | Hub Pampa Account (`engine-account-host`, passkey PRF, Google, custodia, QR transfer, `AppearanceStore`, `PlacesStore`/`PlacesConsent`, `StoreBackupJob`) | **Completata** | Impl GPT-6.2 Sol xhigh + review Claude Primary xhigh (1 bloccante, 2 alti, 10 medi e bassi tutti risolti + allineamento contratti server `POST /v1/keys/reset` e `DELETE /v1/passkeys/{id}` verificati con `Fluid engine v4`) + `pampa-store-f3-server-align-1` (`assembleDebug` + `compileDebugAndroidTestKotlin` + 145/145 test + `lintDebug` 0 errori, `SECRET_HITS=0`) |
 | Fase 4 | Hub Persone, Rubrica, Chat (`PeopleChatMethods` M-20, `PeopleGroups` M-26 con `groups = false`, `PeopleChatSeals` M-41) e `engine-push-fcm` | **Completata** | Impl Claude Primary xhigh + review GPT-6.2 Sol xhigh (3 bloccanti B1–B3, 7 alti A1–A7, medi/bassi tutti risolti: sync `K_com(persona)`/`K_com(rubrica)`, recinzione generazione, `verifiedTlsSocket`, M-45 nome account+lock+`POST_NOTIFICATIONS`, deep link F7 `people`+`pid`/`people.add`, `PUT /v1/devices/{id}/push` strict) + `pampa-store-f4-review-fixes-4` (`assembleDebug` + `compileDebugAndroidTestKotlin` + 180/180 test + `lintDebug` 0 errori, `SECRET_HITS=0`) |
-| Fase 5 | Coordinamento `Fluid engine v4` / `Pampa Mail`, hardening sicurezza IPC/D2D/R8 (`assembleRelease`), accessibilità 200%/RTL/chiaro-scuro | **In corso** | Avviata |
-| Fase 6 | Verifica su dispositivo reale Tab S9 (`R52X50DKRBW`) via PC locale (`GPT-6.2 Sol xhigh`) + video README | In attesa | Richiede prenotazione Tab S9 dal thread `Fluid engine v4` |
+| Fase 5 | Coordinamento `Fluid engine v4` / `Pampa Mail`, hardening sicurezza IPC/D2D/R8 (`assembleRelease`), accessibilità 200%/RTL/chiaro-scuro | **Completata** | Impl GPT-6.2 Sol xhigh + review Claude Primary xhigh (0 bloccanti; A2, M1–M4, B1–B4 risolti + 2 bug TalkBack `HubField`/`QrScannerScreen` corretti; A1 LibrePods GPL-3.0 § 7 tracciato per decisione titolare) + `pampa-store-f5-final-1` (`assembleRelease` 8,4 MiB + `assembleDebug` + `compileDebugAndroidTestKotlin` + **195/195 test** + `lintDebug` & `lintVitalRelease` 0 errori, `SECRET_HITS=0`) |
+| Fase 6 | Verifica su dispositivo reale Tab S9 (`R52X50DKRBW`) via PC locale (`GPT-6.2 Sol xhigh`) + video README | **In corso** | Richiesta finestra Tab S9 a `Fluid engine v4` (incluso collaudo APK minificato B5) |
 
 ---
 
@@ -48,7 +48,8 @@
   - **`ST-09`:** `WeakHashMap<PeopleClient, PeopleGroups>` in `PeopleChatMethods.groupEngines` (lato Store `attachGroups` viene chiamato solo con `groups = true`).
   - **Contratto `PUT /v1/devices/{id}/push` verificato:** `{"token":"<fcm>"}` (`max 4096`, `[A-Za-z0-9:_.\-]+`) per registrare, `{"token":null}` per rimuovere all'uscita.
   - **Nota «Vicino» (`NearbyPairing`):** motore e UI pronti (`NearbyLink` iniettabile), trasporto Google Play Services Nearby non incluso per mantenere `:app` leggero e privo di binari proprietari GMS (allineato a D5).
-  - Prenotazione finestra Tab S9 per Fase 6.
+  - **Nota legale aperta (A1 — GPL-3.0 § 7 / LibrePods, decisione titolare Alessio):** [`LICENSES/Permesso-librerie-Google.md`](LICENSES/Permesso-librerie-Google.md), [`README.md`](README.md) e la pagina Licenze in app estendono il permesso aggiuntivo GPL-3.0 § 7 al codice di Pampa Store e Fluid Engine scritto da Alessio Pampaloni, ma (come già segnalato in `engine/LICENSES/Permesso-librerie-Google.md:90-97`) tale permesso non copre il codice GPL-3.0 di terzi derivato da LibrePods dentro `engine-ui`. Prima di una pubblicazione pubblica con `engine-auth-google`/`engine-push-fcm`, resta al titolare la scelta tra: (1) ottenere permesso § 7 dagli autori LibrePods, (2) distribuire una variante FOSS senza moduli Google/FCM, oppure (3) sostituire il codice LibrePods in `engine-ui`.
+- Prenotazione finestra Tab S9 per Fase 6.
 - **Pampa Mail:** `[Pampa Mail](t3-thread://v2/0c1f503b-15df-4bc4-b7b1-2a6da10718fe/mcp:7ad2781d-1c3d-435f-a14c-c3c3022f4572)` — **allineamento completato (2026-12-08):** confermati `chat.request` (M-45 con nome account + `POST_NOTIFICATIONS` + nessun extra), deep link F7 (`people`, `people`+`pid`, `people.add`), `groups = false`, e `chat.seal.*` in R36.
 
 ---

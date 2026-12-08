@@ -50,7 +50,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
 import dev.antigravity.fluidengine.ui.fluid.FluidHero
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroMetric
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidLoadingBlock
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
@@ -174,7 +173,6 @@ fun UpdatesScreen(
         // pieno da `urgent`; a coda vuota è il terziario, che è calmo.
         ambient = FluidAmbient(
             tone = if (total > 0) FluidHeroTone.Alert else FluidHeroTone.Tertiary,
-            motif = FluidHeroMotif.Ticks,
             urgent = total > 0,
         ),
         toolbar = {
@@ -213,7 +211,6 @@ fun UpdatesScreen(
         item {
             FluidHero(
                 tone = if (total > 0) FluidHeroTone.Alert else FluidHeroTone.Tertiary,
-                motif = FluidHeroMotif.Ticks,
                 urgent = total > 0,
                 eyebrow = stringResource(R.string.updates_hero_eyebrow),
                 value = total.toString(),

@@ -1,3 +1,5 @@
+import java.net.URI
+import java.net.URISyntaxException
 import java.util.Properties
 import org.gradle.api.GradleException
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -14,7 +16,30 @@ val releaseStoreFile = releaseProperty("pampa.release.storeFile", "PAMPA_RELEASE
 val releaseStorePassword = releaseProperty("pampa.release.storePassword", "PAMPA_RELEASE_STORE_PASSWORD")
 val releaseKeyAlias = releaseProperty("pampa.release.keyAlias", "PAMPA_RELEASE_KEY_ALIAS")
 val releaseKeyPassword = releaseProperty("pampa.release.keyPassword", "PAMPA_RELEASE_KEY_PASSWORD")
+fun validateAccountBaseUrl(raw: String): String {
+    val candidate = raw.trim().trimEnd('/')
+    val uri = try {
+        URI(candidate).parseServerAuthority()
+    } catch (e: URISyntaxException) {
+        throw GradleException("pampa.account.baseUrl / PAMPA_ACCOUNT_BASE_URL non valido: '$raw'", e)
+    }
+    val valid = "https".equals(uri.scheme, ignoreCase = true) &&
+        uri.host != null &&
+        uri.rawUserInfo == null &&
+        uri.rawQuery == null &&
+        uri.rawFragment == null &&
+        !uri.rawAuthority.endsWith(':') &&
+        (uri.port == -1 || uri.port in 1..65535)
+    if (!valid) {
+        throw GradleException(
+            "pampa.account.baseUrl / PAMPA_ACCOUNT_BASE_URL deve essere un URL HTTPS valido senza credenziali, query o frammento: '$raw'",
+        )
+    }
+    return "https" + uri.toASCIIString().substring(uri.scheme.length)
+}
+
 val accountBaseUrl = releaseProperty("pampa.account.baseUrl", "PAMPA_ACCOUNT_BASE_URL")
+    ?.let(::validateAccountBaseUrl)
     ?: "https://account.pampa-apps.com"
 val googleWebClientId = releaseProperty("pampa.google.webClientId", "PAMPA_GOOGLE_WEB_CLIENT_ID").orEmpty()
 val fcmAppId = releaseProperty("pampa.fcm.appId", "PAMPA_FCM_APP_ID").orEmpty()
@@ -78,6 +103,7 @@ android {
         }
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -128,6 +154,11 @@ kotlin {
     }
 }
 
+// engine-ui exposes the legacy Material icon set. Store and its engine modules use FluidIcons.
+configurations.configureEach {
+    exclude(group = "androidx.compose.material", module = "material-icons-extended")
+}
+
 dependencies {
     implementation(project(":engine-foundation"))
     implementation(project(":engine-ui"))
@@ -159,7 +190,6 @@ dependencies {
     implementation(libs.compose.animation)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.material3)
-    implementation(libs.material.icons.extended)
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)

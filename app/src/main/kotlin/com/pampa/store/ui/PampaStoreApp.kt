@@ -480,7 +480,7 @@ internal class StoreShell(
  * finché non è coperta.
  */
 @Composable
-private fun TabPage(shell: StoreShell, content: @Composable () -> Unit) {
+internal fun TabPage(shell: StoreShell, content: @Composable () -> Unit) {
     ProvideFluidChrome(
         controller = shell.chrome,
         bottomInset = FluidFloatingTabBarDefaults.ContentInset,
@@ -491,7 +491,7 @@ private fun TabPage(shell: StoreShell, content: @Composable () -> Unit) {
 
 /** Una pagina spinta da destra: niente pillola sotto. */
 @Composable
-private fun PushedPage(shell: StoreShell, content: @Composable () -> Unit) {
+internal fun PushedPage(shell: StoreShell, content: @Composable () -> Unit) {
     ProvideFluidChrome(
         controller = shell.chrome,
         bottomInset = 0.dp,

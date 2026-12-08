@@ -31,7 +31,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,7 +64,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
 import dev.antigravity.fluidengine.ui.fluid.FluidHero
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroMetric
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMotif
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
 import dev.antigravity.fluidengine.ui.fluid.FluidImageViewer
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
@@ -204,7 +206,6 @@ fun DetailScreen(
         contentMaxWidth = layout.contentMaxWidth,
         ambient = FluidAmbient(
             tone = FluidHeroTone.PrimaryToSecondary,
-            motif = FluidHeroMotif.Cards,
         ),
         toolbar = {
             if (onRefresh != null) {
@@ -230,7 +231,6 @@ fun DetailScreen(
         item {
             FluidHero(
                 tone = if (app.hasUpdate) FluidHeroTone.Primary else FluidHeroTone.PrimaryToSecondary,
-                motif = FluidHeroMotif.Cards,
                 eyebrow = stringResource(if (app.hasUpdate) R.string.detail_eyebrow_update else R.string.detail_eyebrow_app),
                 value = selectedVersion?.version?.let { "v$it" } ?: "—",
                 title = app.entry.name,
@@ -762,7 +762,12 @@ private fun DownloadStatusCard(state: DownloadState) {
             progress = null
         }
     }
-    FluidCard(glass = true, modifier = Modifier.testTag("download-status")) {
+    FluidCard(
+        glass = true,
+        modifier = Modifier
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("download-status"),
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),

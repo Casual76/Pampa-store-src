@@ -3,65 +3,106 @@ package com.pampa.store.ui
 import dev.antigravity.fluidengine.ui.fluid.FluidLicense
 
 /**
- * Le opere di terzi che lo Store porta nell'APK oltre a quelle dell'engine (`FluidEngineLicenses`) e del
- * QR (`FluidQrLicenses`), più l'engine stesso e il permesso della GPL-3.0 § 7.
+ * Le opere di terzi che lo Store porta nell'APK oltre a `FluidEngineLicenses` e `FluidQrLicenses`, più
+ * l'engine stesso e il permesso della GPL-3.0 § 7.
  *
- * Il permesso sta qui come voce e non solo in un file del repository: `engine-auth-google` ed
- * `engine-push-fcm` uniscono l'app con Google Play services e Firebase Cloud Messaging, che non sono
- * liberi, e la GPL-3.0 da sola non permetterebbe di distribuire l'opera che li contiene. Chi riceve
- * l'APK deve poterlo leggere (`engine/LICENSES/Permesso-librerie-Google.md`). Nomi e ruoli in inglese,
- * come quelli dell'engine: sono avvisi legali, non interfaccia.
+ * Il permesso sta qui come voce e nel repository (`LICENSES/Permesso-librerie-Google.md` e
+ * `engine/LICENSES/Permesso-librerie-Google.md`): `engine-auth-google` ed `engine-push-fcm` uniscono
+ * l'app con Google Play services e Firebase Cloud Messaging, che non sono liberi. Identificativi di
+ * licenza in inglese e ruoli in italiano, coerenti con `FluidEngineLicenses` e `FluidQrLicenses`.
  */
 val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
     FluidLicense(
         name = "Fluid Engine",
         author = "Alessio Pampaloni",
-        licence = "GPL-3.0 with the section 7 additional permission",
+        licence = "GPL-3.0 with section 7 additional permission",
         url = "https://www.gnu.org/licenses/gpl-3.0.html",
-        role = "The shared foundations of the Pampa apps: design system, glass, pages, transfers, notifications.",
+        role = "Le fondamenta condivise delle app Pampa: design system, vetro, pagine, trasferimenti, account e notifiche.",
     ),
     FluidLicense(
         name = "GPL-3.0 § 7 · Google libraries",
         author = "Alessio Pampaloni",
         licence = "GPL-3.0 section 7 additional permission",
-        url = "https://www.gnu.org/licenses/gpl-faq.html#GPLIncompatibleLibs",
-        role = "Lets the optional modules engine-auth-google and engine-push-fcm be combined with Google Play " +
-            "services, Google Identity, Credential Manager for Play services and Firebase Cloud Messaging. " +
-            "They stay off until you sign in. It does not cover the LibrePods code inside engine-ui.",
+        url = "https://github.com/Casual76/Pampa-store-src/blob/master/LICENSES/Permesso-librerie-Google.md",
+        role = "Permette di combinare Pampa Store e Fluid Engine (codice di Alessio Pampaloni) con Google Play services, " +
+            "Google Identity, Credential Manager per Play services e Firebase Cloud Messaging. Esclude il codice di " +
+            "LibrePods dentro engine-ui.",
+    ),
+    FluidLicense(
+        name = "engine-auth-google",
+        author = "Alessio Pampaloni",
+        licence = "GPL-3.0 with section 7 additional permission",
+        url = "https://github.com/Casual76/Pampa-store-src/blob/master/LICENSES/Permesso-librerie-Google.md",
+        role = "Accesso opzionale con Google, disponibile solo con un OAuth client ID configurato esternamente.",
+    ),
+    FluidLicense(
+        name = "engine-push-fcm",
+        author = "Alessio Pampaloni",
+        licence = "GPL-3.0 with section 7 additional permission",
+        url = "https://github.com/Casual76/Pampa-store-src/blob/master/LICENSES/Permesso-librerie-Google.md",
+        role = "Campanello push opzionale, acceso dopo l’accesso all’account solo con una configurazione Firebase completa.",
     ),
     FluidLicense(
         name = "Google Play services, Firebase Cloud Messaging",
         author = "Google LLC",
         licence = "Android Software Development Kit License",
         url = "https://developer.android.com/studio/terms",
-        role = "Optional Google sign-in and push notifications, conveyed under the section 7 permission.",
+        role = "Accesso opzionale con Google e notifiche push, distribuiti ai sensi del permesso GPL-3.0 § 7.",
     ),
     FluidLicense(
-        name = "AndroidX, Jetpack Compose, CameraX, WorkManager",
+        name = "AndroidX, Jetpack Compose, WorkManager",
         author = "The Android Open Source Project",
         licence = "Apache License 2.0",
         url = "https://www.apache.org/licenses/LICENSE-2.0",
-        role = "The interface toolkit, the camera for QR codes and the background update checks.",
+        role = "Interfaccia utente, navigazione, archiviazione e controlli periodici in background.",
+    ),
+    FluidLicense(
+        name = "CameraX",
+        author = "The Android Open Source Project",
+        licence = "Apache License 2.0",
+        url = "https://www.apache.org/licenses/LICENSE-2.0",
+        role = "Anteprima e acquisizione fotocamera per la scansione dei codici QR.",
+    ),
+    FluidLicense(
+        name = "Bouncy Castle",
+        author = "The Legion of the Bouncy Castle Inc.",
+        licence = "MIT-style Bouncy Castle License",
+        url = "https://www.bouncycastle.org/license.html",
+        role = "Primitive crittografiche leggere per la custodia E2E, Persone e Chat.",
     ),
     FluidLicense(
         name = "Kotlin, kotlinx.coroutines, kotlinx.serialization",
         author = "JetBrains s.r.o.",
         licence = "Apache License 2.0",
         url = "https://www.apache.org/licenses/LICENSE-2.0",
-        role = "The language, background work and the catalogue format.",
+        role = "Linguaggio, concorrenza e serializzazione del catalogo e dei protocolli.",
     ),
     FluidLicense(
         name = "Ktor",
         author = "JetBrains s.r.o.",
         licence = "Apache License 2.0",
         url = "https://www.apache.org/licenses/LICENSE-2.0",
-        role = "Reads the catalogue and the app manifests from the network.",
+        role = "Client di rete per catalogo, manifest e scaricamento APK.",
+    ),
+    FluidLicense(
+        name = "OkHttp, Okio",
+        author = "Square, Inc.",
+        licence = "Apache License 2.0",
+        url = "https://github.com/square/okhttp",
+        role = "Motore HTTP/TLS sottostante alle connessioni sicure di rete.",
+    ),
+    FluidLicense(
+        name = "SLF4J",
+        author = "QOS.ch",
+        licence = "MIT License",
+        url = "https://www.slf4j.org/license.html",
+        role = "Facciata di logging usata dai moduli di rete.",
     ),
     FluidLicense(
         name = "Coil",
         author = "Coil Contributors",
         licence = "Apache License 2.0",
         url = "https://www.apache.org/licenses/LICENSE-2.0",
-        role = "Loads app icons and screenshots.",
+        role = "Caricamento e cache delle icone e delle schermate delle app.",
     ),
 )
