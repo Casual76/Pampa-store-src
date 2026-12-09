@@ -1,6 +1,6 @@
 # Pampa Store Android — Stato Operativo Migrazione R35 & Hub Account
 
-- **Ultimo aggiornamento:** 2026-12-08
+- **Ultimo aggiornamento:** 2026-12-09
 - **Branch corrente:** `t3/pampa-store-engine-r35-hub` (base `origin/master` @ `b5a6bc6`)
 - **Submodule `engine/`:** aggiornato al commit **R36 `9ef28de445ab9ddf9c867226cbbfad3e2a9e6981`** (`origin/t3/liquid-glass-engine`, `4.0.0-dev`)
 - **Stato corrente:** **Tutte le Fasi (0–6) + Adozione Fluid Engine 4.0 R36 (`ST-01..09`, `FW-01/11/12`, `FT-02a`) completate e verificate su branch `t3/pampa-store-engine-r35-hub`**
