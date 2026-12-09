@@ -115,6 +115,7 @@ internal class StoreAccountHost private constructor(
         storeToken = { session.storeToken() },
         push = { push.state.value },
         peopleSync = peopleSync,
+        currentRootEpoch = { runCatching { keyring.loadCustody()?.rootOfChain() ?: 0 }.getOrDefault(0) },
         onRevoked = { reason -> session.onRevoked(reason) },
         verifySession = { controller.checkRevocationOrRefresh() },
     )

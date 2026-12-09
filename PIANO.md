@@ -2,8 +2,8 @@
 
 > **Perimetro rigido:** esclusivamente `:app` Android e relativi moduli Android del repository (`Pampa-store-src`). `desktopApp` e il server `Pampa-account` non vanno mai toccati.
 > **Ramo base:** `origin/master` (branch di lavoro: `t3/pampa-store-engine-r35-hub`).
-> **Target Fluid Engine:** `4.0.0-dev` — commit R35 `5616b73c29e1872aaee6a30436ce9ab4d1bf52db` (`origin/t3/liquid-glass-engine`).
-> **Stato documento:** Approvato da Alessio il 2026-12-07 (decisioni D1–D7 registrate al § 4). Fasi 0–6 completate e verificate su Tab S9 (Giro 1 debug + Giro 2b release R8).
+> **Target Fluid Engine:** `4.0.0-dev` — aggiornato a **R36 `9ef28de445ab9ddf9c867226cbbfad3e2a9e6981`** (partendo da R35 `5616b73c2`, `origin/t3/liquid-glass-engine`).
+> **Stato documento:** Approvato da Alessio il 2026-12-07 (decisioni D1–D7 registrate al § 4). Fasi 0–6 + adozione Fluid Engine 4.0 R36 (`ST-01..09`, `FT-02a`) completate e verificate.
 
 ---
 

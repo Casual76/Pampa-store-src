@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import dev.antigravity.fluidengine.account.AccountChatCapabilities
 import dev.antigravity.fluidengine.account.AccountProtocol
+import dev.antigravity.fluidengine.account.AccountSections
 import dev.antigravity.fluidengine.account.host.PlacesConsent
 
 /**
@@ -26,7 +27,7 @@ internal data class ChatConsentRequest(
  * delle app, o senza nessuno dentro lo Store: `RESULT_CANCELED` subito, senza mostrare niente.
  */
 internal object StoreChatConsent {
-    const val SECTION = "chat.request"
+    const val SECTION = AccountSections.CHAT_REQUEST
 
     fun isRequest(intent: Intent?): Boolean = runCatching {
         intent?.action == AccountProtocol.ACTION_OPEN && intent.getStringExtra(AccountProtocol.EXTRA_SECTION) == SECTION

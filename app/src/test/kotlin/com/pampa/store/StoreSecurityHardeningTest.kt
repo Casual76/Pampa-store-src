@@ -194,14 +194,14 @@ class StoreSecurityHardeningTest {
     }
 
     @Test
-    fun productionNegotiationAdvertisesChatWithoutGroupsOrSeals() = runBlocking {
+    fun productionNegotiationAdvertisesChatAndSealsWithoutGroups() = runBlocking {
         val host = StoreAccountHost.create(app)
         try {
             val reply = host.protocol.handle(MailPackage, AccountProtocol.METHOD_NEGOTIATE, null)
             val capabilities = reply.getValue("capabilities").jsonArray.map { it.jsonPrimitive.content }
             assertTrue(AccountChatCapabilities.CHAT in capabilities)
+            assertTrue(AccountChatCapabilities.SEAL in capabilities)
             assertFalse(AccountChatCapabilities.GROUPS in capabilities)
-            assertFalse(AccountChatCapabilities.SEAL in capabilities)
             assertFalse(host.people.chat.value.groups)
         } finally {
             host.scope.cancel()

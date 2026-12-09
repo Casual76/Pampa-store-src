@@ -4,6 +4,7 @@ import android.content.Context
 import com.pampa.store.PampaStoreApplication
 import dev.antigravity.fluidengine.account.crypto.PampaBase64
 import dev.antigravity.fluidengine.account.host.AppPolicy
+import dev.antigravity.fluidengine.account.host.server.AccountHeaders
 import dev.antigravity.fluidengine.account.host.server.AccountHttp
 import dev.antigravity.fluidengine.account.host.server.ServerRequest
 import dev.antigravity.fluidengine.account.host.server.ServerResponse
@@ -118,10 +119,12 @@ internal class HubTestServer : AccountHttp {
     var revoked = false
     var logoutRevokedReason: String? = null
     var tamperKeys = false
+    var displayName = "Test Person"
     var remotePrefs: JsonArray = JsonArray(emptyList())
     val volumes = sortedMapOf<Long, ByteArray>()
     val pushTokens = LinkedHashMap<String, String?>()
     var extraRoutes: Map<String, JsonObject> = emptyMap()
+    private val idempotentResults = LinkedHashMap<String, JsonObject>()
     private val syncCollections = LinkedHashMap<String, LinkedHashMap<String, JsonObject>>()
     private var syncSeq = 0L
     private var epoch = 0
@@ -164,8 +167,17 @@ internal class HubTestServer : AccountHttp {
             path == "/v1/google/nonce" -> value("""{"nonce":"fake-nonce","nonceId":"chl_google"}""")
             operation == "POST /v1/google/link" -> StoreAccountApi.Empty.also { google = true }
             path == "/v1/recovery/redeem" -> JsonObject(loginPayload(nextDevice, kind = "recovery") - "displayName")
+            operation == "PATCH /v1/account" -> {
+                body.text("displayName")?.let { displayName = it }
+                buildJsonObject {
+                    put("displayName", displayName)
+                    put("status", "active")
+                    put("methods", buildJsonObject { put("recovery", recoveryAuthorized); put("google", google) })
+                    put("e2e", buildJsonObject { put("enabled", epoch > 0) })
+                }
+            }
             path == "/v1/account" -> buildJsonObject {
-                put("displayName", "Test Person")
+                put("displayName", displayName)
                 put("status", "active")
                 put("methods", buildJsonObject { put("recovery", recoveryAuthorized); put("google", google) })
                 put("e2e", buildJsonObject { put("enabled", epoch > 0) })
@@ -216,20 +228,25 @@ internal class HubTestServer : AccountHttp {
                 epochKind = "first"
             }
             operation == "POST /v1/keys/reset" -> {
-                check(body.text("confirm") == "ricomincia")
-                val nextEpoch = checkNotNull(body.number("epoch")).toInt()
-                check(nextEpoch == epoch + 1)
-                val incomingDoors = body.rows("doors")
-                if (incomingDoors.any { it.text("kind") == "recovery" } && !recoveryAuthorized) {
-                    return@synchronized error(409, "conflict", "no_recovery_code")
+                val idemKey = request.headers[AccountHeaders.IDEMPOTENCY_KEY]?.let { "$operation|$it" }
+                if (idemKey != null && idemKey in idempotentResults) {
+                    idempotentResults.getValue(idemKey)
+                } else {
+                    check(body.text("confirm") == "ricomincia")
+                    val nextEpoch = checkNotNull(body.number("epoch")).toInt()
+                    check(nextEpoch == epoch + 1)
+                    val incomingDoors = body.rows("doors")
+                    if (incomingDoors.any { it.text("kind") == "recovery" } && !recoveryAuthorized) {
+                        return@synchronized error(409, "conflict", "no_recovery_code")
+                    }
+                    epoch = nextEpoch
+                    rootEpoch = nextEpoch
+                    epochKind = "reset"
+                    doors.clear()
+                    syncCollections.clear()
+                    incomingDoors.forEach { d -> doors[checkNotNull(d.text("doorId"))] = d }
+                    StoreAccountApi.Empty.also { if (idemKey != null) idempotentResults[idemKey] = it }
                 }
-                epoch = nextEpoch
-                rootEpoch = nextEpoch
-                epochKind = "reset"
-                doors.clear()
-                syncCollections.clear()
-                incomingDoors.forEach { d -> doors[checkNotNull(d.text("doorId"))] = d }
-                StoreAccountApi.Empty
             }
             operation.startsWith("PUT /v1/keys/doors/") -> {
                 doors[checkNotNull(body.text("doorId"))] = body

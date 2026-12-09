@@ -130,10 +130,14 @@ class StoreAccountHostProviderTest {
         assertEquals(AppKeyResult.NoE2e, mine.appKey(KeyPurpose.APP))
         val custody = phone.host.custody.startEncryption(RecoveryCode.generate())
         phone.custody.locked = true
-        assertEquals(AppKeyResult.NotAllowed, other.appKey(KeyPurpose.APP))
+        // R36 (FW-01): Fluid Weather ha `sync.data` oltre a `sync.backup`; MyCloud Gallery no.
+        val gallery = client(provider, Gallery).also { it.refresh() }
+        assertEquals(AppKeyResult.NotAllowed, gallery.appKey(KeyPurpose.APP))
+        assertTrue(other.appKey(KeyPurpose.APP) is AppKeyResult.Ok)
         assertTrue(other.appKey(KeyPurpose.BACKUP) is AppKeyResult.Ok)
         val returned = (mine.appKey(KeyPurpose.APP) as AppKeyResult.Ok).currentKey
         assertArrayEquals(custody.appKeys(AiPackage, AppKeyPurpose.APP).keys.getValue(1), returned)
+        assertFalse(returned.contentEquals((other.appKey(KeyPurpose.APP) as AppKeyResult.Ok).currentKey))
         assertFalse(returned.contentEquals(custody.appKeys(AppPolicy.STORE, AppKeyPurpose.APP).keys.getValue(1)))
         assertTrue(server.requests.any { it.path == "/v1/apps/$AiPackage/token" })
     }

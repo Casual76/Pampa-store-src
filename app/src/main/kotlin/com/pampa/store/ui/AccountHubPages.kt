@@ -444,8 +444,7 @@ private fun ProfilePage(page: HubPage) {
 
     if (edit) HubEditText(R.string.hub_edit_profile, R.string.hub_display_name, account?.profile?.displayName.orEmpty(), { edit = false }) { name ->
         page.action {
-            change("PATCH", "/v1/account", page.credentials, buildJsonObject { put("displayName", name) })
-            refreshProfile()
+            updateDisplayName(name, page.credentials)
         }
     }
     if (delete) HubConfirm(R.string.hub_delete_account, R.string.hub_delete_account_detail, { delete = false }, destructive = true) {

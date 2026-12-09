@@ -465,4 +465,129 @@ class StoreAccountFlowsTest {
         assertFalse(new.host.controller.state.value.transferPolling)
         assertTrue(new.host.keyring.hasCustody)
     }
+
+    @Test
+    fun resetResumesWithSameIdempotencyKeyAfterDroppedResponse() = runBlocking {
+        // ST-03 (R36): `CustodyService.reset` salva `CustodyPending` + `Idempotency-Key` prima dell'invio.
+        val server = HubTestServer()
+        val store = phone(server)
+        val creds = TestCredentials(prf = true)
+        store.signIn()
+        val pk = creds.passkey("""{"challenge":"dGVzdA"}""", create = true)
+        store.host.custody.startEncryption(null, listOf(StorePrf.door(pk)))
+        val expectedPrfDoorId = StorePrf.door(pk).doorId
+
+        server.dropAfter = "POST /v1/keys/reset"
+        assertNull(store.host.controller.perform { store.host.controller.reset(creds) })
+        // Il primo tentativo deve essere davvero fallito localmente: epoca locale ancora 1.
+        assertEquals(1, store.host.keyring.loadCustody()?.rootOfChain())
+
+        store.restart()
+        assertNull(store.host.controller.reset(creds))
+        val resets = server.requests.filter { it.method == "POST" && it.path == "/v1/keys/reset" }
+        assertEquals(2, resets.size)
+        assertArrayEquals(resets.first().body, resets.last().body)
+        assertEquals(
+            resets.first().headers[AccountHeaders.IDEMPOTENCY_KEY],
+            resets.last().headers[AccountHeaders.IDEMPOTENCY_KEY],
+        )
+        assertEquals(2, store.host.custody.keysView().epoch)
+        assertEquals(2, store.host.keyring.loadCustody()?.rootOfChain())
+        assertNotNull(store.host.custody.keysView().door(expectedPrfDoorId))
+    }
+
+    @Test
+    fun resetWithoutRecoveryCodeFailsCleanlyAndDoesNotBlockCreateRecoveryCode() = runBlocking {
+        // Review ST-03 BLOCCANTE: account con sola passkey PRF (methods.recovery = false) che conferma senza PRF
+        // viene fermato prima di CustodyService.reset, così non resta nessun 409 nel CustodyPending.
+        val server = HubTestServer()
+        val store = phone(server)
+        val prfCreds = TestCredentials(prf = true)
+        val noPrfCreds = TestCredentials(prf = false)
+        store.signIn()
+        val pk = prfCreds.passkey("""{"challenge":"dGVzdA"}""", create = true)
+        store.host.custody.startEncryption(null, listOf(StorePrf.door(pk)))
+        assertFalse(server.recoveryAuthorized)
+
+        assertNull(store.host.controller.perform { store.host.controller.reset(noPrfCreds) })
+        assertEquals(R.string.hub_reset_needs_door_or_recovery, store.host.controller.state.value.notice)
+        assertTrue(server.requests.none { it.method == "POST" && it.path == "/v1/keys/reset" })
+        // `createRecoveryCode` deve funzionare subito senza restare bloccato da un pending di reset.
+        val created = store.host.controller.createRecoveryCode(noPrfCreds)
+        assertEquals(created.auth, server.lastRecoveryAuth)
+        assertTrue(server.recoveryAuthorized)
+    }
+
+    @Test
+    fun resetResumeFromRecoveryBranchToPrfAddsPrfDoorOnServer() = runBlocking {
+        // Review ST-03 ALTO: primo tentativo nel ramo codice interrotto dopo /v1/keys/reset, secondo tentativo con
+        // passkey PRF -> il reset ripreso aveva solo la porta codice, quindi `addPrfDoor` aggiunge subito `prf:`.
+        val server = HubTestServer()
+        val store = phone(server)
+        val noPrfCreds = TestCredentials(prf = false)
+        val prfCreds = TestCredentials(prf = true)
+        store.signIn()
+        store.host.custody.startEncryption(RecoveryCode.generate())
+        val pk = prfCreds.passkey("""{"challenge":"dGVzdA"}""", create = true)
+        val expectedPrfDoor = StorePrf.door(pk)
+
+        server.dropAfter = "POST /v1/keys/reset"
+        assertNull(store.host.controller.perform { store.host.controller.reset(noPrfCreds) })
+        assertEquals(1, store.host.keyring.loadCustody()?.rootOfChain())
+
+        store.restart()
+        assertNull(store.host.controller.reset(prfCreds))
+        val view = store.host.custody.keysView()
+        assertEquals(2, view.epoch)
+        assertNotNull("La porta PRF deve essere aggiunta sul server alla ripresa", view.door(expectedPrfDoor.doorId))
+        // N5 · Verifica crittografica reale: la porta PRF sul server si apre davvero con il vero output PRF.
+        val reopened = dev.antigravity.fluidengine.account.host.custody.KeyCustody.openWithDoor(TestAccount, view, expectedPrfDoor)
+        assertEquals(2, reopened.rootOfChain())
+    }
+
+    @Test
+    fun resetRecoveryWith202WaitingPreservesPendingCodeAndSecurityWait() = runBlocking {
+        // Review ST-03 ALTO/MEDIO: `createRecoveryCode` dopo reset gestisce 202 waiting conservando `pendingRecoveryCode`.
+        val server = HubTestServer()
+        val old = phone(server)
+        old.signIn()
+        old.host.custody.startEncryption(RecoveryCode.generate())
+
+        val fresh = phone(server)
+        server.nextDevice = SecondDevice
+        val ctrl = StoreAccountController(fresh.host, "test-client")
+        val noPrfCreds = TestCredentials(prf = false)
+        ctrl.googleLogin(noPrfCreds)
+        server.waitRoute = "POST /v1/recovery"
+
+        val waitingCode = checkNotNull(ctrl.reset(noPrfCreds))
+        assertEquals(waitingCode, fresh.host.custody.pendingRecoveryCode())
+        assertEquals(waitingCode, ctrl.state.value.activeRecoveryCode)
+        assertNotNull(ctrl.state.value.wait)
+        assertEquals(2, fresh.host.keyring.loadCustody()?.rootOfChain())
+
+        ctrl.recoveryCodeSeen()
+        assertNull(fresh.host.custody.pendingRecoveryCode())
+        assertNull(ctrl.state.value.activeRecoveryCode)
+    }
+
+    @Test
+    fun updateDisplayNamePersistsSessionAndBroadcastsState() = runBlocking {
+        // ST-04 (R36): `AccountSession.updateDisplayName` aggiorna sessione su disco e notifica `"state"` alle app.
+        val server = HubTestServer()
+        val store = phone(server)
+        store.signIn()
+        store.notifications.clear()
+
+        assertNull(store.host.controller.perform { store.host.controller.updateDisplayName("a".repeat(81), TestCredentials()) })
+        assertEquals(R.string.hub_display_name_invalid, store.host.controller.state.value.notice)
+
+        store.host.controller.updateDisplayName("  Nuovo Nome  ", TestCredentials())
+        assertEquals("Nuovo Nome", store.host.signedIn()?.displayName)
+        assertTrue(store.notifications.any { "state" in it })
+        assertEquals("Nuovo Nome", server.displayName)
+
+        store.restart()
+        assertEquals("Nuovo Nome", store.host.signedIn()?.displayName)
+    }
 }

@@ -398,6 +398,9 @@
     <string name="hub_recovery_session">Aggiungi una passkey o collega Google per completare il recupero dell’account.</string>
     <string name="hub_register">Crea un Account Pampa</string>
     <string name="hub_registration_required">Inserisci un nome e conferma l’età per continuare.</string>
+    <string name="hub_display_name_invalid">Inserisci un nome valido (massimo 80 caratteri).</string>
+    <string name="hub_reset_needs_door_or_recovery">Per ricominciare serve una passkey sincronizzata oppure un codice di recupero già attivo.</string>
+    <string name="hub_reset_recovery_followup">Cifratura azzerata, ma il nuovo codice di recupero non è stato registrato: crealo ora dalla sezione Sicurezza.</string>
     <string name="hub_remote_exit">Questo dispositivo è stato disconnesso da remoto.</string>
     <string name="hub_remove_passkey">Rimuovi passkey</string>
     <string name="hub_remove_passkey_detail">Questa passkey non potrà più farti accedere o aprire i tuoi dati cifrati.</string>

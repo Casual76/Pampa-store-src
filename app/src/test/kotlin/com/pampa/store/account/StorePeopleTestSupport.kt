@@ -18,6 +18,7 @@ import dev.antigravity.fluidengine.account.host.testing.MemoryCustodyVault
 import dev.antigravity.fluidengine.account.host.testing.SoftwareDeviceKey
 import dev.antigravity.fluidengine.people.OutboxScheduler
 import dev.antigravity.fluidengine.people.PeopleClient
+import dev.antigravity.fluidengine.people.PeopleConfig
 import dev.antigravity.fluidengine.people.PeopleStateStore
 import dev.antigravity.fluidengine.people.PersonaStore
 import dev.antigravity.fluidengine.people.chat.PeopleChatOptions
@@ -130,7 +131,7 @@ internal class PeoplePhone(
     val root: File,
     val people: FakePeopleServer,
     private val scope: CoroutineScope,
-    val chatOptions: PeopleChatOptions = PeopleChatOptions(groups = false),
+    val chatOptions: PeopleChatOptions = PeopleChatOptions(groups = false, seals = true),
     var fcm: StoreFcmConfig = StoreFcmConfig("", "", "", ""),
     val account: HubTestServer = HubTestServer(),
 ) {
@@ -176,13 +177,19 @@ internal class PeoplePhone(
 }
 
 /** Un'altra persona, su un altro telefono, con le persone vere e lo stesso server finto. */
-internal class Friend(server: FakePeopleServer, dir: File, name: String) {
-    private val vault = MemoryPersonVault()
+internal class Friend(
+    server: FakePeopleServer,
+    dir: File,
+    name: String,
+    chatSeals: Boolean = false,
+) {
+    val vault = MemoryPersonVault()
     private val persona = PersonaStore(dir, vault) { server.now }
     val client = PeopleClient(
         persona,
         PeopleStateStore(File(dir, "persone.bin"), vault),
         PeopleApi(server.http, server.newAccount().devices[0].auth),
+        config = PeopleConfig(chatSeals = chatSeals),
         clock = { server.now },
     )
 

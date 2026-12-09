@@ -382,6 +382,9 @@
     <string name="hub_recovery_session">Add a passkey or link Google to finish recovering your account.</string>
     <string name="hub_register">Create a Pampa Account</string>
     <string name="hub_registration_required">Enter a name and confirm your age to continue.</string>
+    <string name="hub_display_name_invalid">Enter a valid name (up to 80 characters).</string>
+    <string name="hub_reset_needs_door_or_recovery">Resetting encryption requires a synced passkey or an active recovery code.</string>
+    <string name="hub_reset_recovery_followup">Encryption was reset, but the new recovery code could not be registered: create one now from Security.</string>
     <string name="hub_remote_exit">This device was signed out remotely.</string>
     <string name="hub_remove_passkey">Remove passkey</string>
     <string name="hub_remove_passkey_detail">This passkey will no longer sign you in or open your encrypted data.</string>

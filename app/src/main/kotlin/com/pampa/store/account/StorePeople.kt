@@ -95,10 +95,11 @@ internal class StorePeopleDeps(
     /** Connettore TCP/TLS per `PeopleSocket`; di serie [verifiedTlsSocket] (verifica hostname TLS prima del bearer). */
     val socketConnect: ((host: String, port: Int, tls: Boolean) -> Socket)? = null,
     /**
-     * M-26 · **I gruppi restano spenti in produzione**: `StoreAccountHost.create` passa sempre `groups = false` (nessun
-     * flag remoto, nessun interruttore). Solo le fabbriche di prova possono accenderli per provare il cablaggio.
+     * M-26 / M-41 · **I gruppi restano spenti in produzione** (`groups = false`, nessun flag remoto, nessun interruttore;
+     * solo le fabbriche di prova possono accenderli). Con R36 (`ST-01`) **i sigilli Chat sono accesi** (`seals = true`)
+     * insieme al collegamento vero [PeopleChatMethods.attachSeals] e a `PeopleConfig(chatSeals = true)`.
      */
-    val chatOptions: PeopleChatOptions = PeopleChatOptions(groups = false),
+    val chatOptions: PeopleChatOptions = PeopleChatOptions(groups = false, seals = true),
     val installedAt: ((String) -> Long?)? = null,
     val locked: (() -> Boolean)? = null,
     val notifier: AppNotifier? = null,
@@ -200,6 +201,8 @@ internal class StorePeople(
     private val push: () -> ChatPush,
     /** Sincronizzazione delle copie cifrate `K_com(persona)` e `K_com(rubrica)` (B1). */
     private val peopleSync: StorePeopleSync? = null,
+    /** Epoca radice corrente della custodia salvata (`0` senza custodia locale), per verificare il reset persona (A4). */
+    private val currentRootEpoch: () -> Int = { 0 },
     /** Notifica di revoca ricevuta su una rotta delle persone o sul WebSocket (`4003`). */
     private val onRevoked: suspend (String?) -> Unit = {},
     /** Verifica esplicita revoca account (es. su chiusura WebSocket `4003`). */
@@ -387,6 +390,8 @@ internal class StorePeople(
         }
         clearChatLease()
         closeSocket()
+        // ST-09 · Stacca callback e motori dal client uscito prima di invalidare la sessione Chat.
+        prev.engine?.client?.let { runCatching { chatMethods.detach(it) } }
         // M-20 · Dentro la serratura del permesso: via la coda di Mail e `g`; il sì e le scelte della Chat restano.
         runCatching { chatMethods.signedOut(prev.accountId) }
         signIns.clear()
@@ -450,17 +455,27 @@ internal class StorePeople(
         val state = PeopleStateStore(stateFile, fencedVault)
         val fencedHttp = watchingPeopleRevocation(deps.http, gen, accountId, deviceId)
         val api = PeopleApi(fencedHttp, authFor(gen, accountId, deviceId))
-        val client = PeopleClient(enginePersona, state, api, PeopleConfig(storeVersion = storeVersion), deps.clock, outbox)
+        val client = PeopleClient(
+            enginePersona,
+            state,
+            api,
+            PeopleConfig(storeVersion = storeVersion, chatSeals = deps.chatOptions.seals),
+            deps.clock,
+            outbox,
+        )
         // F8.126b · Il gestore si collega subito, prima di ogni svuotamento: anche nel processo di WorkManager.
         chatMethods.attach(client)
         val archive = GroupArchive(groupsFile, fencedVault)
         val groups = PeopleGroups(client, archive, deps.clock)
-        // M3 / ST-09 · Collega `PeopleGroups` a `PeopleChatMethods` solo con i gruppi accesi, evitando retention in WeakHashMap.
+        // M3 / ST-09 · Collega `PeopleGroups` a `PeopleChatMethods` solo con i gruppi accesi.
         if (deps.chatOptions.groups) {
             chatMethods.attachGroups(client, groups)
         }
-        // M-41 · Il rito è pronto (file, profilo, pulizia) ma non è collegato: `attachSeals` arriva con R36 (ST-01).
+        // M-41 / ST-01 (R36) · Sigilli crittografici Chat: file cifrato, profilo RAM e collegamento diretto a PeopleChatMethods.
         val seals = PeopleChatSeals(client, sealsFile, fencedVault, profile = sealProfile, clock = deps.clock)
+        if (deps.chatOptions.seals) {
+            chatMethods.attachSeals(client, seals)
+        }
         val dispatcher = PeopleDispatcher(client, notifier, deps.clock, chatMethods.sink(client), ::genericNotice)
         val provider = PeopleProviderMethods(
             client,
@@ -625,6 +640,7 @@ internal class StorePeople(
         val before = runCatching { engine.client.snapshot() }.getOrNull()
         val apps = engine.bell.ring(data)
         if (generation != current.gen) return emptySet()
+        if (deps.chatOptions.seals) pumpSeals(engine)
         if (deps.chatOptions.groups) syncGroups(engine)
         val after = runCatching { engine.client.snapshot() }.getOrNull()
         if (before != null && after != null && (before.contacts.keys != after.contacts.keys || before.blocked != after.blocked)) {
@@ -659,6 +675,16 @@ internal class StorePeople(
         }
     }
 
+    private suspend fun pumpSeals(engine: Engine) {
+        if (!deps.chatOptions.seals || generation != engine.gen || !engine.persona.exists) return
+        try {
+            engine.seals.pump()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
     /** Lo Store torna in primo piano (o va in sottofondo): smistamento, ripristino copie, scheda, canale aperto. */
     fun foreground(on: Boolean) {
         synchronized(socketLock) { foregrounded = on }
@@ -670,6 +696,7 @@ internal class StorePeople(
             completePendingPersonaResetIfNeeded()
             if (!persona.exists) runCatching { restoreFromServerIfPresent() }
             dispatchPending()
+            synchronized(lock) { slot?.engine }?.let { pumpSeals(it) }
             publishIfNeeded()
             refresh()
         }
@@ -1070,22 +1097,41 @@ internal class StorePeople(
         }
     }
 
-    /** Segna su disco che un «Ricomincia» ha già azzerato le epoche sul server e deve completare il reset persona (A4). */
-    fun markPendingPersonaReset(accountId: String, fallbackName: String) {
+    /**
+     * Segna su disco PRIMA di `CustodyService.reset` che un «Ricomincia» sta avanzando oltre [epochBeforeReset] (A4).
+     * Il completamento scatta solo quando `currentRootEpoch()` supera [epochBeforeReset], eliminando sia la finestra
+     * di crash dopo `keyring.saveCustody` sia il falso wipe se il reset non è mai andato a buon fine.
+     */
+    fun markPendingPersonaReset(accountId: String, epochBeforeReset: Int, fallbackName: String) {
         runCatching {
             peopleDir.mkdirs()
-            pendingResetFile.writeText("$accountId|${fallbackName.replace('\n', ' ').take(NAME_MAX)}")
+            // Se esiste già un segno per lo stesso account (es. ripresa dopo risposta persa quando il server è già
+            // sull'epoca nuova), conserviamo l'epoca di partenza più bassa per non saltare il reset persona.
+            val existing = pendingResetFile.takeIf(File::exists)?.readText()?.split('|', limit = 3)
+            val keptEpoch = if (existing != null && existing.size == 3 && existing[0] == accountId) {
+                existing[1].toIntOrNull()?.let { minOf(it, epochBeforeReset) } ?: epochBeforeReset
+            } else {
+                epochBeforeReset
+            }
+            val safeName = fallbackName.replace('\n', ' ').take(NAME_MAX)
+            pendingResetFile.writeText("$accountId|$keptEpoch|$safeName")
         }
     }
 
-    /** Riprende un reset persona interrotto fra salvataggio custodia e ricreazione persona (A4). */
+    /** Riprende un reset persona interrotto dopo che la custodia salvata ha superato l'epoca registrata (A4). */
     suspend fun completePendingPersonaResetIfNeeded() {
         if (!pendingResetFile.exists()) return
         val current = synchronized(lock) { slot } ?: return
         val raw = runCatching { pendingResetFile.readText() }.getOrNull() ?: return
-        val parts = raw.split('|', limit = 2)
+        val parts = raw.split('|', limit = 3)
         if (parts.isEmpty() || parts[0] != current.accountId) return
-        val name = parts.getOrNull(1).orEmpty().ifBlank { "Pampa" }
+        val (epochBefore, name) = if (parts.size == 3 && parts[1].toIntOrNull() != null) {
+            parts[1].toInt() to parts[2].ifBlank { "Pampa" }
+        } else {
+            // Compatibilità con il formato precedente `accountId|name`.
+            0 to raw.substringAfter('|', "").ifBlank { "Pampa" }
+        }
+        if (currentRootEpoch() <= epochBefore) return
         personaAfterReset(name, expectedGen = current.gen)
     }
 
@@ -1103,6 +1149,7 @@ internal class StorePeople(
                 val name = runCatching { (s.engine?.persona ?: persona).identity()?.card?.name }.getOrNull() ?: fallbackName
                 closeSocket()
                 val nextGen = ++generation
+                s.engine?.client?.let { runCatching { chatMethods.detach(it) } }
                 wipeLocal(s.engine)
                 val fresh = if (wasActive) {
                     try {

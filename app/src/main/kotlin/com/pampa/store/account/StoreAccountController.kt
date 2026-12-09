@@ -22,7 +22,6 @@ import dev.antigravity.fluidengine.account.host.custody.EpochKind
 import dev.antigravity.fluidengine.account.host.custody.KeyCustody
 import dev.antigravity.fluidengine.account.host.custody.NeedsDoorException
 import dev.antigravity.fluidengine.account.host.custody.RecoveryCode
-import dev.antigravity.fluidengine.account.host.custody.ResetUpload
 import dev.antigravity.fluidengine.account.host.custody.StorePrf
 import dev.antigravity.fluidengine.account.host.TransferEndedException
 import dev.antigravity.fluidengine.account.host.custody.TransferOffer
@@ -49,7 +48,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -309,6 +307,9 @@ internal class StoreAccountController(
     }
 
     private fun publishProfile(profile: JsonObject) {
+        profile.text("displayName")?.takeIf(String::isNotBlank)?.let { serverName ->
+            runCatching { session.updateDisplayName(serverName) }
+        }
         val hasLocalCustody = host.keyring.hasCustody
         val recovery = profile.obj("methods")?.flag("recovery") == true
         host.updateHasRecovery(recovery)
@@ -495,6 +496,16 @@ internal class StoreAccountController(
         custodyReady()
     }
 
+    suspend fun updateDisplayName(name: String, credentials: AccountCredentials) {
+        val trimmed = name.trim().takeIf { it.isNotEmpty() && it.length <= 80 }
+            ?: throw StoreAccountInput(R.string.hub_display_name_invalid)
+        change("PATCH", "/v1/account", credentials, buildJsonObject { put("displayName", trimmed) })
+        withContext(NonCancellable) {
+            session.updateDisplayName(trimmed)
+            runCatching { refreshProfile() }
+        }
+    }
+
     suspend fun change(
         method: String,
         path: String,
@@ -581,69 +592,108 @@ internal class StoreAccountController(
         val startGen = host.people.currentConsentSession()?.first
         val reauthPasskey = reauthenticate(credentials)
         val prf = reauthPasskey.prfOutput()
-        val syncedPrfDoor = try {
-            if (prf != null && reauthPasskey.authenticatorData.backedUp) {
-                DoorSecret.prf(reauthPasskey.credentialId, prf, synced = true)
-            } else {
-                null
+        var prfCopy: ByteArray? = null
+        try {
+            val syncedPrfDoor = try {
+                if (prf != null && reauthPasskey.authenticatorData.backedUp) {
+                    prfCopy = prf.copyOf()
+                    DoorSecret.prf(reauthPasskey.credentialId, prf, synced = true)
+                } else {
+                    null
+                }
+            } finally {
+                prf?.fill(0)
+            }
+            val reauthHook = reauth(credentials)
+            // Prima di uscire dai gruppi o toccare `CustodyService.reset` (che persiste `CustodyPending` prima
+            // della rete), nel ramo codice verifichiamo `methods.recovery = true` sul server: evita sia di uscire
+            // inutilmente dai gruppi sia di incastrare un 409 `no_recovery_code` nel pending di custodia.
+            if (syncedPrfDoor == null) {
+                val profile = api.get("/v1/account")
+                publishProfile(profile)
+                if (profile.obj("methods")?.flag("recovery") != true) {
+                    throw StoreAccountInput(R.string.hub_reset_needs_door_or_recovery)
+                }
+            }
+            // M-26 § 3.8 punto 10 · Prima di «Ricomincia» lo Store esce dai gruppi; se ne restano chiede conferma (M3).
+            val remaining = host.people.leaveGroupsBeforeExit()
+            if (remaining != 0 && !forceGroupsExit) throw GroupsExitPendingException(remaining)
+            // N1 · Se resta solo un vecchio codice già inviato e non ancora confermato visto, lo chiude senza
+            // toccare eventuali richieste pendenti (`isReset()` resta intatto).
+            custody.recoveryCodeSeen()
+            val localRootEpoch = runCatching { host.keyring.loadCustody()?.rootOfChain() ?: 0 }.getOrDefault(0)
+            val epochBeforeReset = if (localRootEpoch > 0) localRootEpoch else view.epoch
+            if (syncedPrfDoor != null) {
+                // Scrive il segno PRIMA di `custody.reset` con `epochBeforeReset`: elimina la finestra di crash fra
+                // `keyring.saveCustody` dentro `CustodyService.reset` e `personaAfterReset` (A4).
+                host.people.markPendingPersonaReset(account.accountId, epochBeforeReset, account.displayName)
+                val nextCustody = api.strong(reauthHook) { custody.reset(listOf(syncedPrfDoor)) }
+                withContext(NonCancellable) {
+                    try {
+                        host.clearPendingDoorRemovals()
+                        host.people.personaAfterReset(account.displayName, expectedGen = startGen)
+                        runCatching { api.strong(reauthHook) { custody.ensureDeviceDoor(nextCustody) } }
+                        // Se `custody.reset` ha ripreso un reset pendente nato nel ramo codice, le `doors` passate
+                        // vengono ignorate dal pending: verifichiamo che la passkey PRF sia presente e la aggiungiamo.
+                        val copied = prfCopy
+                        if (copied != null && runCatching { custody.keysView().door(syncedPrfDoor.doorId) == null }.getOrDefault(true)) {
+                            api.strong(reauthHook) { custody.addPrfDoor(reauthPasskey.credentialId, copied, synced = true) }
+                        }
+                    } finally {
+                        custodyReady()
+                    }
+                }
+                return null
+            }
+            val bootstrapCode = RecoveryCode.generate()
+            host.people.markPendingPersonaReset(account.accountId, epochBeforeReset, account.displayName)
+            val nextCustody = api.strong(reauthHook) { custody.reset(listOf(DoorSecret.recovery(bootstrapCode))) }
+            return withContext(NonCancellable) {
+                host.clearPendingDoorRemovals()
+                // A4 · Nuova persona e `personaChanged()` prima delle operazioni secondarie fallibili (`POST /v1/recovery`).
+                host.people.personaAfterReset(account.displayName, expectedGen = startGen)
+                runCatching { api.strong(reauthHook) { custody.ensureDeviceDoor(nextCustody) } }
+                val finalCode = try {
+                    api.strong(reauthHook) { custody.createRecoveryCode() }
+                } catch (e: AccountServerException) {
+                    // Se il dispositivo è nuovo o di recupero, /v1/recovery risponde 202 waiting:
+                    // `createRecoveryCode()` ha già salvato il codice in `pendingRecoveryCode()`.
+                    if (e.isWaiting || e.status == 202) {
+                        val waiting = SecurityWait.from(e.body)
+                        val pendingCode = custody.pendingRecoveryCode()
+                        host.updateHasRecovery(true)
+                        _state.update {
+                            it.copy(
+                                activeRecoveryCode = pendingCode ?: it.activeRecoveryCode,
+                                wait = waiting ?: it.wait,
+                            )
+                        }
+                        custodyReady()
+                        return@withContext pendingCode
+                    }
+                    host.updateHasRecovery(false)
+                    custodyReady()
+                    throw StoreAccountInput(R.string.hub_reset_recovery_followup)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    val savedPending = custody.pendingRecoveryCode()
+                    if (savedPending != null) {
+                        _state.update { it.copy(activeRecoveryCode = savedPending) }
+                    } else {
+                        host.updateHasRecovery(false)
+                    }
+                    custodyReady()
+                    throw StoreAccountInput(R.string.hub_reset_recovery_followup)
+                }
+                host.updateHasRecovery(true)
+                _state.update { it.copy(activeRecoveryCode = finalCode) }
+                custodyReady()
+                finalCode
             }
         } finally {
-            prf?.fill(0)
+            prfCopy?.fill(0)
         }
-        val reauthHook = reauth(credentials)
-        // M-26 § 3.8 punto 10 · Prima di «Ricomincia» lo Store esce dai gruppi; se ne restano chiede conferma (M3).
-        val remaining = host.people.leaveGroupsBeforeExit()
-        if (remaining != 0 && !forceGroupsExit) throw GroupsExitPendingException(remaining)
-        if (syncedPrfDoor != null) {
-            val pending = buildResetPending(account.accountId, view.epoch, listOf(syncedPrfDoor))
-            api.change("POST", "/v1/keys/reset", pending.upload.toJson(), reauthenticate = reauthHook)
-            withContext(NonCancellable) {
-                host.people.markPendingPersonaReset(account.accountId, account.displayName)
-                host.keyring.saveCustody(pending.custody, host.policy.workKeyGrants())
-                host.clearPendingDoorRemovals()
-                // A4 · Nuova persona e `personaChanged()` subito dopo il salvataggio custodia, prima di chiamate secondarie.
-                host.people.personaAfterReset(account.displayName, expectedGen = startGen)
-                runCatching { api.strong(reauthHook) { custody.ensureDeviceDoor(pending.custody) } }
-                custodyReady()
-            }
-            return null
-        }
-        val newCode = RecoveryCode.generate()
-        val pending = buildResetPending(account.accountId, view.epoch, listOf(DoorSecret.recovery(newCode)))
-        api.change("POST", "/v1/keys/reset", pending.upload.toJson(), reauthenticate = reauthHook)
-        return withContext(NonCancellable) {
-            host.people.markPendingPersonaReset(account.accountId, account.displayName)
-            host.keyring.saveCustody(pending.custody, host.policy.workKeyGrants())
-            host.clearPendingDoorRemovals()
-            // A4 · Nuova persona e `personaChanged()` prima delle operazioni secondarie fallibili (`POST /v1/recovery`).
-            host.people.personaAfterReset(account.displayName, expectedGen = startGen)
-            runCatching { api.strong(reauthHook) { custody.ensureDeviceDoor(pending.custody) } }
-            val recoveryDoorJson = pending.upload.doors.first().toJson()
-            val recoveryBody = buildJsonObject {
-                put("auth", newCode.auth)
-                put("door", recoveryDoorJson)
-            }
-            try {
-                api.change("POST", "/v1/recovery", recoveryBody, reauthenticate = reauthHook)
-            } catch (e: AccountServerException) {
-                // Se il dispositivo è nuovo o di recupero, /v1/recovery risponde 202 waiting:
-                // la nuova epoca è già salvata e il codice va comunque mostrato all'utente.
-                if (!e.isWaiting && e.status != 202) throw e
-            }
-            host.updateHasRecovery(true)
-            _state.update { it.copy(activeRecoveryCode = newCode) }
-            custodyReady()
-            newCode
-        }
-    }
-
-    private fun buildResetPending(accountId: String, serverEpoch: Int, doors: List<DoorSecret>): KeyCustody.Pending<ResetUpload> {
-        require(serverEpoch >= 1)
-        var base = KeyCustody.start(accountId, doors).custody
-        while (base.current < serverEpoch) {
-            base = base.reset(doors).custody
-        }
-        return base.reset(doors)
     }
 
     suspend fun signOut() {

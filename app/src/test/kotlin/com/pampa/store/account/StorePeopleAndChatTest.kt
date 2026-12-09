@@ -5,6 +5,7 @@ import android.content.pm.Signature
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.account.AccountChatCapabilities
 import dev.antigravity.fluidengine.account.AccountProtocol
+import dev.antigravity.fluidengine.account.AccountSections
 import dev.antigravity.fluidengine.account.chat.ChatAlertOutcome
 import dev.antigravity.fluidengine.account.chat.ChatAlertResult
 import dev.antigravity.fluidengine.account.chat.ChatBody
@@ -34,6 +35,7 @@ import dev.antigravity.fluidengine.people.chat.PeopleChatOptions
 import dev.antigravity.fluidengine.people.client.PeopleHttp
 import dev.antigravity.fluidengine.people.crypto.ChatTypes
 import dev.antigravity.fluidengine.people.store.PeopleChatIds
+import dev.antigravity.fluidengine.people.store.PeopleChatSeals
 import dev.antigravity.fluidengine.people.testing.FakePeopleServer
 import java.io.File
 import java.io.IOException
@@ -90,10 +92,11 @@ class StorePeopleAndChatTest {
         scope.cancel()
     }
 
-    private fun phone(chatOptions: PeopleChatOptions = PeopleChatOptions(groups = false)) =
+    private fun phone(chatOptions: PeopleChatOptions = PeopleChatOptions(groups = false, seals = true)) =
         PeoplePhone(app, folder.newFolder(), server, scope, chatOptions)
 
-    private fun friend(name: String) = Friend(server, folder.newFolder(), name)
+    private fun friend(name: String, chatSeals: Boolean = false) =
+        Friend(server, folder.newFolder(), name, chatSeals = chatSeals)
 
     /** La persona di [phone] e [friend] si aggiungono col codice; lo Store ritira e accetta. */
     private suspend fun befriend(phone: PeoplePhone, friend: Friend) {
@@ -193,7 +196,7 @@ class StorePeopleAndChatTest {
     // ── 2 · Le porte generiche del provider ─────────────────────────────────────────────────────────────────────────
 
     @Test
-    fun onlyPampaMailSeesTheChatAndProductionAnnouncesNoGroupsOrSeals() = runBlocking {
+    fun onlyPampaMailSeesTheChatAndProductionAnnouncesSealsWithoutGroups() = runBlocking {
         val phone = phone()
         phone.signIn()
         phone.host.people.activate("Ada")
@@ -201,21 +204,23 @@ class StorePeopleAndChatTest {
         for (uid in listOf(NotesUid, PampaiUid)) {
             val caps = (provider.raw(uid, AccountProtocol.METHOD_NEGOTIATE)["capabilities"] as JsonArray).map { (it as JsonPrimitive).content }
             assertTrue(caps.none { it.startsWith("chat") })
-            for (method in listOf(ChatWire.HELLO, ChatWire.SEND, ChatWire.CONTACTS, ChatWire.PULL)) {
+            for (method in listOf(ChatWire.HELLO, ChatWire.SEND, ChatWire.CONTACTS, ChatWire.PULL, ChatWire.SEAL_BEGIN)) {
                 val reply = provider.raw(uid, method, buildJsonObject { put("g", "inventato") })
                 assertEquals(method, "not_allowed", (reply["reason"] as JsonPrimitive).content)
             }
         }
         val mailCaps = (provider.raw(MailUid, AccountProtocol.METHOD_NEGOTIATE)["capabilities"] as JsonArray).map { (it as JsonPrimitive).content }
         assertTrue(AccountChatCapabilities.CHAT in mailCaps)
+        assertTrue(AccountChatCapabilities.SEAL in mailCaps)
         assertFalse(AccountChatCapabilities.GROUPS in mailCaps)
-        assertFalse(AccountChatCapabilities.SEAL in mailCaps)
         assertFalse(PeopleChatOptions().groups)
         assertFalse(StorePeopleDeps(http = PeopleHttp { throw IOException() }).chatOptions.groups)
+        assertTrue(StorePeopleDeps(http = PeopleHttp { throw IOException() }).chatOptions.seals)
         val group = provider.raw(MailUid, "chat.group.create", buildJsonObject { put("g", "x") })
         assertEquals("unknown_method", (group["reason"] as JsonPrimitive).content)
-        val seal = provider.raw(MailUid, "chat.seal.begin", buildJsonObject { put("g", "x") })
-        assertEquals("unknown_method", (seal["reason"] as JsonPrimitive).content)
+        // Con R36 (ST-01) `chat.seal.begin` entra nel gestore (rifiutato per permesso mancante, non `unknown_method`).
+        val seal = provider.raw(MailUid, ChatWire.SEAL_BEGIN, buildJsonObject { put("g", "x") })
+        assertEquals("not_granted", (seal["reason"] as JsonPrimitive).content)
         assertNull(phone.host.people.peopleGroups())
     }
 
@@ -497,7 +502,7 @@ class StorePeopleAndChatTest {
         assertFalse("Segreto" in notice.toString())
     }
 
-    // ── 7 · I sigilli (M-41): pronti, non esposti ───────────────────────────────────────────────────────────────────
+    // ── 7 · I sigilli (M-41 / ST-01 R36): attivi tramite attachSeals ─────────────────────────────────────────────────
 
     @Test
     fun sealsChooseTheRamProfileAndAreWipedOnSignOutAndReset() = runBlocking {
@@ -512,7 +517,6 @@ class StorePeopleAndChatTest {
         people.activate("Ada")
         assertNotNull(people.seals())
         assertEquals(File(phone.root, "people-seals/persona-sigilli.bin"), people.sealsFile)
-        // Un file dei sigilli rimasto (R36 lo scriverà davvero): l'uscita lo toglie.
         people.sealsFile.parentFile!!.mkdirs()
         people.sealsFile.writeBytes(byteArrayOf(1, 2, 3))
         phone.host.session.signOut()
@@ -525,7 +529,133 @@ class StorePeopleAndChatTest {
         people.personaAfterReset("Ada")
         assertFalse("«Ricomincia» toglie i sigilli della persona di prima", people.sealsFile.exists())
         val caps = (peopleProvider(app).raw(MailUid, AccountProtocol.METHOD_NEGOTIATE)["capabilities"] as JsonArray).map { (it as JsonPrimitive).content }
-        assertFalse(AccountChatCapabilities.SEAL in caps)
+        assertTrue(AccountChatCapabilities.SEAL in caps)
+    }
+
+    @Test
+    fun sealsEndToEndRiteAndSealedSendThroughProvider() = runBlocking {
+        // ST-01 (R36): rito della parola e invio sigillato end-to-end attraverso il provider vero dello Store.
+        val phone = phone()
+        phone.profile = SealKdf.LIGHT
+        phone.signIn()
+        val people = phone.host.people
+        people.activate("Ada")
+        val bruno = friend("Bruno", chatSeals = true)
+        befriend(phone, bruno)
+        val brunoSeals = PeopleChatSeals(
+            bruno.client,
+            File(folder.newFolder(), PeopleChatSeals.FILE_NAME),
+            bruno.vault,
+            profile = { SealKdf.LIGHT },
+            clock = { server.now },
+        )
+        assertTrue(people.grantChat(MailPackage))
+        val mail = mailChats(app, peopleProvider(app))
+        val hello = (mail.hello() as ChatResult.Ok).value
+        assertEquals(ChatGrantState.GRANTED, hello.grant.state)
+        val cid = PeopleChatIds(people.peopleClient()!!).directCid(bruno.root)
+        val passphrase = "parola segreta per sigillo chat"
+
+        // 1. Ada avvia il rito via PampaChats.sealBegin -> nessuna parola in chiaro nelle risposte.
+        val begun = (mail.sealBegin(cid, passphrase) as ChatResult.Ok).value
+        assertTrue(begun.s.isNotBlank())
+        assertFalse(passphrase in begun.toString())
+        people.peopleClient()!!.flush()
+
+        // 2. Bruno riceve la proposta ed esegue chat.seal.enter con la stessa parola.
+        for (e in bruno.client.pickup()) brunoSeals.receive(e)
+        val brunoCid = PeopleChatIds(bruno.client).directCid(people.peopleClient()!!.identity().card.root)
+        val enter = brunoSeals.handle(
+            ChatWire.SEAL_ENTER,
+            buildJsonObject {
+                put("cid", brunoCid)
+                put("s", begun.s)
+                put("word", passphrase)
+            },
+        )
+        assertEquals("true", (enter["ok"] as? JsonPrimitive)?.content)
+        brunoSeals.flush()
+        bruno.client.flush()
+
+        // 3. Ada ritira la conferma via StorePeople.ring() (include pumpSeals) e verifica sigillo attivo.
+        people.ring()
+        val contacts = (mail.contacts() as ChatResult.Ok).value.people
+        assertTrue("Il contatto deve risultare sigillato in chat.contacts", contacts.single().sealed)
+
+        // 4. Invio messaggio sigillato: sulla rete non parte mai testo in chiaro.
+        val secretText = "Messaggio cifrato con sigillo M-41"
+        val sent = (mail.send(cid, ChatTypes.newMid(), ChatBody(secretText)) as ChatResult.Ok).value
+        assertEquals(ChatDeliveryState.QUEUED, sent.state)
+        people.peopleClient()!!.flush()
+
+        val incoming = bruno.client.pickup().filterIsInstance<PeopleEvent.Message>()
+        val sealedEnvelope = incoming.first { ChatTypes.typeOf(it.payload) == ChatTypes.SIGILLATO }
+        assertFalse("Il testo in chiaro non deve mai viaggiare nella busta sigillata", secretText in sealedEnvelope.payload.toString())
+
+        // 5. Rimozione sigillo via PampaChats.sealRemove.
+        assertTrue(mail.sealRemove(cid) is ChatResult.Ok)
+    }
+
+    @Test
+    fun chatWipeDoneRoutesThroughProviderAndSectionMatchesEngine() = runBlocking {
+        // ST-07a/b (R36): `wipe.done` instradato a PeopleChatMethods (`ok = true`) + `AccountSections.CHAT_REQUEST`.
+        assertEquals(AccountSections.CHAT_REQUEST, StoreChatConsent.SECTION)
+        val phone = phone()
+        phone.signIn()
+        phone.host.people.activate("Ada")
+        val provider = peopleProvider(app)
+        val reply = provider.raw(MailUid, ChatWire.WIPE_DONE, buildJsonObject { put("id", "wipe-r36") })
+        assertEquals("true", (reply["ok"] as? JsonPrimitive)?.content)
+    }
+
+    @Test
+    fun pendingPersonaResetOnlyTriggersOnceCustodyRootEpochAdvances() = runBlocking {
+        // Review ST-03 MEDIO: il segno scritto prima di `custody.reset` non azzera la persona finché `rootOfChain`
+        // non supera l'epoca registrata, ma la rifà subito appena l'epoca avanza (anche dopo crash).
+        val phone = phone()
+        phone.signIn()
+        val creds = TestCredentials(prf = true)
+        val pk = creds.passkey("""{"challenge":"dGVzdA"}""", create = true)
+        phone.host.custody.startEncryption(null, listOf(StorePrf.door(pk)))
+        val people = phone.host.people
+        people.activate("Ada")
+        val originalCode = checkNotNull(people.view.value.code)
+
+        people.markPendingPersonaReset(TestAccount, epochBeforeReset = 1, fallbackName = "Ada")
+        people.completePendingPersonaResetIfNeeded()
+        assertEquals("Con rootOfChain == 1 la persona non va azzerata", originalCode, people.view.value.code)
+
+        // Simula completamento di `custody.reset` (epoca 2 salvata) seguito da crash prima di `personaAfterReset`.
+        phone.host.custody.reset(listOf(StorePrf.door(pk)))
+        assertEquals(2, phone.host.keyring.loadCustody()?.rootOfChain())
+        people.completePendingPersonaResetIfNeeded()
+        val rebuiltCode = checkNotNull(people.view.value.code)
+        assertNotEquals("Con rootOfChain == 2 > 1 la persona deve essere rigenerata", originalCode, rebuiltCode)
+    }
+
+    @Test
+    fun signOutAndResetDetachOldPeopleClient() = runBlocking {
+        // ST-09 (R36): `PeopleChatMethods.detach` pulisce i callback sul client ritirato a uscita e «Ricomincia».
+        val phone = phone()
+        phone.signIn()
+        val people = phone.host.people
+        people.activate("Ada")
+        val firstClient = checkNotNull(people.peopleClient())
+        assertNotNull(firstClient.chatDeliveries)
+        assertNotNull(firstClient.peopleChanged)
+        assertNotNull(firstClient.chatGuard)
+
+        people.personaAfterReset("Ada")
+        assertNull(firstClient.chatDeliveries)
+        assertNull(firstClient.peopleChanged)
+        assertNull(firstClient.chatGuard)
+
+        val secondClient = checkNotNull(people.peopleClient())
+        assertNotNull(secondClient.chatDeliveries)
+        phone.host.session.signOut()
+        assertNull(secondClient.chatDeliveries)
+        assertNull(secondClient.peopleChanged)
+        assertNull(secondClient.chatGuard)
     }
 
     @Test

@@ -627,7 +627,9 @@ class StoreAccessibilityMatrixTest {
                 "Tab target below 48 dp: ${node.touchBoundsInRoot} (min $minTouchPx px)",
                 node.touchBoundsInRoot.width >= minTouchPx && node.touchBoundsInRoot.height >= minTouchPx,
             )
-            assertNoTextTruncation("tab", node, checkHeight = false)
+            // FT-02a (R36): nessuna etichetta della barra può essere tagliata in altezza o oltre il box;
+            // su telefono 360 dp al 200% l'etichetta lunga può ellissare pulitamente a destra, su tablet mai.
+            assertNoTextTruncation("tab", node, checkHeight = true, allowEllipsis = wide != true)
         }
         tabs.map { it.boundsInRoot }.zipWithNext().forEach { (start, end) ->
             assertEquals(start.center.y, end.center.y, 1f)
@@ -676,17 +678,22 @@ class StoreAccessibilityMatrixTest {
         }
     }
 
-    private fun assertNoTextTruncation(where: String, node: SemanticsNode, checkHeight: Boolean) {
+    private fun assertNoTextTruncation(
+        where: String,
+        node: SemanticsNode,
+        checkHeight: Boolean,
+        allowEllipsis: Boolean = false,
+    ) {
         val getLayout = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: return
         val results = mutableListOf<TextLayoutResult>()
         getLayout(results)
         results.forEach { layout ->
-            val ellipsized = (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
+            val ellipsized = !allowEllipsis && (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
             val drawnWidth = (0 until layout.lineCount)
                 .maxOfOrNull { layout.getLineRight(it) - layout.getLineLeft(it) } ?: 0f
             val clippedWidth = drawnWidth > layout.size.width + 1f
             val clippedHeight = checkHeight &&
-                (layout.didOverflowHeight || layout.multiParagraph.height > layout.size.height + 1f)
+                ((!allowEllipsis && layout.didOverflowHeight) || layout.multiParagraph.height > layout.size.height + 1f)
             assertFalse(
                 "$where: testo troncato nel controllo '${layout.layoutInput.text}' " +
                     "(ellipsized=$ellipsized, drawnW=$drawnWidth, box=${layout.size}, " +
