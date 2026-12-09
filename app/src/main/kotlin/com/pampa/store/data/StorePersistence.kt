@@ -1,8 +1,10 @@
 package com.pampa.store.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -10,9 +12,22 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 private val Context.storeDataStore by preferencesDataStore(name = "pampa_store")
+
+/** Dati del download da riprendere se WorkManager riavvia il processo. */
+@Serializable
+internal data class PendingApkInstall(
+    val appId: String,
+    val name: String,
+    val channel: Channel,
+    val packageName: String,
+    val url: String,
+    val version: VersionInfo,
+    val destinationPath: String = "",
+)
 
 class StorePersistence(private val context: Context) {
     private val json = Json {
@@ -20,23 +35,24 @@ class StorePersistence(private val context: Context) {
         encodeDefaults = true
     }
 
-    val preferences: Flow<StorePreferences> = context.storeDataStore.data.map { values ->
-        StorePreferences(
-            themeMode = values[Keys.themeMode] ?: AppThemeMode.SYSTEM.name,
-            accentSource = values[Keys.accentSource] ?: AccentSource.PRESET.name,
-            accentPreset = values[Keys.accentPreset] ?: AccentPresetId.NEBULA_76.storageName,
-            defaultChannel = values[Keys.defaultChannel] ?: Channel.STABLE.name,
-            storeUpdateChannel = values[Keys.storeUpdateChannel] ?: Channel.STABLE.name,
-            autoCheckStoreUpdates = values[Keys.autoCheckStoreUpdates] ?: true,
-            pureBlack = values[Keys.pureBlack] ?: false,
-            hapticsEnabled = values[Keys.hapticsEnabled] ?: true,
-        )
-    }
+    val preferences: Flow<StorePreferences> = context.storeDataStore.data.map(::readPreferences)
+
+    private fun readPreferences(values: Preferences): StorePreferences = StorePreferences(
+        themeMode = values[Keys.themeMode] ?: AppThemeMode.SYSTEM.name,
+        accentSource = values[Keys.accentSource] ?: AccentSource.PRESET.name,
+        accentPreset = values[Keys.accentPreset] ?: AccentPresetId.NEBULA_76.storageName,
+        defaultChannel = values[Keys.defaultChannel] ?: Channel.STABLE.name,
+        storeUpdateChannel = values[Keys.storeUpdateChannel] ?: Channel.STABLE.name,
+        autoCheckStoreUpdates = values[Keys.autoCheckStoreUpdates] ?: true,
+        pureBlack = values[Keys.pureBlack] ?: false,
+        hapticsEnabled = values[Keys.hapticsEnabled] ?: true,
+        glassPreference = values[Keys.glassPreference]?.takeIf(Float::isFinite),
+        glassMotionLight = values[Keys.glassMotionLight] ?: false,
+    )
 
     suspend fun updatePreferences(transform: (StorePreferences) -> StorePreferences) {
-        val current = preferences.first()
-        val updated = transform(current)
         context.storeDataStore.edit { values ->
+            val updated = transform(readPreferences(values))
             values[Keys.themeMode] = updated.themeMode
             values[Keys.accentSource] = updated.accentSource
             values[Keys.accentPreset] = updated.accentPreset
@@ -45,6 +61,11 @@ class StorePersistence(private val context: Context) {
             values[Keys.autoCheckStoreUpdates] = updated.autoCheckStoreUpdates
             values[Keys.pureBlack] = updated.pureBlack
             values[Keys.hapticsEnabled] = updated.hapticsEnabled
+            // Nessuna chiave è «di serie»: così chi non ha mai toccato il cursore segue il valore dell'engine
+            // anche quando l'engine lo cambierà.
+            val glass = updated.glassPreference?.takeIf(Float::isFinite)
+            if (glass == null) values.remove(Keys.glassPreference) else values[Keys.glassPreference] = glass
+            values[Keys.glassMotionLight] = updated.glassMotionLight
         }
     }
 
@@ -59,6 +80,38 @@ class StorePersistence(private val context: Context) {
             values[Keys.catalogJson] = json.encodeToString(catalog)
             values[Keys.catalogSavedAt] = catalog.savedAt
         }
+    }
+
+    internal suspend fun readPendingApkInstalls(): List<PendingApkInstall> {
+        val values = context.storeDataStore.data.first()
+        val listEncoded = values[Keys.pendingApkInstalls]
+        if (listEncoded != null) {
+            return runCatching { json.decodeFromString<List<PendingApkInstall>>(listEncoded) }
+                .getOrDefault(emptyList())
+        }
+        val legacy = values[Keys.pendingApkInstall]?.let { encoded ->
+            runCatching { json.decodeFromString<PendingApkInstall>(encoded) }.getOrNull()
+        }
+        return listOfNotNull(legacy)
+    }
+
+    internal suspend fun writePendingApkInstalls(installs: List<PendingApkInstall>) {
+        context.storeDataStore.edit { values ->
+            values.remove(Keys.pendingApkInstall)
+            if (installs.isEmpty()) values.remove(Keys.pendingApkInstalls)
+            else values[Keys.pendingApkInstalls] = json.encodeToString(installs)
+        }
+    }
+
+    internal suspend fun upsertPendingApkInstall(install: PendingApkInstall) {
+        val current = readPendingApkInstalls().filterNot { it.appId == install.appId }
+        writePendingApkInstalls(current + install)
+    }
+
+    internal suspend fun removePendingApkInstall(appId: String) {
+        val current = readPendingApkInstalls()
+        val filtered = current.filterNot { it.appId == appId }
+        if (filtered.size != current.size) writePendingApkInstalls(filtered)
     }
 
     /**
@@ -88,9 +141,13 @@ class StorePersistence(private val context: Context) {
         val autoCheckStoreUpdates = booleanPreferencesKey("auto_check_store_updates")
         val pureBlack = booleanPreferencesKey("pure_black")
         val hapticsEnabled = booleanPreferencesKey("haptics_enabled")
+        val glassPreference = floatPreferencesKey("glass_preference")
+        val glassMotionLight = booleanPreferencesKey("glass_motion_light")
         val catalogJson = stringPreferencesKey("catalog_json")
         val catalogSavedAt = longPreferencesKey("catalog_saved_at")
         val announcedVersions = stringPreferencesKey("announced_versions")
+        val pendingApkInstall = stringPreferencesKey("pending_apk_install")
+        val pendingApkInstalls = stringPreferencesKey("pending_apk_installs")
     }
 }
 

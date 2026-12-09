@@ -63,6 +63,52 @@ class CatalogResolverTest {
     }
 
     @Test
+    fun `una beta installata vede l aggiornamento alla beta successiva`() {
+        val app = resolveStoreApps(
+            listOf(entry("alpha", stable = "1.3.0", beta = "1.4.0-beta.2")),
+            lookup("com.example.alpha" to "1.4.0-beta.1"),
+        ).single()
+        assertEquals(Channel.BETA, app.installedChannel)
+        assertEquals("1.4.0-beta.2", app.availableVersion)
+        assertTrue(app.hasUpdate)
+    }
+
+    @Test
+    fun `quando la stabile supera la beta vecchia gli utenti beta ricevono la stabile`() {
+        val app = resolveStoreApps(
+            listOf(entry("alpha", stable = "1.4.0", beta = "1.4.0-beta.2")),
+            lookup("com.example.alpha" to "1.4.0-beta.2"),
+        ).single()
+        assertEquals(Channel.BETA, app.installedChannel)
+        assertEquals("1.4.0", app.availableVersion)
+        assertTrue(app.hasUpdate)
+    }
+
+    @Test
+    fun `una stabile piu nuova o uguale a stabile e beta non viene spostata su beta`() {
+        val rollback = resolveStoreApps(
+            listOf(entry("alpha", stable = "1.4.0", beta = "1.4.3-beta.1")),
+            lookup("com.example.alpha" to "1.4.2"),
+        ).single()
+        assertEquals(Channel.STABLE, rollback.installedChannel)
+        assertFalse(rollback.hasUpdate)
+
+        val mirrored = resolveStoreApps(
+            listOf(entry("alpha", stable = "1.9.1", beta = "1.9.1")),
+            lookup("com.example.alpha" to "1.9.1"),
+        ).single()
+        assertEquals(Channel.STABLE, mirrored.installedChannel)
+        assertFalse(mirrored.hasUpdate)
+    }
+
+    @Test
+    fun `le beta con versioni solo numeriche sono riconosciute entro i limiti del catalogo`() {
+        val entries = listOf(entry("alpha", stable = "1.4.0", beta = "1.4.3"))
+        assertEquals(Channel.BETA, resolveStoreApps(entries, lookup("com.example.alpha" to "1.4.2")).single().installedChannel)
+        assertEquals(Channel.STABLE, resolveStoreApps(entries, lookup("com.example.alpha" to "1.4.4")).single().installedChannel)
+    }
+
+    @Test
     fun `lo Store non compare fra le app risolte`() {
         val apps = resolveStoreApps(
             listOf(entry(STORE_APP_ID), entry("alpha")),
@@ -191,6 +237,12 @@ class CatalogResolverTest {
     @Test
     fun `una versione piu vecchia di quella installata vuole la disinstallazione`() {
         assertTrue(requiresUninstallFirst(installedVersion = "1.6.0", targetVersion = "1.3.0"))
+    }
+
+    @Test
+    fun `tornare alla beta precedente richiede la disinstallazione`() {
+        assertTrue(requiresUninstallFirst("1.4.0-beta.2", "1.4.0-beta.1"))
+        assertFalse(requiresUninstallFirst("1.4.0-beta.1", "1.4.0-beta.2"))
     }
 
     @Test

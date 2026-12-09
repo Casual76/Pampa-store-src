@@ -1,0 +1,252 @@
+package com.pampa.store.account
+
+import dev.antigravity.fluidengine.account.crypto.PampaBase64
+import dev.antigravity.fluidengine.account.crypto.PampaCrypto
+import dev.antigravity.fluidengine.account.crypto.PampaLabels
+import dev.antigravity.fluidengine.account.host.AccountSession
+import dev.antigravity.fluidengine.account.host.AppPolicy
+import dev.antigravity.fluidengine.account.host.TokenOutcome
+import dev.antigravity.fluidengine.account.host.custody.AppKeySet
+import dev.antigravity.fluidengine.account.host.custody.CustodyKeyLostException
+import dev.antigravity.fluidengine.account.host.custody.CustodyKeyring
+import dev.antigravity.fluidengine.account.host.custody.CustodyLockedException
+import dev.antigravity.fluidengine.account.host.server.AccountHeaders
+import dev.antigravity.fluidengine.account.host.server.AccountServerClient
+import dev.antigravity.fluidengine.people.PeopleClient
+import dev.antigravity.fluidengine.people.PersonaStore
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+
+/**
+ * Sincronizzazione delle copie cifrate della persona (`K_com(persona)`) e della rubrica (`K_com(rubrica)`) sulle
+ * raccolte `/v1/sync/persona` e `/v1/sync/rubrica` dello Store canonico ([AppPolicy.STORE], ambito `sync.data`).
+ *
+ * - **R3 rispettato:** [pullPersona] legge solo se esiste già una copia remota; non crea mai una persona nuova.
+ * - **Rientro e secondo dispositivo:** quando la custodia è aperta, [pullPersona] e [pullRubrica] ripristinano lo stesso
+ *   codice `PMP-XXXX-XXXX`, la stessa radice, la stessa rubrica e gli stessi `pid` della Chat invece di creare una
+ *   identità nuova.
+ * - **Monotonia (R2 / M12):** `importSealed` e `importRubrica` fondono senza tornare mai indietro e rispettano le lapidi;
+ *   su conflitto di versione il server rimanda la riga remota, la fondiamo e riproviamo una volta con `version + 1`.
+ */
+internal class StorePeopleSync(
+    private val client: AccountServerClient,
+    private val session: AccountSession,
+    private val keyring: CustodyKeyring,
+    private val versionsFile: File,
+) {
+    private val mutex = Mutex()
+
+    private data class RemoteRecord(val recordId: String, val version: Long, val deleted: Boolean, val field: String?)
+
+    /** Ripristina (o fonde) la copia cifrata della persona dal server; `true` se sul server c'era una copia valida. */
+    suspend fun pullPersona(accountId: String, persona: PersonaStore): Boolean = mutex.withLock {
+        val keys = sharedKeys(PampaLabels.SHARED_PERSONA) ?: return@withLock false
+        val token = syncToken() ?: return@withLock false
+        val remote = fetchRecord(COLLECTION_PERSONA, RECORD_PERSONA, token) ?: return@withLock false
+        if (remote.deleted || remote.field == null) return@withLock false
+        persona.importSealed(accountId, remote.field, remote.version) { epoch -> keys.keys[epoch] }
+        writeVersion(COLLECTION_PERSONA, remote.version)
+        true
+    }
+
+    /** Carica la copia cifrata della persona su `/v1/sync/persona`, gestendo un eventuale conflitto tramite merge. */
+    suspend fun pushPersona(accountId: String, persona: PersonaStore): Boolean = mutex.withLock {
+        if (!persona.exists) return@withLock false
+        val keys = sharedKeys(PampaLabels.SHARED_PERSONA) ?: return@withLock false
+        val currentKey = keys.keys[keys.current] ?: return@withLock false
+        val token = syncToken() ?: return@withLock false
+        var baseVersion = readVersion(COLLECTION_PERSONA)
+        for (attempt in 0 until 2) {
+            val nextVersion = baseVersion + 1
+            val field = persona.exportSealed(accountId, keys.current, currentKey, nextVersion)
+            when (val outcome = pushRecord(COLLECTION_PERSONA, RECORD_PERSONA, baseVersion, keys.current, field, token)) {
+                is PushOutcome.Accepted -> {
+                    writeVersion(COLLECTION_PERSONA, outcome.version)
+                    return@withLock true
+                }
+                is PushOutcome.Conflict -> {
+                    val conflict = outcome.remote
+                    if (!conflict.deleted && conflict.field != null) {
+                        persona.importSealed(accountId, conflict.field, conflict.version) { epoch -> keys.keys[epoch] }
+                    }
+                    baseVersion = conflict.version
+                    writeVersion(COLLECTION_PERSONA, baseVersion)
+                }
+                PushOutcome.Ignored -> return@withLock false
+            }
+        }
+        false
+    }
+
+    /** Ripristina (o fonde) la copia cifrata della rubrica dal server; `true` se sul server c'era una copia valida. */
+    suspend fun pullRubrica(accountId: String, people: PeopleClient): Boolean = mutex.withLock {
+        if (!people.persona.exists) return@withLock false
+        val keys = sharedKeys(PampaLabels.SHARED_RUBRICA) ?: return@withLock false
+        val token = syncToken() ?: return@withLock false
+        val remote = fetchRecord(COLLECTION_RUBRICA, RECORD_RUBRICA, token) ?: return@withLock false
+        if (remote.deleted || remote.field == null) return@withLock false
+        people.importRubrica(accountId, remote.field, remote.version) { epoch -> keys.keys[epoch] }
+        writeVersion(COLLECTION_RUBRICA, remote.version)
+        true
+    }
+
+    /** Carica la copia cifrata della rubrica su `/v1/sync/rubrica`, gestendo un eventuale conflitto tramite merge. */
+    suspend fun pushRubrica(accountId: String, people: PeopleClient): Boolean = mutex.withLock {
+        if (!people.persona.exists) return@withLock false
+        val keys = sharedKeys(PampaLabels.SHARED_RUBRICA) ?: return@withLock false
+        val currentKey = keys.keys[keys.current] ?: return@withLock false
+        val token = syncToken() ?: return@withLock false
+        var baseVersion = readVersion(COLLECTION_RUBRICA)
+        for (attempt in 0 until 2) {
+            val nextVersion = baseVersion + 1
+            val field = people.exportRubrica(accountId, keys.current, currentKey, nextVersion)
+            when (val outcome = pushRecord(COLLECTION_RUBRICA, RECORD_RUBRICA, baseVersion, keys.current, field, token)) {
+                is PushOutcome.Accepted -> {
+                    writeVersion(COLLECTION_RUBRICA, outcome.version)
+                    return@withLock true
+                }
+                is PushOutcome.Conflict -> {
+                    val conflict = outcome.remote
+                    if (!conflict.deleted && conflict.field != null) {
+                        people.importRubrica(accountId, conflict.field, conflict.version) { epoch -> keys.keys[epoch] }
+                    }
+                    baseVersion = conflict.version
+                    writeVersion(COLLECTION_RUBRICA, baseVersion)
+                }
+                PushOutcome.Ignored -> return@withLock false
+            }
+        }
+        false
+    }
+
+    fun clearVersions() {
+        runCatching { versionsFile.delete() }
+        runCatching { File(versionsFile.parentFile, versionsFile.name + ".tmp").delete() }
+    }
+
+    private fun sharedKeys(name: String): AppKeySet? = try {
+        keyring.sharedKeys(name)
+    } catch (_: CustodyLockedException) {
+        null
+    } catch (_: CustodyKeyLostException) {
+        null
+    }
+
+    private suspend fun syncToken(): String? = when (val outcome = session.appToken(AppPolicy.STORE, "sync", setOf("sync.data"))) {
+        is TokenOutcome.Ok -> outcome.token
+        TokenOutcome.Offline -> throw IOException("offline")
+        else -> null
+    }
+
+    private suspend fun fetchRecord(collection: String, recordId: String, token: String): RemoteRecord? {
+        val response = client.call("GET", "/v1/sync/$collection?since=0&limit=50&rescan=1", token = token)
+        val records = response["records"] as? JsonArray ?: return null
+        return records.mapNotNull(::parseRecord)
+            .filter { it.recordId == recordId }
+            .maxByOrNull { it.version }
+    }
+
+    private sealed interface PushOutcome {
+        data class Accepted(val version: Long) : PushOutcome
+        data class Conflict(val remote: RemoteRecord) : PushOutcome
+        data object Ignored : PushOutcome
+    }
+
+    private suspend fun pushRecord(
+        collection: String,
+        recordId: String,
+        baseVersion: Long,
+        epoch: Int,
+        field: String,
+        token: String,
+    ): PushOutcome {
+        val body = buildJsonObject {
+            putJsonArray("changes") {
+                addJsonObject {
+                    put("recordId", recordId)
+                    put("baseVersion", baseVersion)
+                    put("deleted", false)
+                    put("keyVersion", epoch)
+                    put("ciphertext", PampaBase64.encode(field.toByteArray(Charsets.UTF_8)))
+                }
+            }
+        }
+        val key = PampaBase64.encode(PampaCrypto.random(18))
+        val response = client.call(
+            "POST",
+            "/v1/sync/$collection",
+            body,
+            token,
+            mapOf(AccountHeaders.IDEMPOTENCY_KEY to key),
+        )
+        val accepted = ((response["accepted"] as? JsonArray).orEmpty() + (response["applied"] as? JsonArray).orEmpty())
+            .mapNotNull { it as? JsonObject }
+            .firstOrNull { (it["recordId"] as? JsonPrimitive)?.content == recordId }
+        if (accepted != null) {
+            val version = (accepted["version"] as? JsonPrimitive)?.longOrNull ?: (baseVersion + 1)
+            return PushOutcome.Accepted(version)
+        }
+        val conflict = (response["conflicts"] as? JsonArray).orEmpty()
+            .mapNotNull(::parseRecord)
+            .firstOrNull { it.recordId == recordId }
+        return if (conflict != null) PushOutcome.Conflict(conflict) else PushOutcome.Ignored
+    }
+
+    private fun parseRecord(element: kotlinx.serialization.json.JsonElement): RemoteRecord? {
+        val row = element as? JsonObject ?: return null
+        val id = (row["recordId"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        val version = (row["version"] as? JsonPrimitive)?.longOrNull ?: return null
+        val deleted = (row["deleted"] as? JsonPrimitive)?.booleanOrNull ?: false
+        val ciphertext = row["ciphertext"]?.takeUnless { it is JsonNull } as? JsonPrimitive
+        val field = ciphertext?.takeIf { it.isString }?.content?.let {
+            runCatching { PampaBase64.decode(it).decodeToString() }.getOrNull()
+        }
+        return RemoteRecord(id, version, deleted, field)
+    }
+
+    private fun readVersion(collection: String): Long = runCatching {
+        if (!versionsFile.exists()) return 0L
+        val root = Json.parseToJsonElement(versionsFile.readText()) as? JsonObject ?: return 0L
+        (root[collection] as? JsonPrimitive)?.longOrNull ?: 0L
+    }.getOrDefault(0L)
+
+    private fun writeVersion(collection: String, version: Long) {
+        try {
+            val current = runCatching {
+                if (versionsFile.exists()) Json.parseToJsonElement(versionsFile.readText()) as? JsonObject else null
+            }.getOrNull().orEmpty().toMutableMap()
+            current[collection] = JsonPrimitive(version)
+            versionsFile.parentFile?.mkdirs()
+            val tmp = File(versionsFile.parentFile, versionsFile.name + ".tmp")
+            tmp.writeText(JsonObject(current).toString())
+            if (!tmp.renameTo(versionsFile)) {
+                versionsFile.writeText(JsonObject(current).toString())
+                tmp.delete()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    companion object {
+        const val COLLECTION_PERSONA = "persona"
+        const val RECORD_PERSONA = "chiavi"
+        const val COLLECTION_RUBRICA = "rubrica"
+        const val RECORD_RUBRICA = "contatti"
+    }
+}

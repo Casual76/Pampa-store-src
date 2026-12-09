@@ -1,6 +1,7 @@
 package com.pampa.store.data
 
 import com.pampa.store.util.isVersionNewer
+import com.pampa.store.util.isPreviewVersion
 
 /**
  * Come si chiede ad Android che versione di un pacchetto è installata.
@@ -37,7 +38,13 @@ fun resolveStoreApps(
         // stabile e la voce dichiara una versione disponibile che nessuno ha chiesto.
         val installedChannel = when {
             installedVersion == null -> null
-            installedVersion == entry.beta?.version -> Channel.BETA
+            isPreviewVersion(installedVersion) -> Channel.BETA
+            entry.beta != null && installedVersion == entry.beta.version && installedVersion != entry.stable?.version -> Channel.BETA
+            entry.beta != null && entry.stable != null &&
+                !isPreviewVersion(entry.beta.version) &&
+                isVersionNewer(entry.beta.version, entry.stable.version) &&
+                isVersionNewer(installedVersion, entry.stable.version) &&
+                !isVersionNewer(installedVersion, entry.beta.version) -> Channel.BETA
             else -> Channel.STABLE
         }
         val latest = installedChannel?.let(entry::versionFor)

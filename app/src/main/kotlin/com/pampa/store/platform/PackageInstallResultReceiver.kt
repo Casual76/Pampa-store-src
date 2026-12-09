@@ -1,6 +1,7 @@
 package com.pampa.store.platform
 
 import android.content.BroadcastReceiver
+import com.pampa.store.PampaStoreApplication
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -24,6 +25,7 @@ class PackageInstallResultReceiver : BroadcastReceiver() {
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 intent.parcelableIntent(Intent.EXTRA_INTENT)?.let { confirmation ->
+                    (context.applicationContext as? PampaStoreApplication)?.appLock?.allowLeaving()
                     context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
                 PackageInstallSessionRegistry.emit(
@@ -75,7 +77,7 @@ private fun Int.failureCode(): String = when (this) {
 }
 
 private fun Int.failureMessage(systemMessage: String): String = when (this) {
-    PackageInstaller.STATUS_FAILURE_ABORTED -> "Installazione annullata."
+    PackageInstaller.STATUS_FAILURE_ABORTED -> "Installazione annullata o bloccata da Play Protect."
     PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android ha bloccato l’installazione."
     PackageInstaller.STATUS_FAILURE_CONFLICT -> "La firma non coincide con l’app già installata."
     PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "L’APK non è compatibile con questo dispositivo."

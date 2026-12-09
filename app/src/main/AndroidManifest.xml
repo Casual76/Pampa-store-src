@@ -3,7 +3,11 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Permesso normale (API 31+): permette USER_ACTION_NOT_REQUIRED sugli aggiornamenti di app installate dallo Store. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!--
         Serve per aprire il dialogo di disinstallazione, che e' l'unica strada verso una versione
@@ -35,24 +39,12 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!--
-        La coda delle installazioni avviata da PampAI/Aria gira anche senza una schermata dello
-        Store aperta: il service in primo piano tiene vivo il processo durante il download.
-    -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-
-    <!--
-        engine-ai (che porta i tipi dei tool per il bridge) dichiara il microfono per la voce
-        dell'assistente: lo Store non ascolta nessuno, e il permesso non deve comparire.
-    -->
-    <uses-permission
-        android:name="android.permission.RECORD_AUDIO"
-        tools:node="remove" />
-
     <application
-        android:allowBackup="true"
+        android:name=".PampaStoreApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="Pampa Store"
         android:supportsRtl="true"
@@ -67,11 +59,28 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="pampastore" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".StoreOpenActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="standard"
+            android:noHistory="true"
+            android:theme="@style/Theme.PampaStore.Open">
+            <intent-filter>
+                <action android:name="dev.pampa.account.OPEN" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
@@ -89,16 +98,37 @@
         <provider
             android:name=".pampai.StoreToolHostProvider"
             android:authorities="${applicationId}.ai.tools"
-            android:exported="true">
+            android:exported="true"
+            tools:ignore="ExportedContentProvider">
             <meta-data
                 android:name="dev.antigravity.fluidengine.ai.TOOL_HOST"
                 android:value="1" />
         </provider>
 
-        <service
-            android:name=".pampai.StoreInstallService"
+        <!-- AccountHostProvider verifica firma e UID del chiamante a ogni call(). -->
+        <provider
+            android:name=".account.StoreAccountHostProvider"
+            android:authorities="${applicationId}.account"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider">
+            <meta-data android:name="dev.pampa.account.HOST" android:value="1" />
+        </provider>
+
+        <!-- WorkManager si inizializza on-demand tramite PampaStoreApplication.workManagerConfiguration. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                tools:node="remove" />
+        </provider>
+
+        <!--
+            FirebaseInitProvider, firebase_messaging_auto_init_enabled, analytics e notification delegation
+            sono disattivati nel manifest di engine-push-fcm (verificati da StoreSecurityHardeningTest).
+        -->
 
     </application>
 </manifest>

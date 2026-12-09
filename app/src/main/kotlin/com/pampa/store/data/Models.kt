@@ -1,5 +1,6 @@
 package com.pampa.store.data
 
+import com.pampa.store.util.isVersionNewer
 import kotlinx.serialization.Serializable
 
 const val STORE_APP_ID = "pampa-store"
@@ -29,6 +30,7 @@ data class VersionInfo(
     val releaseTag: String = "",
     val apkAsset: String = "",
     val sizeBytes: Long = 0L,
+    val sha256: String = "",
 )
 
 @Serializable
@@ -102,6 +104,34 @@ enum class OwnershipFilter(val label: String) {
     UPDATABLE("Aggiornabili"),
 }
 
+/**
+ * L'ordine del catalogo. È solo un modo di guardare la lista: non cambia cosa c'è, quindi non vive
+ * nell'engine dello Store ma nella schermata, e [sortedFor] è puro per poterlo provare.
+ */
+enum class CatalogSort {
+    /** Alfabetico, senza badare alle maiuscole: com'era prima che l'ordine si potesse scegliere. */
+    NAME,
+    /** Prima chi ha un aggiornamento, poi le installate, poi il resto; a parità il nome. */
+    UPDATES,
+    /** Prima le installate (aggiornabili comprese), poi il resto; a parità il nome. */
+    INSTALLED,
+}
+
+fun List<StoreApp>.sortedFor(sort: CatalogSort): List<StoreApp> {
+    val byName = compareBy<StoreApp, String>(String.CASE_INSENSITIVE_ORDER) { it.entry.name }
+    return when (sort) {
+        CatalogSort.NAME -> sortedWith(byName)
+        CatalogSort.UPDATES -> sortedWith(
+            compareByDescending<StoreApp> { it.hasUpdate }
+                .thenByDescending { it.installedVersion != null }
+                .then(byName),
+        )
+        CatalogSort.INSTALLED -> sortedWith(
+            compareByDescending<StoreApp> { it.installedVersion != null }.then(byName),
+        )
+    }
+}
+
 enum class AppThemeMode(val label: String) {
     SYSTEM("Sistema"),
     LIGHT("Chiaro"),
@@ -151,6 +181,13 @@ data class StorePreferences(
     val pureBlack: Boolean = false,
     /** Le vibrazioni dell'engine, tutte. Dalla 1.9.0; accese di serie, com'erano prima dell'interruttore. */
     val hapticsEnabled: Boolean = true,
+    /**
+     * Il cursore della chiarezza del vetro (F8.134 / F10.8c), da `0` (trasparente) a `0,5` (il vetro di serie).
+     * `null` è «di serie» (`FluidGlassPreference.Default`): un'installazione che aggiorna non ha la chiave.
+     */
+    val glassPreference: Float? = null,
+    /** La luce che segue l'inclinazione sul vetro Liquid (4.0). Spenta di serie: accenderla apre l'accelerometro. */
+    val glassMotionLight: Boolean = false,
 )
 
 data class InstallPrerequisites(
@@ -169,12 +206,28 @@ sealed interface DownloadState {
      * un'installazione persa. Un'app in attesa non e' [Idle] — la differenza si vede sulla riga.
      */
     data object Queued : DownloadState
-    data class Downloading(val progress: Float, val downloaded: Long, val total: Long) : DownloadState
+    data class Downloading(
+        val progress: Float?,
+        val downloaded: Long,
+        val total: Long,
+        val transferId: String? = null,
+    ) : DownloadState
+    data class Paused(
+        val progress: Float?,
+        val downloaded: Long,
+        val total: Long,
+        val transferId: String? = null,
+    ) : DownloadState
+    data class Waiting(
+        val reason: String,
+        val transferId: String? = null,
+        val canForce: Boolean = true,
+    ) : DownloadState
     data class Verifying(val message: String) : DownloadState
     data class AwaitingUser(val message: String) : DownloadState
     data class Installing(val message: String) : DownloadState
     data class Installed(val version: String) : DownloadState
-    data class Error(val message: String) : DownloadState
+    data class Error(val message: String, val code: String = "install_failed") : DownloadState
 }
 
 sealed interface InstallEvent {
@@ -268,12 +321,19 @@ data class StoreUiState(
 
 fun AppEntry.versionFor(channel: Channel): VersionInfo? = when (channel) {
     Channel.STABLE -> stable
-    Channel.BETA -> beta ?: stable
+    Channel.BETA -> latestForBeta(beta, stable)
 }
 
 fun StoreReleaseChannels.versionFor(channel: Channel): VersionInfo? = when (channel) {
     Channel.STABLE -> stable
-    Channel.BETA -> beta ?: stable
+    Channel.BETA -> latestForBeta(beta, stable)
+}
+
+private fun latestForBeta(beta: VersionInfo?, stable: VersionInfo?): VersionInfo? = when {
+    beta == null -> stable
+    stable == null -> beta
+    isVersionNewer(stable.version, beta.version) -> stable
+    else -> beta
 }
 
 fun RepositoryRef.rawUrl(): String =

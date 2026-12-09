@@ -22,15 +22,20 @@ data class QueueEntry(
      * l'accodamento e il turno.
      */
     val explicitVersion: VersionInfo? = null,
+    internal val started: Boolean = false,
 ) {
+    val isPausedOrWaiting: Boolean
+        get() = state is DownloadState.Paused || state is DownloadState.Waiting
+
     /** In volo: ha già cominciato e non si richiama indietro. */
     val isRunning: Boolean
-        get() = state is DownloadState.Downloading ||
+        get() = (started && !isFinished && !isPausedOrWaiting) ||
+            state is DownloadState.Downloading ||
             state is DownloadState.Verifying ||
             state is DownloadState.AwaitingUser ||
             state is DownloadState.Installing
 
-    val isWaiting: Boolean get() = state is DownloadState.Queued
+    val isWaiting: Boolean get() = state is DownloadState.Queued && !started
 
     val isFailed: Boolean get() = state is DownloadState.Error
 
@@ -58,7 +63,7 @@ fun List<QueueEntry>.enqueue(candidates: List<QueueEntry>): List<QueueEntry> {
 
 /** Rimette in attesa quello che è fallito, e lascia stare tutto il resto. */
 fun List<QueueEntry>.retryFailed(): List<QueueEntry> =
-    map { if (it.isFailed) it.copy(state = DownloadState.Queued) else it }
+    map { if (it.isFailed) it.copy(state = DownloadState.Queued, started = false) else it }
 
 /**
  * Toglie dalla coda tutto quello che non è ancora partito, più i resti dei giri precedenti.

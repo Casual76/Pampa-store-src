@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import com.pampa.store.data.AppEntry
 import com.pampa.store.data.Channel
 import com.pampa.store.data.InstallPrerequisites
@@ -81,7 +82,8 @@ class StoreScreensTest {
         }
         composeRule.onNodeWithTag("detail-hero").assertIsDisplayed()
         composeRule.onNodeWithText("Autorizzazione necessaria").assertIsDisplayed()
-        composeRule.onNodeWithText("Stable").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail-action").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail-channel").assertIsDisplayed()
     }
 
     @Test
@@ -153,15 +155,17 @@ class StoreScreensTest {
     }
 
     @Test
-    fun moreExposesThemeAndUnknownSourcesControls() {
+    fun accountExposesThemeAndUnknownSourcesControls() {
         composeRule.setContent {
             PampaTheme(StorePreferences()) {
-                MoreScreen(
+                AccountScreen(
                     state = fixtureState().copy(
                         prerequisites = InstallPrerequisites(false, "Autorizzazione necessaria per installare APK."),
                     ),
                     onRefresh = {},
                     onAppearanceChange = {},
+                    onGlassPreferenceChange = {},
+                    onGlassMotionLightChange = {},
                     onDefaultChannel = {},
                     onStoreChannel = {},
                     onAutoCheck = {},
@@ -172,11 +176,11 @@ class StoreScreensTest {
                 )
             }
         }
-        // La sezione Aspetto e' dell'engine: la testata, il nero assoluto, il nome del colore scelto.
-        composeRule.onNodeWithText("Aspetto").assertIsDisplayed()
-        composeRule.onNodeWithText("Nero assoluto").assertIsDisplayed()
-        composeRule.onNodeWithText("Nebula 76").assertIsDisplayed()
-        composeRule.onNodeWithText("Origini consentite").assertIsDisplayed()
+        // L'Hub Account in testa, poi la sezione Aspetto dell'engine e l'installazione.
+        composeRule.onNodeWithTag("account-hero").assertIsDisplayed()
+        composeRule.onNodeWithText("Aspetto").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Nero assoluto").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Origini consentite").performScrollTo().assertIsDisplayed()
     }
 
     private fun fixtureState() = StoreUiState(
@@ -189,6 +193,7 @@ class StoreScreensTest {
                     packageName = "com.pampa.keyvoice",
                     category = "Accessibilità",
                     stable = VersionInfo("2.1.0", apkAsset = "keyvoice.apk"),
+                    beta = VersionInfo("2.2.0-beta", apkAsset = "keyvoice-beta.apk"),
                 ),
                 installedVersion = "2.0.0",
                 installedChannel = Channel.STABLE,

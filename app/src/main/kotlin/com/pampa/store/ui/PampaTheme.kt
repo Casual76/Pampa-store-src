@@ -1,7 +1,11 @@
 package com.pampa.store.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import com.pampa.store.R
+import androidx.compose.ui.res.stringResource
+import com.pampa.store.account.sharedAccentColor
 import com.pampa.store.data.AccentPresetId
 import com.pampa.store.data.AccentSource
 import com.pampa.store.data.AppThemeMode
@@ -11,6 +15,8 @@ import dev.antigravity.fluidengine.foundation.AccentMode
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.FluidAppearance
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassPreference
+import dev.antigravity.fluidengine.ui.glass.field.LocalFluidGlassMotionLight
 import dev.antigravity.fluidengine.ui.theme.AccentPreset
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 
@@ -41,13 +47,32 @@ fun PampaTheme(
     preferences: StorePreferences,
     content: @Composable () -> Unit,
 ) {
-    FluidTheme(
-        settings = preferences.toEngineSettings(),
-        brand = PampaBrand,
-        presets = PampaAccentPresets,
-        content = content,
-    )
+    // La luce in movimento non è un campo di EngineSettings: la decide l'app e la dà intorno al tema
+    // (scheda «impostazioni», «Luce in movimento»). Spenta, il tema non apre l'accelerometro.
+    CompositionLocalProvider(LocalFluidGlassMotionLight provides preferences.glassMotionLight) {
+        FluidTheme(
+            settings = preferences.toEngineSettings(),
+            brand = PampaBrand,
+            presets = listOf(PampaBrand) + preferences.selectableAccents(),
+            content = content,
+        )
+    }
 }
+
+@Composable
+internal fun StorePreferences.selectableAccents(): List<AccentPreset> {
+    val custom = accentPreset.takeIf(sharedAccentColor::matches) ?: return PampaSelectablePresets
+    val color = Color(0xff000000L or custom.drop(1).toLong(16))
+    return PampaSelectablePresets + AccentPreset(custom, stringResource(R.string.hub_shared_accent), color, color)
+}
+
+/**
+ * Il cursore del vetro com'è salvato, nella corsa che la sezione «Aspetto» mostra (da trasparente a
+ * di serie). Un valore fuori corsa o non finito — scritto da una versione futura, o a mano — si legge
+ * come quello di serie invece di rompere il cursore.
+ */
+internal fun Float?.sanitizedGlassPreference(): Float? =
+    this?.takeIf(Float::isFinite)?.coerceIn(FluidGlassPreference.Transparent, FluidGlassPreference.Default)
 
 fun StorePreferences.selectedAccentPreset(): AccentPresetId =
     AccentPresetId.entries.firstOrNull { it.storageName == accentPreset } ?: AccentPresetId.NEBULA_76
@@ -69,17 +94,19 @@ internal fun StorePreferences.toEngineSettings(): EngineSettings {
     }
     val source = enumOrDefault(accentSource, AccentSource.PRESET)
     val preset = selectedAccentPreset()
+    val custom = accentPreset.takeIf(sharedAccentColor::matches)
     return EngineSettings(
         themeMode = mode,
         accentMode = when {
             source == AccentSource.DYNAMIC -> AccentMode.DYNAMIC
-            preset == AccentPresetId.NEBULA_76 -> AccentMode.BRAND
+            custom == null && preset == AccentPresetId.NEBULA_76 -> AccentMode.BRAND
             else -> AccentMode.CUSTOM_PRESET
         },
-        customAccentName = preset.storageName,
+        customAccentName = custom ?: preset.storageName,
         dynamicColorEnabled = source == AccentSource.DYNAMIC,
         amoledEnabled = pureBlack,
         hapticsEnabled = hapticsEnabled,
+        glassPreference = glassPreference.sanitizedGlassPreference(),
     )
 }
 
@@ -96,19 +123,19 @@ internal fun StorePreferences.withEngineSettings(next: EngineSettings): StorePre
         ThemeMode.DARK, ThemeMode.AMOLED -> AppThemeMode.DARK
         ThemeMode.SYSTEM -> AppThemeMode.SYSTEM
     }
-    val chosen = when (next.accentMode) {
-        AccentMode.DYNAMIC -> AccentSource.DYNAMIC to selectedAccentPreset()
-        AccentMode.BRAND -> AccentSource.PRESET to AccentPresetId.NEBULA_76
-        AccentMode.CUSTOM_PRESET -> AccentSource.PRESET to (
-            AccentPresetId.entries.firstOrNull { it.storageName.equals(next.customAccentName, ignoreCase = true) }
-                ?: AccentPresetId.NEBULA_76
-            )
+    val preset = when (next.accentMode) {
+        AccentMode.DYNAMIC -> accentPreset.takeIf(sharedAccentColor::matches) ?: selectedAccentPreset().storageName
+        AccentMode.BRAND -> AccentPresetId.NEBULA_76.storageName
+        AccentMode.CUSTOM_PRESET -> AccentPresetId.entries.firstOrNull {
+            it.storageName.equals(next.customAccentName, ignoreCase = true)
+        }?.storageName ?: next.customAccentName?.takeIf(sharedAccentColor::matches) ?: AccentPresetId.NEBULA_76.storageName
     }
     return copy(
         themeMode = mode.name,
-        accentSource = chosen.first.name,
-        accentPreset = chosen.second.storageName,
+        accentSource = if (next.accentMode == AccentMode.DYNAMIC) AccentSource.DYNAMIC.name else AccentSource.PRESET.name,
+        accentPreset = preset,
         pureBlack = FluidAppearance.isPureBlack(next),
         hapticsEnabled = next.hapticsEnabled,
+        glassPreference = next.glassPreference.sanitizedGlassPreference(),
     )
 }

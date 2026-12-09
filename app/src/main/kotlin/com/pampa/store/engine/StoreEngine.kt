@@ -1,9 +1,11 @@
 package com.pampa.store.engine
 
 import android.content.Context
-import android.content.Intent
-import android.os.Build
 import com.pampa.store.BuildConfig
+import com.pampa.store.PampaStoreApplication
+import com.pampa.store.account.StoreAccountHost
+import com.pampa.store.account.restoreCandidates
+import com.pampa.store.R
 import com.pampa.store.data.AppEntry
 import com.pampa.store.data.BuildVersion
 import com.pampa.store.data.CachedCatalog
@@ -11,6 +13,7 @@ import com.pampa.store.data.CatalogClient
 import com.pampa.store.data.Channel
 import com.pampa.store.data.DownloadState
 import com.pampa.store.data.InstallEvent
+import com.pampa.store.data.PendingApkInstall
 import com.pampa.store.data.PendingReinstall
 import com.pampa.store.data.PendingUpdate
 import com.pampa.store.data.QueueEntry
@@ -37,15 +40,26 @@ import com.pampa.store.data.resolveStoreUpdate
 import com.pampa.store.data.retryFailed
 import com.pampa.store.data.versionFor
 import com.pampa.store.data.withState
-import com.pampa.store.pampai.StoreInstallService
 import com.pampa.store.platform.AndroidAppService
 import com.pampa.store.platform.AppInstaller
 import com.pampa.store.platform.StoreNotifications
+import com.pampa.store.platform.normalizeApkSha256
+import dev.antigravity.fluidengine.foundation.FluidConditionPhrases
+import dev.antigravity.fluidengine.foundation.FluidWork
+import dev.antigravity.fluidengine.foundation.transfer.FluidTransferFailure
+import dev.antigravity.fluidengine.foundation.transfer.FluidTransferItem
+import dev.antigravity.fluidengine.foundation.transfer.FluidTransferState
+import dev.antigravity.fluidengine.transfer.FluidTransferRequest
+import dev.antigravity.fluidengine.transfer.FluidTransfers
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel as SignalChannel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -59,19 +73,37 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
+ * Il lavoro dei download APK avviati esplicitamente dall'utente: richiede rete, ma non si blocca
+ * su dati mobili, risparmio energetico o telefono caldo (rispetta comunque la mancanza di rete e
+ * un eventuale vincolo `wifiOnly`).
+ */
+internal val StoreInstallWork: FluidWork = FluidWork.custom(
+  name = "store-apk-download",
+  needsNetwork = true,
+  avoidsExpensive = false,
+  avoidsConstrained = false,
+  avoidsLowPower = false,
+  avoidsHeat = false,
+)
+
+/**
  * Il cuore dello Store, uno per processo: il catalogo, lo stato delle app, la coda delle
  * installazioni. Era dentro `StoreViewModel`; da quando lo Store espone i suoi strumenti a
  * PampAI/Aria (che chiama dal proprio processo mentre lo Store puo' non avere una schermata
  * aperta) la logica vive qui, e il ViewModel e' un guscio che la mostra. Un solo stato per UI e
  * bridge: la coda che parte da Aria si vede nella scheda Aggiornamenti, e viceversa.
  */
-class StoreEngine private constructor(private val context: Context) {
-
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-  private val persistence = StorePersistence(context)
-  private val catalogClient = CatalogClient()
-  private val appService = AndroidAppService(context)
-  private val installer = AppInstaller(context)
+class StoreEngine internal constructor(
+  private val context: Context,
+  val transfers: FluidTransfers,
+  private val appService: AndroidAppService = AndroidAppService(context),
+  private val installApk: (File, String) -> Flow<InstallEvent> = AppInstaller(context)::install,
+  private val catalogClient: CatalogClient = CatalogClient(),
+  private val persistence: StorePersistence = StorePersistence(context),
+  private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+  private val releaseUrl: (RepositoryRef, VersionInfo) -> String = RepositoryRef::releaseAssetUrl,
+  private val accountHost: (() -> StoreAccountHost)? = null,
+) {
   private val notifications = StoreNotifications(context)
 
   private val _uiState = MutableStateFlow(StoreUiState())
@@ -87,18 +119,16 @@ class StoreEngine private constructor(private val context: Context) {
   private val _events = MutableSharedFlow<StoreEvent>(extraBufferCapacity = 8)
   val events: SharedFlow<StoreEvent> = _events.asSharedFlow()
 
-  /**
-   * La coda gira in un job solo, e questo riferimento e' come si sa se sta gia' girando.
-   *
-   * Due job che pescano dalla stessa coda consegnerebbero due APK al PackageInstaller nello
-   * stesso istante, e il secondo prompt di sistema copre il primo. Chi accoda chiama [pumpQueue],
-   * che parte solo se non c'e' gia' qualcuno a pompare.
-   */
-  private var queueJob: Job? = null
+  // Un consumatore solo può attendere l'esito di PackageInstaller e passare alla voce successiva.
+  private val queueSignals = SignalChannel<Unit>(SignalChannel.CONFLATED)
 
-  /** Vero mentre la coda lavora: il service in primo piano vive quanto questo. */
-  private val _queueActive = MutableStateFlow(false)
-  val queueActive: StateFlow<Boolean> = _queueActive.asStateFlow()
+  // Download messi in pausa o in attesa di rete/condizioni: liberano il consumatore sequenziale
+  // così le altre app (e lo Store stesso) continuano a installarsi, e quando il download riprende
+  // e termina vengono ri-accodati per la verifica e il PackageInstaller.
+  private val parkedInstalls = ConcurrentHashMap<String, PendingApkInstall>()
+
+  // Installazioni parcheggiate che hanno finito il download e attendono solo il turno sequenziale.
+  private val readyInstalls = ConcurrentHashMap<String, PendingApkInstall>()
 
   init {
     BuildVersion.name = BuildConfig.VERSION_NAME
@@ -109,19 +139,206 @@ class StoreEngine private constructor(private val context: Context) {
       }
     }
     scope.launch { bootstrap() }
+    scope.launch { observeParkedTransfers() }
+    scope.launch { processInstallQueue() }
   }
 
   private suspend fun bootstrap() {
-    // Prima di qualunque download: qui non c'e' ancora niente di nostro in volo, ed e' l'unico
-    // momento in cui la cartella si puo' svuotare senza stare a guardare cosa c'e' dentro.
-    withContext(Dispatchers.IO) { appService.pruneDownloads() }
-    val cached = withContext(Dispatchers.IO) { persistence.readCachedCatalog() }
+    val cached = withContext(Dispatchers.IO) { runCatching { persistence.readCachedCatalog() }.getOrNull() }
     if (cached != null && cached.apps.isNotEmpty()) {
       applyCatalog(cached, usingCache = true)
-      _uiState.update { it.copy(isLoading = false) }
     }
     refreshNotificationPermission()
-    refreshCatalog(initial = cached == null)
+    refreshCatalogInternal(initial = cached == null)
+  }
+
+  private suspend fun observeParkedTransfers() {
+    transfers.items.collect { items ->
+      if (parkedInstalls.isEmpty()) return@collect
+      val byId = items.associateBy(FluidTransferItem::id)
+      val snapshot = parkedInstalls.entries.toList()
+      for ((transferId, pending) in snapshot) {
+        val item = byId[transferId]
+        when (item?.state) {
+          FluidTransferState.Queued -> setInstallState(pending.appId, DownloadState.Queued)
+          FluidTransferState.Running -> setInstallState(
+            pending.appId,
+            DownloadState.Downloading(item.progress, item.bytesDone, item.bytesTotal, transferId = transferId),
+          )
+          FluidTransferState.Paused -> setInstallState(
+            pending.appId,
+            DownloadState.Paused(item.progress, item.bytesDone, item.bytesTotal, transferId = transferId),
+          )
+          FluidTransferState.Waiting -> setInstallState(
+            pending.appId,
+            DownloadState.Waiting(waitingText(item), transferId = transferId, canForce = item.canForce()),
+          )
+          FluidTransferState.Completed -> {
+            if (parkedInstalls.remove(transferId, pending)) {
+              readyInstalls[pending.appId] = pending
+              requeueForInstall(pending)
+            }
+          }
+          FluidTransferState.Failed -> {
+            if (parkedInstalls.remove(transferId, pending)) {
+              scope.launch { runCatching { persistence.removePendingApkInstall(pending.appId) } }
+              setInstallState(pending.appId, DownloadState.Error(transferError(item.failure), "download_failed"))
+              queueSignals.trySend(Unit)
+            }
+          }
+          null, FluidTransferState.Cancelled -> {
+            if (parkedInstalls.remove(transferId, pending)) {
+              scope.launch { runCatching { persistence.removePendingApkInstall(pending.appId) } }
+              if (_uiState.value.updateQueue.any { it.appId == pending.appId }) {
+                setInstallState(pending.appId, DownloadState.Error("Download annullato.", "download_cancelled"))
+              }
+              queueSignals.trySend(Unit)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private fun requeueForInstall(pending: PendingApkInstall) {
+    val entry = QueueEntry(
+      appId = pending.appId,
+      name = pending.name,
+      channel = pending.channel,
+      targetVersion = pending.version.version,
+      state = DownloadState.Queued,
+      explicitVersion = pending.version,
+      started = false,
+    )
+    _uiState.update { state ->
+      val updatedQueue = if (state.updateQueue.any { it.appId == pending.appId }) {
+        state.updateQueue.map { if (it.appId == pending.appId) entry else it }
+      } else {
+        state.updateQueue + entry
+      }
+      state.copy(
+        updateQueue = updatedQueue,
+        apps = state.apps.map { app ->
+          if (app.entry.id == pending.appId) app.copy(downloadState = DownloadState.Queued) else app
+        },
+      )
+    }
+    queueSignals.trySend(Unit)
+  }
+
+  private suspend fun processInstallQueue() {
+    try {
+      transfers.isLoaded.first { it }
+      transfers.settle()
+      val persisted = withContext(Dispatchers.IO) {
+        runCatching { persistence.readPendingApkInstalls() }.getOrDefault(emptyList())
+      }
+      val persistedByTransfer = persisted.associateBy { it.transferId() }
+
+      // Rimuove eventuali record Failed rimasti orfani da versioni/URL precedenti così non accumulano .part.
+      val orphanFailed = transfers.items.value.filter { item ->
+        item.state == FluidTransferState.Failed && item.id !in persistedByTransfer
+      }
+      if (orphanFailed.isNotEmpty()) {
+        orphanFailed.forEach { transfers.remove(it.id) }
+        transfers.settle()
+      }
+
+      // WorkManager può avere già ripreso un download. Proteggiamo sia gli APK sia i `.part`
+      // dei trasferimenti attivi/in pausa/in attesa e dei pending da consegnare al PackageInstaller.
+      withContext(Dispatchers.IO) {
+        runCatching {
+          val downloadsDir = appService.downloadsDirectory()
+          val protected = linkedSetOf<File>()
+          transfers.items.value.filterNot { it.state.finished }.forEach { item ->
+            val target = persistedByTransfer[item.id]?.destinationFile(downloadsDir)
+              ?: File(downloadsDir, "${item.id}.apk")
+            protected += target
+            protected += partFileFor(target, item.id)
+          }
+          persisted.forEach { pending ->
+            val target = pending.destinationFile(downloadsDir)
+            protected += target
+            protected += partFileFor(target, pending.transferId())
+          }
+          appService.pruneDownloads(protected)
+        }
+      }
+
+      for (pending in persisted) {
+        try {
+          val transferId = pending.transferId()
+          val item = transfers.item(transferId)
+          val destination = pending.destinationFile(appService.downloadsDirectory())
+          when (item?.state) {
+            FluidTransferState.Paused -> {
+              val state = DownloadState.Paused(item.progress, item.bytesDone, item.bytesTotal, transferId = transferId)
+              restoreQueueEntry(pending, state, started = false)
+              parkedInstalls[transferId] = pending
+            }
+            FluidTransferState.Waiting -> {
+              val state = DownloadState.Waiting(waitingText(item), transferId = transferId, canForce = item.canForce())
+              restoreQueueEntry(pending, state, started = false)
+              parkedInstalls[transferId] = pending
+            }
+            null -> {
+              if (!destination.isFile) {
+                runCatching { persistence.removePendingApkInstall(pending.appId) }
+              } else {
+                restoreQueueEntry(pending, DownloadState.Queued, started = true)
+                runInstall(pending, restoring = true)
+              }
+            }
+            else -> {
+              restoreQueueEntry(pending, DownloadState.Queued, started = true)
+              runInstall(pending, restoring = true)
+            }
+          }
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (error: Exception) {
+          runCatching { persistence.removePendingApkInstall(pending.appId) }
+          setInstallState(pending.appId, DownloadState.Error(error.message ?: "Impossibile ripristinare il download."))
+        }
+      }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // L'avvio non riuscito della pulizia/ripristino non deve impedire i nuovi download della sessione.
+    }
+
+    for (signal in queueSignals) {
+      while (true) {
+        val next = takeNextQueueEntry() ?: break
+        try {
+          runQueueEntry(next)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (error: Exception) {
+          setInstallState(next.appId, DownloadState.Error(error.message ?: "Download o installazione non riusciti."))
+        }
+      }
+    }
+  }
+
+  private fun restoreQueueEntry(pending: PendingApkInstall, downloadState: DownloadState, started: Boolean) {
+    val restored = QueueEntry(
+      appId = pending.appId,
+      name = pending.name,
+      channel = pending.channel,
+      targetVersion = pending.version.version,
+      state = downloadState,
+      explicitVersion = pending.version,
+      started = started,
+    )
+    _uiState.update { state ->
+      state.copy(
+        updateQueue = listOf(restored) + state.updateQueue.filterNot { it.appId == pending.appId },
+        apps = state.apps.map { app ->
+          if (app.entry.id == pending.appId) app.copy(downloadState = downloadState) else app
+        },
+      )
+    }
   }
 
   fun refreshCatalog(initial: Boolean = false) {
@@ -159,8 +376,8 @@ class StoreEngine private constructor(private val context: Context) {
       .onFailure { error ->
         _uiState.update { state ->
           state.copy(
-            error = if (state.apps.isEmpty()) error.message ?: "Impossibile caricare il catalogo." else null,
-            warning = if (state.apps.isNotEmpty()) "Stai vedendo l’ultimo catalogo disponibile. Tocca per riprovare." else null,
+            error = if (state.apps.isEmpty()) error.message ?: context.getString(R.string.catalog_load_error) else null,
+            warning = if (state.apps.isNotEmpty()) context.getString(R.string.catalog_offline_warning) else null,
             isUsingCache = state.apps.isNotEmpty(),
           )
         }
@@ -173,7 +390,15 @@ class StoreEngine private constructor(private val context: Context) {
     val resolved = withContext(Dispatchers.IO) { resolveInstalledApps(catalog.apps) }
     _uiState.update { state ->
       state.copy(
-        apps = resolved,
+        apps = resolved.map { app ->
+          val download = state.updateQueue.firstOrNull { it.appId == app.entry.id }?.state
+            ?: state.apps.firstOrNull { it.entry.id == app.entry.id }?.downloadState
+            ?: DownloadState.Idle
+          app.copy(downloadState = download)
+        },
+        selectedCategory = state.selectedCategory?.takeIf { selected ->
+          resolved.any { it.entry.category == selected }
+        },
         storeReleases = catalog.storeReleases,
         isUsingCache = usingCache,
         lastUpdatedAt = catalog.savedAt,
@@ -227,16 +452,32 @@ class StoreEngine private constructor(private val context: Context) {
   fun setOwnershipFilter(filter: com.pampa.store.data.OwnershipFilter) = _uiState.update { it.copy(ownershipFilter = filter) }
 
   fun updatePreferences(transform: (StorePreferences) -> StorePreferences) {
-    scope.launch { persistence.updatePreferences(transform) }
+    scope.launch {
+      val host = accountHost?.invoke()
+      if (host == null) persistence.updatePreferences(transform)
+      else if (host.appearance.update(transform) && host.signedIn() != null) host.syncAppearanceLater()
+    }
   }
 
-  fun openInstallSettings() = appService.openInstallSettings()
+  private val appLock get() = (context.applicationContext as? PampaStoreApplication)?.appLock
 
-  fun openNotificationSettings() = notifications.openSettings()
+  fun openInstallSettings() {
+    appLock?.allowLeaving()
+    appService.openInstallSettings()
+  }
+
+  fun openNotificationSettings() {
+    appLock?.allowLeaving()
+    notifications.openSettings()
+  }
 
   fun openApp(packageName: String): Boolean {
+    appLock?.allowLeaving()
     val launched = appService.launch(packageName)
-    if (!launched) _uiState.update { it.copy(warning = "L’app non espone un’attività avviabile.") }
+    if (!launched) {
+      appLock?.cancelLeaving()
+      _uiState.update { it.copy(warning = "L’app non espone un’attività avviabile.") }
+    }
     return launched
   }
 
@@ -253,6 +494,14 @@ class StoreEngine private constructor(private val context: Context) {
       return
     }
     enqueueAll(listOf(QueueEntry(appId = appId, name = app.entry.name, channel = target, targetVersion = version.version)))
+  }
+
+  fun enqueueRestoredApps(packages: Set<String>) {
+    enqueueAll(_uiState.value.apps.restoreCandidates(packages).mapNotNull { app ->
+      if (appService.isInstalled(app.entry.packageName)) return@mapNotNull null
+      val version = app.entry.versionFor(Channel.STABLE) ?: return@mapNotNull null
+      QueueEntry(app.entry.id, app.entry.name, Channel.STABLE, version.version)
+    })
   }
 
   /** Aggiorna una sola app sul canale da cui e' installata. */
@@ -280,7 +529,9 @@ class StoreEngine private constructor(private val context: Context) {
     _uiState.update {
       it.copy(pendingReinstall = PendingReinstall(appId = appId, appName = app.entry.name, packageName = app.entry.packageName, version = version))
     }
+    appLock?.allowLeaving()
     if (!appService.requestUninstall(app.entry.packageName)) {
+      appLock?.cancelLeaving()
       cancelPendingReinstall()
       announce(
         id = "uninstall-failed-$appId",
@@ -307,14 +558,21 @@ class StoreEngine private constructor(private val context: Context) {
    * Accoda tutto quello che e' aggiornabile. Lo Store va per ultimo di proposito: installare se
    * stessi termina il processo, e qualunque cosa fosse ancora in coda dietro non partirebbe mai.
    */
-  fun updateAll(): Int {
+  fun updateAll(): Int = updateSelected(selection = null)
+
+  /**
+   * Aggiorna solo le app scelte nella scheda Aggiornamenti ([selection] sono gli id, [STORE_APP_ID]
+   * compreso per lo Store stesso); `null` vuol dire tutte, cioè [updateAll]. Le regole sono quelle di
+   * sempre: il canale da cui l'app è installata, una alla volta nella coda.
+   */
+  fun updateSelected(selection: Set<String>?): Int {
     val state = _uiState.value
-    val apps = state.updatableApps.mapNotNull { app ->
+    val apps = state.updatableApps.filter { selection == null || it.entry.id in selection }.mapNotNull { app ->
       val channel = app.installedChannel ?: return@mapNotNull null
       val version = app.entry.versionFor(channel) ?: return@mapNotNull null
       QueueEntry(appId = app.entry.id, name = app.entry.name, channel = channel, targetVersion = version.version)
     }
-    val store = state.storeUpdate?.let { update ->
+    val store = state.storeUpdate?.takeIf { selection == null || STORE_APP_ID in selection }?.let { update ->
       QueueEntry(appId = STORE_APP_ID, name = STORE_APP_NAME, channel = enumOrDefault(state.preferences.storeUpdateChannel, Channel.STABLE), targetVersion = update.version.version)
     }
     val all = apps + listOfNotNull(store)
@@ -329,133 +587,347 @@ class StoreEngine private constructor(private val context: Context) {
   }
 
   fun retryFailed() {
-    _uiState.update { it.copy(updateQueue = it.updateQueue.retryFailed()) }
-    pumpQueue()
-  }
-
-  fun clearQueue() {
     _uiState.update { state ->
-      val dropped = state.updateQueue.filterNot(QueueEntry::isRunning).map(QueueEntry::appId)
-      state.copy(
-        updateQueue = state.updateQueue.clearPending(),
-        apps = state.apps.map { app -> if (app.entry.id in dropped) app.copy(downloadState = DownloadState.Idle) else app },
-      )
-    }
-  }
-
-  private fun enqueueAll(candidates: List<QueueEntry>) {
-    if (candidates.isEmpty()) return
-    _uiState.update { state ->
-      val queue = state.updateQueue.enqueue(candidates)
+      val queue = state.updateQueue.retryFailed()
       val queued = queue.filter(QueueEntry::isWaiting).map(QueueEntry::appId).toSet()
       state.copy(
         updateQueue = queue,
         apps = state.apps.map { app -> if (app.entry.id in queued) app.copy(downloadState = DownloadState.Queued) else app },
       )
     }
-    pumpQueue()
-  }
-
-  private fun pumpQueue() {
-    if (queueJob?.isActive == true) return
-    queueJob = scope.launch {
-      _queueActive.value = true
-      startForegroundWork()
-      try {
-        while (true) {
-          val next = _uiState.value.updateQueue.firstOrNull(QueueEntry::isWaiting) ?: break
-          runQueueEntry(next)
-        }
-      } finally {
-        _queueActive.value = false
-        stopForegroundWork()
-      }
-    }
+    queueSignals.trySend(Unit)
   }
 
   /**
-   * Il service in primo piano tiene vivo il processo mentre si scarica: conta quando la coda parte
-   * da Aria e lo Store non ha una schermata aperta. Android puo' rifiutarlo (l'app e' in
-   * background): allora si va avanti lo stesso, e il chiamante tiene vivo il processo con le sue
-   * chiamate di stato.
+   * Riprova una singola voce fallita della coda mantenendo esattamente canale e `explicitVersion`
+   * (es. una release scelta dalla cronologia). Ritorna `true` se esisteva una voce fallita per [appId].
    */
-  private fun startForegroundWork() {
-    runCatching {
-      val intent = Intent(context, StoreInstallService::class.java)
-      if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+  fun retryApp(appId: String): Boolean {
+    var retried = false
+    _uiState.update { state ->
+      val hasFailed = state.updateQueue.any { it.appId == appId && it.isFailed }
+      if (!hasFailed) return@update state
+      retried = true
+      state.copy(
+        updateQueue = state.updateQueue.map { entry ->
+          if (entry.appId == appId && entry.isFailed) entry.copy(state = DownloadState.Queued, started = false) else entry
+        },
+        apps = state.apps.map { app ->
+          if (app.entry.id == appId) app.copy(downloadState = DownloadState.Queued) else app
+        },
+      )
+    }
+    if (retried) queueSignals.trySend(Unit)
+    return retried
+  }
+
+  fun clearQueue() {
+    val dropped = _uiState.value.updateQueue.filterNot(QueueEntry::isRunning).map(QueueEntry::appId).toSet()
+    if (dropped.isEmpty()) return
+    _uiState.update { state ->
+      state.copy(
+        updateQueue = state.updateQueue.clearPending(),
+        apps = state.apps.map { app -> if (app.entry.id in dropped) app.copy(downloadState = DownloadState.Idle) else app },
+      )
+    }
+    val parkedToCancel = parkedInstalls.entries.filter { it.value.appId in dropped }
+    parkedToCancel.forEach { (transferId, pending) ->
+      parkedInstalls.remove(transferId, pending)
+      transfers.cancel(transferId)
+      scope.launch { runCatching { persistence.removePendingApkInstall(pending.appId) } }
+    }
+    dropped.forEach { readyInstalls.remove(it) }
+    queueSignals.trySend(Unit)
+  }
+
+  private fun enqueueAll(candidates: List<QueueEntry>) {
+    if (candidates.isEmpty()) return
+    val toEnqueue = mutableListOf<QueueEntry>()
+    for (candidate in candidates) {
+      val parked = parkedInstalls.entries.firstOrNull { it.value.appId == candidate.appId }
+      if (parked != null && parked.value.version.version == candidate.targetVersion) {
+        val (transferId, _) = parked
+        val current = transfers.item(transferId)
+        when (current?.state) {
+          FluidTransferState.Paused -> transfers.resume(transferId)
+          FluidTransferState.Waiting -> if (current.canForce()) transfers.force(transferId)
+          else -> Unit
+        }
+      } else {
+        if (parked != null) {
+          // L'utente ha chiesto una versione diversa: annulla il vecchio parcheggiato e accoda il nuovo.
+          parkedInstalls.remove(parked.key, parked.value)
+          transfers.cancel(parked.key)
+          scope.launch { runCatching { persistence.removePendingApkInstall(parked.value.appId) } }
+        }
+        toEnqueue += candidate
+      }
+    }
+    if (toEnqueue.isEmpty()) return
+    _uiState.update { state ->
+      val queue = state.updateQueue.enqueue(toEnqueue)
+      val queued = queue.filter(QueueEntry::isWaiting).map(QueueEntry::appId).toSet()
+      state.copy(
+        updateQueue = queue,
+        apps = state.apps.map { app -> if (app.entry.id in queued) app.copy(downloadState = DownloadState.Queued) else app },
+      )
+    }
+    queueSignals.trySend(Unit)
+  }
+
+  private fun takeNextQueueEntry(): QueueEntry? {
+    while (true) {
+      val state = _uiState.value
+      // Precedenza assoluta alle altre app rispetto all'auto-aggiornamento dello Store:
+      // installare se stessi termina il processo, quindi lo Store parte solo quando non ci sono
+      // altre app in attesa, in corso o sospese (Paused/Waiting) nella coda.
+      val appNext = state.updateQueue.firstOrNull { it.isWaiting && it.appId != STORE_APP_ID }
+      val otherAppsPending = state.updateQueue.any { it.appId != STORE_APP_ID && !it.isFinished } ||
+        parkedInstalls.values.any { it.appId != STORE_APP_ID }
+      val next = appNext ?: if (!otherAppsPending) {
+        state.updateQueue.firstOrNull { it.isWaiting && it.appId == STORE_APP_ID }
+      } else {
+        null
+      } ?: return null
+      val started = next.copy(started = true)
+      val updated = state.copy(updateQueue = state.updateQueue.map { if (it === next) started else it })
+      if (_uiState.compareAndSet(state, updated)) return started
     }
   }
 
-  private fun stopForegroundWork() {
-    runCatching { context.stopService(Intent(context, StoreInstallService::class.java)) }
-  }
+  fun pauseTransfer(id: String) = transfers.pause(id)
+  fun resumeTransfer(id: String) = transfers.resume(id)
+  fun cancelTransfer(id: String) = transfers.cancel(id)
+  fun forceTransfer(id: String) = transfers.force(id)
 
   private suspend fun runQueueEntry(entry: QueueEntry) {
+    val ready = readyInstalls.remove(entry.appId)
+    if (ready != null) {
+      runInstall(ready, restoring = false)
+      return
+    }
     val state = _uiState.value
     if (entry.appId == STORE_APP_ID) {
       val update = state.storeUpdate
       if (update == null) {
-        setInstallState(entry.appId, DownloadState.Error("L’aggiornamento non è più disponibile."))
+        setInstallState(entry.appId, DownloadState.Error("L’aggiornamento non è più disponibile."))
         return
       }
-      runInstall(entry.appId, "com.pampa.store", update.repository, update.version)
+      prepareInstall(entry, context.packageName, update.repository, update.version)
       return
     }
     val app = state.apps.firstOrNull { it.entry.id == entry.appId }
     val version = entry.explicitVersion ?: app?.entry?.versionFor(entry.channel)
     if (app == null || version == null) {
-      setInstallState(entry.appId, DownloadState.Error("L’app non è più nel catalogo."))
+      setInstallState(entry.appId, DownloadState.Error("L’app non è più nel catalogo."))
       return
     }
-    runInstall(entry.appId, app.entry.packageName, app.entry.repository, version)
+    prepareInstall(entry, app.entry.packageName, app.entry.repository, version)
   }
 
-  /**
-   * Scarica, verifica e installa, e **attende** l'esito: la coda ha bisogno di sapere quando la
-   * voce corrente e' finita per poter cominciare la prossima.
-   */
-  private suspend fun runInstall(stateId: String, expectedPackageName: String, repository: RepositoryRef, version: VersionInfo) {
-    if (!appService.installPrerequisites().canInstallPackages) {
-      refreshPrerequisites()
-      setInstallState(stateId, DownloadState.Error("Autorizza l’installazione da Pampa Store e riprova."))
-      return
-    }
+  private suspend fun prepareInstall(entry: QueueEntry, packageName: String, repository: RepositoryRef, version: VersionInfo) {
     if (version.apkAsset.isBlank() || version.releaseTag.isBlank()) {
-      setInstallState(stateId, DownloadState.Error("Questa release non contiene un APK."))
+      setInstallState(entry.appId, DownloadState.Error("Questa release non contiene un APK."))
       return
     }
-    val safeName = version.apkAsset.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
-    val destination = File(appService.downloadsDirectory(), safeName)
-    runCatching {
-      withContext(Dispatchers.IO) {
-        catalogClient.download(repository.releaseAssetUrl(version), destination) { done, total ->
-          val progress = if (total > 0) done.toFloat() / total else 0f
-          setInstallState(stateId, DownloadState.Downloading(progress, done, total))
-        }
-        setInstallState(stateId, DownloadState.Verifying("Controllo del pacchetto…"))
-        appService.validateApk(destination, expectedPackageName).getOrThrow()
+    if (entry.targetVersion != version.version) {
+      _uiState.update { state ->
+        state.copy(updateQueue = state.updateQueue.map {
+          if (it.appId == entry.appId) it.copy(targetVersion = version.version) else it
+        })
       }
-      installer.install(destination, expectedPackageName).collect { event ->
+    }
+    val draft = PendingApkInstall(
+      appId = entry.appId,
+      name = entry.name,
+      channel = entry.channel,
+      packageName = packageName,
+      url = releaseUrl(repository, version),
+      version = version,
+    )
+    val destination = draft.destinationFile(appService.downloadsDirectory())
+    val pending = draft.copy(destinationPath = destination.absolutePath)
+    runInstall(pending, restoring = false)
+  }
+
+  private sealed interface DownloadOutcome {
+    data object Completed : DownloadOutcome
+    data object Parked : DownloadOutcome
+    data class Failed(val error: DownloadState.Error) : DownloadOutcome
+  }
+
+  private suspend fun runInstall(pending: PendingApkInstall, restoring: Boolean) {
+    val (stateId, name, _, packageName, _, version) = pending
+    val destination = pending.destinationFile(appService.downloadsDirectory())
+    try {
+      when (val outcome = downloadApk(pending, destination, restoring)) {
+        DownloadOutcome.Parked -> return
+        is DownloadOutcome.Failed -> {
+          runCatching { persistence.removePendingApkInstall(stateId) }
+          setInstallState(stateId, outcome.error)
+          return
+        }
+        DownloadOutcome.Completed -> {
+          // Da qui l'APK è sotto la responsabilità del PackageInstaller. Un riavvio del processo
+          // durante un prompt di Android non deve aprire un secondo prompt per la stessa sessione.
+          runCatching { persistence.removePendingApkInstall(stateId) }
+        }
+      }
+      if (!appService.installPrerequisites().canInstallPackages) {
+        refreshPrerequisites()
+        setInstallState(stateId, DownloadState.Error("Autorizza l’installazione da Pampa Store e riprova.", "permission"))
+        return
+      }
+      setInstallState(stateId, DownloadState.Verifying("Controllo del pacchetto…"))
+      withContext(Dispatchers.IO) {
+        appService.validateApk(
+          destination,
+          packageName,
+          expectedVersionName = version.version,
+          expectedSizeBytes = version.sizeBytes,
+          expectedSha256 = version.sha256,
+        ).getOrElse { error ->
+          appService.discardDownload(destination)
+          throw error
+        }
+      }
+      installApk(destination, packageName).collect { event ->
         when (event) {
           InstallEvent.Preparing -> setInstallState(stateId, DownloadState.Verifying("Preparazione…"))
           is InstallEvent.AwaitingUserAction -> setInstallState(stateId, DownloadState.AwaitingUser(event.message))
           is InstallEvent.Installing -> setInstallState(stateId, DownloadState.Installing(event.message))
           InstallEvent.Success -> {
-            // L'APK e' gia' dentro la sessione di Android: da qui in poi e' solo peso.
             withContext(Dispatchers.IO) { appService.discardDownload(destination) }
             setInstallState(stateId, DownloadState.Installed(version.version))
-            announce(id = "installed-$stateId-${version.version}", title = "Installata la ${version.version}", message = queueName(stateId), tone = StoreEventTone.Success)
+            announce(id = "installed-$stateId-${version.version}", title = "Installata la ${version.version}", message = name, tone = StoreEventTone.Success)
             refreshInstalledApps()
           }
           is InstallEvent.Failure -> {
-            setInstallState(stateId, DownloadState.Error(event.message))
+            setInstallState(stateId, DownloadState.Error(event.message, event.code))
             announce(id = "failed-$stateId-${version.version}", title = "Installazione non riuscita", message = event.message, tone = StoreEventTone.Error)
           }
         }
       }
-    }.onFailure { error ->
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (error: Exception) {
+      runCatching { persistence.removePendingApkInstall(stateId) }
       setInstallState(stateId, DownloadState.Error(error.message ?: "Download o installazione non riusciti."))
     }
+  }
+
+  private suspend fun downloadApk(pending: PendingApkInstall, destination: File, restoring: Boolean): DownloadOutcome {
+    val (stateId, name, _, _, url, version) = pending
+    if (!restoring && !appService.installPrerequisites().canInstallPackages) {
+      refreshPrerequisites()
+      return DownloadOutcome.Failed(DownloadState.Error("Autorizza l’installazione da Pampa Store e riprova.", "permission"))
+    }
+    val id = pending.transferId()
+    val request = FluidTransferRequest.download(
+      id = id,
+      url = url,
+      target = destination,
+      title = "$name ${version.version}",
+      subtitle = version.releaseDate.takeIf { it.isNotBlank() },
+      expectedBytes = version.sizeBytes.takeIf { it > 0L } ?: -1L,
+      sha256 = normalizeApkSha256(version.sha256),
+      work = StoreInstallWork,
+      tag = stateId,
+    )
+    if (!restoring) runCatching { persistence.upsertPendingApkInstall(pending) }
+    val existing = transfers.item(id)
+    when {
+      existing == null -> transfers.enqueue(request)
+      !restoring && existing.state == FluidTransferState.Paused -> transfers.resume(id)
+      !restoring && existing.state == FluidTransferState.Waiting -> {
+        if (existing.canForce()) transfers.force(id)
+      }
+      !restoring && existing.state == FluidTransferState.Failed -> transfers.retry(id)
+      !restoring && existing.state == FluidTransferState.Cancelled -> {
+        transfers.remove(id)
+        transfers.settle()
+        transfers.enqueue(request)
+      }
+      !restoring && existing.state == FluidTransferState.Completed && !destination.isFile -> {
+        transfers.remove(id)
+        transfers.settle()
+        transfers.enqueue(request)
+      }
+    }
+    transfers.settle()
+    var parked = false
+    val terminal = transfers.items.first { items ->
+      val item = items.firstOrNull { it.id == id } ?: return@first true
+      when (item.state) {
+        FluidTransferState.Queued -> {
+          setInstallState(stateId, DownloadState.Queued)
+          false
+        }
+        FluidTransferState.Running -> {
+          setInstallState(stateId, DownloadState.Downloading(item.progress, item.bytesDone, item.bytesTotal, transferId = id))
+          false
+        }
+        FluidTransferState.Paused -> {
+          parked = true
+          parkTransfer(id, pending, DownloadState.Paused(item.progress, item.bytesDone, item.bytesTotal, transferId = id))
+          true
+        }
+        FluidTransferState.Waiting -> {
+          parked = true
+          parkTransfer(id, pending, DownloadState.Waiting(waitingText(item), transferId = id, canForce = item.canForce()))
+          true
+        }
+        else -> true
+      }
+    }.firstOrNull { it.id == id }
+    if (parked) return DownloadOutcome.Parked
+    return when (terminal?.state) {
+      FluidTransferState.Completed -> DownloadOutcome.Completed
+      null, FluidTransferState.Cancelled -> DownloadOutcome.Failed(DownloadState.Error("Download annullato.", "download_cancelled"))
+      else -> DownloadOutcome.Failed(DownloadState.Error(transferError(terminal.failure), "download_failed"))
+    }
+  }
+
+  private fun parkTransfer(transferId: String, pending: PendingApkInstall, downloadState: DownloadState) {
+    parkedInstalls[transferId] = pending
+    _uiState.update { state ->
+      state.copy(
+        updateQueue = state.updateQueue.map { entry ->
+          if (entry.appId == pending.appId) entry.copy(state = downloadState, started = false) else entry
+        },
+        apps = state.apps.map { app ->
+          if (app.entry.id == pending.appId) app.copy(downloadState = downloadState) else app
+        },
+      )
+    }
+  }
+
+  // La stessa release riprende il suo parziale; asset omonimi di app o versioni diverse hanno file distinti.
+  private fun PendingApkInstall.transferId(): String = UUID.nameUUIDFromBytes(
+    listOf(appId, packageName, url, version.version, version.sizeBytes, version.sha256)
+      .joinToString("\u0000").toByteArray(),
+  ).toString()
+
+  private fun PendingApkInstall.destinationFile(downloadsDir: File): File =
+    destinationPath.takeIf { it.isNotBlank() }?.let(::File) ?: File(downloadsDir, "${transferId()}.apk")
+
+  private fun partFileFor(target: File, transferId: String): File = FluidTransfers.partFile(
+    FluidTransferRequest.download(url = "https://local.invalid", target = target, title = "", id = transferId),
+  )
+
+  private fun FluidTransferItem.canForce(): Boolean = waitingFor.isNotEmpty() && waitingFor.all { it.forceable }
+
+  private fun waitingText(item: FluidTransferItem): String =
+    item.waitingPhrase ?: FluidConditionPhrases().waitingFor(item.waitingFor) ?: "In attesa di riprendere il download."
+
+  private fun transferError(failure: FluidTransferFailure?): String = failure?.phrase ?: when (failure?.kind) {
+    FluidTransferFailure.Network -> "Connessione interrotta durante il download."
+    FluidTransferFailure.Server -> "Il server non ha completato il download."
+    FluidTransferFailure.NotFound -> "L’APK non è più disponibile sul server."
+    FluidTransferFailure.Unauthorized -> "Il server ha negato l’accesso all’APK."
+    FluidTransferFailure.Storage -> "Impossibile salvare l’APK. Controlla lo spazio disponibile."
+    FluidTransferFailure.Integrity -> "La dimensione o l’impronta SHA-256 dell’APK non corrisponde."
+    else -> "Download non riuscito."
   }
 
   /** Un solo posto in cui lo stato di un'installazione si scrive: riga dell'app e voce della coda insieme. */
@@ -477,7 +949,9 @@ class StoreEngine private constructor(private val context: Context) {
     val settled = withTimeoutOrNull(timeoutMillis) {
       _uiState.first { state ->
         val entry = state.updateQueue.firstOrNull { it.appId == appId } ?: return@first true
-        entry.state is DownloadState.Installed || entry.state is DownloadState.Error || entry.state is DownloadState.AwaitingUser
+        entry.state is DownloadState.Installed || entry.state is DownloadState.Error ||
+          entry.state is DownloadState.AwaitingUser || entry.state is DownloadState.Paused ||
+          entry.state is DownloadState.Waiting
       }
     }
     val state = settled ?: _uiState.value
@@ -488,16 +962,13 @@ class StoreEngine private constructor(private val context: Context) {
 
   /** Per il bridge: aspetta che la coda si svuoti (o scada il tempo). Vero se ha finito. */
   suspend fun awaitQueueIdle(timeoutMillis: Long): Boolean =
-    withTimeoutOrNull(timeoutMillis) { _queueActive.first { !it } } != null
+    withTimeoutOrNull(timeoutMillis) {
+      _uiState.first { state -> state.updateQueue.none { it.isWaiting || it.isRunning } }
+    } != null
 
   private fun announce(id: String, title: String, message: String, tone: StoreEventTone) {
     _events.tryEmit(StoreEvent(id = id, title = title, message = message, tone = tone))
   }
-
-  private fun queueName(appId: String): String =
-    _uiState.value.updateQueue.firstOrNull { it.appId == appId }?.name
-      ?: _uiState.value.apps.firstOrNull { it.entry.id == appId }?.entry?.name
-      ?: appId
 
   /**
    * Ricalcola se lo Store ha una versione piu' recente di quella in esecuzione. `force` e' per il
@@ -546,7 +1017,13 @@ class StoreEngine private constructor(private val context: Context) {
 
     /** Uno per processo: lo chiede per primo chi arriva per primo, la UI o il provider del bridge. */
     fun get(context: Context): StoreEngine = instance ?: synchronized(this) {
-      instance ?: StoreEngine(context.applicationContext).also { instance = it }
+      instance ?: context.applicationContext.let { app ->
+        StoreEngine(
+          context = app,
+          transfers = FluidTransfers.from(app),
+          accountHost = (app as? PampaStoreApplication)?.let { store -> { store.accountHost } },
+        ).also { instance = it }
+      }
     }
   }
 }

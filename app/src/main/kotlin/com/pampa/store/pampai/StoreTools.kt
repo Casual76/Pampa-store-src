@@ -14,11 +14,17 @@ import dev.antigravity.fluidengine.ai.tools.AiToolGroup
 import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.antigravity.fluidengine.ai.tools.ConfirmationText
 import dev.antigravity.fluidengine.ai.tools.Schema
+import dev.antigravity.fluidengine.ai.tools.ToolCard
+import dev.antigravity.fluidengine.ai.tools.ToolError
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidengine.ai.tools.ToolRegistry
+import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.antigravity.fluidengine.ai.tools.ToolText
 import java.text.Normalizer
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** Cosa un tool dello Store ha in mano: l'engine (catalogo, coda) e il contesto Android. */
 class StoreToolContext(val engine: StoreEngine, val context: Context)
@@ -34,10 +40,11 @@ private fun normalize(text: String): String =
 /** Trova un'app per id, nome o pacchetto, tollerando abbreviazioni ("cv", "meteo", "bus"). */
 internal fun StoreEngine.findApp(query: String): StoreApp? {
   val q = normalize(query)
+  if (q.isEmpty()) return null
   val apps = uiState.value.apps
   val aliases = mapOf("cv" to "classeviva", "registro" to "classeviva", "meteo" to "weather", "bus" to "transit", "musica" to "fluidify", "convertitore" to "convert")
   val wanted = aliases[q] ?: q
-  return apps.firstOrNull { normalize(it.entry.id) == wanted || normalize(it.entry.name) == wanted || it.entry.packageName.lowercase() == q }
+  return apps.firstOrNull { normalize(it.entry.id) == wanted || normalize(it.entry.name) == wanted || it.entry.packageName.equals(query.trim(), ignoreCase = true) }
     ?: apps.firstOrNull { normalize(it.entry.name).contains(wanted) || normalize(it.entry.id).contains(wanted) }
     ?: apps.firstOrNull { wanted.split(" ").all { w -> normalize(it.entry.name).contains(w) } }
 }
@@ -60,12 +67,51 @@ private fun StoreApp.line(): String = buildString {
 private fun DownloadState.words(): String = when (this) {
   DownloadState.Idle -> "ferma"
   DownloadState.Queued -> "in coda"
-  is DownloadState.Downloading -> "download ${(progress * 100).toInt()}%"
+  is DownloadState.Downloading -> progress?.let { "download ${(it * 100).toInt()}%" } ?: "download in corso"
+  is DownloadState.Paused -> "download in pausa"
+  is DownloadState.Waiting -> reason
   is DownloadState.Verifying -> message
   is DownloadState.AwaitingUser -> "in attesa della conferma dell'utente"
   is DownloadState.Installing -> message
   is DownloadState.Installed -> "installata $version"
   is DownloadState.Error -> "errore: $message"
+}
+
+internal fun buildStoreAppCard(
+  app: StoreApp,
+  state: DownloadState,
+  version: String?,
+  channel: Channel?,
+): ToolCard? {
+  if (version.isNullOrBlank()) return null
+  val status = when (state) {
+    DownloadState.Queued, is DownloadState.Downloading, is DownloadState.Paused, is DownloadState.Waiting -> "downloading"
+    is DownloadState.Verifying, is DownloadState.AwaitingUser, is DownloadState.Installing -> "installing"
+    is DownloadState.Error -> "failed"
+    is DownloadState.Installed -> "installed"
+    DownloadState.Idle -> when {
+      app.hasUpdate -> "update_available"
+      app.installedVersion != null -> "installed"
+      else -> "not_installed"
+    }
+  }
+  val progress = when (state) {
+    is DownloadState.Downloading -> state.progress
+    is DownloadState.Paused -> state.progress
+    else -> null
+  }
+  return ToolCard("store", "app", 1, buildJsonObject {
+    put("name", app.entry.name)
+    put("packageName", app.entry.packageName)
+    put("version", version)
+    put("status", status)
+    channel?.let { put("channel", it.name.lowercase()) }
+    progress?.takeIf { it in 0f..1f }?.let { put("progress", (it * 100).toInt()) }
+    if (state != DownloadState.Idle) {
+      state.words().takeIf { it.length <= 120 && it.isNotBlank() && it.none(Char::isISOControl) }
+        ?.let { put("state", it) }
+    }
+  }).validated()
 }
 
 private const val NO_CATALOG = "il catalogo non e' disponibile (niente rete e nessuna copia): apri il Pampa Store e riprova"
@@ -100,6 +146,26 @@ class AppTool : AiTool<StoreToolContext> {
     val query = args.str("app") ?: return ToolOutput.error("manca l'app")
     val app = ctx.engine.findApp(query) ?: return ToolOutput.error("nessuna app \"$query\" nel catalogo; ci sono: ${ctx.engine.uiState.value.apps.joinToString { it.entry.name }}")
     val e = app.entry
+    val rawQueue = ctx.engine.uiState.value.updateQueue.firstOrNull { it.appId == e.id }
+    val queue = rawQueue?.takeUnless { entry ->
+      entry.state is DownloadState.Installed &&
+        (app.hasUpdate || (app.installedVersion != null && app.installedVersion != entry.state.version))
+    }
+    val state = queue?.state ?: app.downloadState.takeUnless {
+      it is DownloadState.Installed &&
+        (app.hasUpdate || (app.installedVersion != null && app.installedVersion != it.version))
+    } ?: DownloadState.Idle
+    val version = when {
+      state is DownloadState.Installed -> state.version
+      queue != null -> queue.targetVersion
+      app.hasUpdate -> app.availableVersion
+      else -> app.installedVersion ?: (e.stable ?: e.beta)?.version
+    }
+    val channel = queue?.channel ?: app.installedChannel ?: when {
+      e.stable != null -> Channel.STABLE
+      e.beta != null -> Channel.BETA
+      else -> null
+    }
     return ToolText.output(3_000) {
       line("app", "${e.name} (${e.id})")
       line("pacchetto", e.packageName)
@@ -111,8 +177,8 @@ class AppTool : AiTool<StoreToolContext> {
       e.beta?.let { line("beta", "${it.version} (${it.releaseDate})") }
       (e.stable ?: e.beta)?.changelog?.takeIf { it.isNotBlank() }?.let { line("novita'", it.take(600)) }
       if (e.history.isNotEmpty()) line("cronologia", e.history.take(4).joinToString("; ") { "${it.version} (${it.releaseDate})" })
-      if (app.downloadState != DownloadState.Idle) line("installazione", app.downloadState.words())
-    }
+      if (state != DownloadState.Idle) line("installazione", state.words())
+    }.copy(result = ToolResultDetails(ToolOutcome.COMPLETED, card = buildStoreAppCard(app, state, version, channel)))
   }
 }
 
@@ -137,7 +203,8 @@ class AggiornamentiTool : AiTool<StoreToolContext> {
   }
 }
 
-class InstallaTool : AiTool<StoreToolContext> {
+class InstallaTool internal constructor(private val outcomeTimeoutMillis: Long) : AiTool<StoreToolContext> {
+  constructor() : this(170_000L)
   override val name = "installa"
   override val group: AiToolGroup = StoreToolGroup.STORE
   override val description = "Installa o aggiorna un'app del catalogo (scarica, verifica e chiede ad Android di installare). Chiede conferma; puo' durare."
@@ -165,24 +232,54 @@ class InstallaTool : AiTool<StoreToolContext> {
     val app = args.str("app")?.let { ctx.engine.findApp(it) } ?: return ToolOutput.error("app non trovata nel catalogo")
     val channel = channelOf(args, app)
     val version = app.entry.versionFor(channel) ?: return ToolOutput.error("${app.entry.name} non ha una versione sul canale ${channel.label.lowercase()}")
-    if (app.installedVersion == version.version) return ToolText.output { line("fatto", "${app.entry.name} e' gia' alla ${version.version}") }
+    val name = app.entry.name
+    if (app.installedVersion == version.version) {
+      val card = buildStoreAppCard(app, DownloadState.Installed(version.version), version.version, channel)
+      return ToolText.output { line("fatto", "$name e' gia' alla ${version.version}") }
+        .copy(result = ToolResultDetails(ToolOutcome.COMPLETED, card = card))
+    }
     ctx.engine.installApp(app.entry.id, channel)
-    return outcome(ctx, app.entry.id, app.entry.name, version.version)
+    val state = ctx.engine.awaitOutcome(app.entry.id, outcomeTimeoutMillis)
+    val entry = ctx.engine.uiState.value.updateQueue.firstOrNull { it.appId == app.entry.id }
+    return installToolOutcome(app, entry?.channel ?: channel, entry?.targetVersion ?: version.version, state)
   }
 }
 
-/** Il testo dell'esito di una voce della coda, aspettandola entro il tempo del lavoro lungo. */
-internal suspend fun outcome(ctx: StoreToolContext, appId: String, name: String, version: String): ToolOutput {
-  return when (val state = ctx.engine.awaitOutcome(appId, timeoutMillis = 170_000L)) {
+private fun installToolOutcome(app: StoreApp, channel: Channel, version: String, state: DownloadState): ToolOutput {
+  val name = app.entry.name
+  val text = when (state) {
     is DownloadState.Installed -> ToolText.output { line("fatto", "$name installata alla ${state.version}") }
     is DownloadState.AwaitingUser -> ToolText.output {
       line("stato", "$name $version scaricata e verificata: Android chiede la conferma dell'installazione")
       line("nota", "se la finestra di conferma non si vede, l'utente apre il Pampa Store e la trova nella scheda Aggiornamenti")
     }
     is DownloadState.Error -> ToolOutput.error("${state.message} (app: $name)")
+    DownloadState.Idle -> ToolOutput.error("Installazione annullata (app: $name)")
     else -> ToolText.output { line("stato", "$name $version: ${state.words()}, continua nel Pampa Store") }
   }
+  val error = when (state) {
+    is DownloadState.Error -> ToolError(
+      code = state.code,
+      message = state.message,
+      retryable = state.code in RetryableInstallErrors,
+    )
+    DownloadState.Idle -> ToolError("install_cancelled", "Installazione annullata.", retryable = true)
+    else -> null
+  }
+  val outcome = when {
+    error != null -> ToolOutcome.ERROR
+    state is DownloadState.Installed -> ToolOutcome.COMPLETED
+    else -> ToolOutcome.ACCEPTED
+  }
+  val cardState = if (state == DownloadState.Idle) DownloadState.Error("Installazione annullata.") else state
+  return text.copy(result = ToolResultDetails(
+    outcome,
+    card = buildStoreAppCard(app, cardState, (state as? DownloadState.Installed)?.version ?: version, channel),
+    error = error,
+  ))
 }
+
+private val RetryableInstallErrors = setOf("download_failed", "download_cancelled", "installer")
 
 class AggiornaTuttoTool : AiTool<StoreToolContext> {
   override val name = "aggiorna_tutto"

@@ -1,6 +1,12 @@
--keepattributes *Annotation*
--keep class com.pampa.store.data.**$$serializer { *; }
--keepclassmembers class com.pampa.store.data.** {
-    *** Companion;
+# WorkManager persists these names in its database and uses the public constructor on restart.
+-keep,allowoptimization class com.pampa.store.work.UpdateCheckWorker,
+    com.pampa.store.account.PeoplePollWorker,
+    dev.antigravity.fluidengine.people.PeopleOutboxWorker,
+    dev.antigravity.fluidengine.account.host.backup.StoreBackupWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
--dontwarn org.slf4j.**
+
+# Manifest components (including both Store IPC providers and PampaFcmService) use AGP's generated rules.
+# FluidTransferWorker is kept via WorkManager's consumer -keepnames rule for ListenableWorker subclasses.
+# CameraX and kotlinx.serialization ship consumer rules. ZXing and StoreBackupJob are called directly.
+# engine-account supplies the ServiceLoader rules and lets R8 shrink Bouncy Castle's lightweight API.
