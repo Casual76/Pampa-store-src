@@ -123,13 +123,16 @@ internal class HubTestServer : AccountHttp {
     var remotePrefs: JsonArray = JsonArray(emptyList())
     val volumes = sortedMapOf<Long, ByteArray>()
     val pushTokens = LinkedHashMap<String, String?>()
+    val issuedAppTokens = LinkedHashMap<String, Pair<String, Set<String>>>()
     var extraRoutes: Map<String, JsonObject> = emptyMap()
     private val idempotentResults = LinkedHashMap<String, JsonObject>()
     private val syncCollections = LinkedHashMap<String, LinkedHashMap<String, JsonObject>>()
+    private val epochRows = mutableListOf<JsonObject>()
+    private var appTokenSeq = 0
     private var syncSeq = 0L
     private var epoch = 0
     private var rootEpoch = 0
-    private var epochKind = "first"
+    private var referenceEpoch = 0
     private var google = false
     val doors = LinkedHashMap<String, JsonObject>()
     private val offers = LinkedHashMap<String, JsonObject>()
@@ -182,20 +185,27 @@ internal class HubTestServer : AccountHttp {
                 put("methods", buildJsonObject { put("recovery", recoveryAuthorized); put("google", google) })
                 put("e2e", buildJsonObject { put("enabled", epoch > 0) })
             }
-            path.endsWith("/token") -> value("""{"token":"test-app-access","expiresIn":900}""")
+            path.endsWith("/token") -> {
+                val pkg = android.net.Uri.decode(path.removePrefix("/v1/apps/").removeSuffix("/token"))
+                val scopes = (body["scopes"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }.toSet()
+                val issued = "test-app-access-${++appTokenSeq}"
+                issuedAppTokens[issued] = pkg to scopes
+                buildJsonObject {
+                    put("token", issued)
+                    put("expiresIn", 900)
+                }
+            }
             path == "/v1/session/refresh" -> value("""{"accessToken":"test-refreshed","expiresIn":900}""")
             path == "/v1/keys" -> buildJsonObject {
                 val effectiveEpoch = if (tamperKeys) epoch + 1 else epoch
                 put("epoch", effectiveEpoch)
                 put("root", rootEpoch)
-                put("reference", rootEpoch)
-                put("epochs", if (epoch == 0) JsonArray(emptyList()) else JsonArray(listOf(
-                    buildJsonObject {
-                        put("kind", epochKind)
-                        put("link", kotlinx.serialization.json.JsonNull)
-                        put("epoch", if (tamperKeys) epoch + 99 else epoch)
-                    }
-                )))
+                put("reference", referenceEpoch)
+                put("epochs", if (epochRows.isEmpty()) JsonArray(emptyList()) else JsonArray(epochRows.mapIndexed { idx, row ->
+                    if (tamperKeys && idx == epochRows.lastIndex) {
+                        JsonObject(row + ("epoch" to JsonPrimitive(epoch + 99)))
+                    } else row
+                }))
                 put("doors", JsonArray(doors.values.toList()))
             }
             operation == "POST /v1/recovery" -> {
@@ -223,9 +233,42 @@ internal class HubTestServer : AccountHttp {
                 StoreAccountApi.Empty
             }
             operation == "POST /v1/keys/epochs" -> StoreAccountApi.Empty.also {
-                epoch = 1
-                rootEpoch = 1
-                epochKind = "first"
+                val next = body.number("epoch")?.toInt() ?: (epoch + 1)
+                val kind = body.text("kind") ?: if (next == 1) "first" else "normal"
+                val link = body["link"] ?: JsonNull
+                epoch = next
+                if (kind == "first") {
+                    rootEpoch = next
+                    referenceEpoch = next
+                    epochRows.clear()
+                } else if (kind == "lost") {
+                    referenceEpoch = next
+                }
+                epochRows += buildJsonObject {
+                    put("epoch", next)
+                    put("kind", kind)
+                    put("link", link)
+                }
+                for (sealRow in body.rows("seals")) {
+                    val doorId = sealRow.text("doorId") ?: continue
+                    val sealed = sealRow.text("sealed") ?: continue
+                    val existing = doors[doorId] ?: continue
+                    val oldSeals = existing.rows("seals").filter { it.number("epoch")?.toInt() != next }
+                    val updatedSeals = oldSeals + buildJsonObject {
+                        put("epoch", next)
+                        put("sealed", sealed)
+                    }
+                    doors[doorId] = JsonObject(existing + ("seals" to JsonArray(updatedSeals)))
+                }
+                for (tagRow in body.rows("tags")) {
+                    val doorId = tagRow.text("doorId") ?: continue
+                    val tag = tagRow.text("tag") ?: continue
+                    val existing = doors[doorId] ?: continue
+                    doors[doorId] = JsonObject(existing + mapOf(
+                        "tag" to JsonPrimitive(tag),
+                        "tagEpoch" to JsonPrimitive(next),
+                    ))
+                }
             }
             operation == "POST /v1/keys/reset" -> {
                 val idemKey = request.headers[AccountHeaders.IDEMPOTENCY_KEY]?.let { "$operation|$it" }
@@ -241,7 +284,13 @@ internal class HubTestServer : AccountHttp {
                     }
                     epoch = nextEpoch
                     rootEpoch = nextEpoch
-                    epochKind = "reset"
+                    referenceEpoch = nextEpoch
+                    epochRows.clear()
+                    epochRows += buildJsonObject {
+                        put("epoch", nextEpoch)
+                        put("kind", "reset")
+                        put("link", JsonNull)
+                    }
                     doors.clear()
                     syncCollections.clear()
                     incomingDoors.forEach { d -> doors[checkNotNull(d.text("doorId"))] = d }

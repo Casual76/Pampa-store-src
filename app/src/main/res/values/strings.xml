@@ -369,6 +369,8 @@
     <string name="hub_places_read">Allow reading</string>
     <string name="hub_places_revoke">Revoke access</string>
     <string name="hub_places_synced">Places are up to date.</string>
+    <string name="hub_places_quota_full">Your account storage for places is full. Changes stay on this device.</string>
+    <string name="hub_places_retry_later">The service asked to wait before syncing places. Try again later.</string>
     <string name="hub_places_undecided">Not asked yet</string>
     <string name="hub_places_write">Allow reading and writing</string>
     <string name="hub_profile">Pampa Account profile</string>

@@ -86,7 +86,11 @@ internal fun MethodsPage(page: HubPage) {
         pendingActions(page)
     }
     if (add) HubEditText(R.string.hub_add_passkey, R.string.hub_passkey_name, "", { add = false }, R.string.hub_create_passkey) { name ->
-        page.run({ addPasskey(name, page.credentials) }) { rows.reload() }
+        page.run({ addPasskey(name, page.credentials) }) {
+            rows.reload()
+            val s = page.controller.state.value
+            if (s.activeRecoveryCode != null || s.hasPendingCode) page.open(Routes.AccountRecoveryCode)
+        }
     }
     remove?.let { passkey ->
         HubConfirm(R.string.hub_remove_passkey, R.string.hub_remove_passkey_detail, { remove = null }, destructive = true) {

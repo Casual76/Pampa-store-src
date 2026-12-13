@@ -180,6 +180,7 @@ dependencies {
     implementation(project(":engine-auth-google"))
     implementation(project(":engine-sync"))
     implementation(project(":engine-account"))
+    implementation(project(":engine-account-sync"))
     implementation(project(":engine-account-host"))
     implementation(project(":engine-account-ui"))
     implementation(project(":engine-people"))

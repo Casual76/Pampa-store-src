@@ -5,6 +5,7 @@ import com.pampa.store.BuildConfig
 import com.pampa.store.PampaStoreApplication
 import com.pampa.store.StoreBuildConfig
 import com.pampa.store.data.StorePersistence
+import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.host.AccountChangedBroadcaster
 import dev.antigravity.fluidengine.account.host.AccountHostProvider
 import dev.antigravity.fluidengine.account.host.AccountProtocolHandler
@@ -19,9 +20,11 @@ import dev.antigravity.fluidengine.account.host.backup.BackupScheduler
 import dev.antigravity.fluidengine.account.host.backup.ServerBackupDirectory
 import dev.antigravity.fluidengine.account.host.backup.StoreBackupJob
 import dev.antigravity.fluidengine.account.host.custody.AndroidKeystoreVault
+import dev.antigravity.fluidengine.account.host.custody.CustodyKeyLostException
 import dev.antigravity.fluidengine.account.host.custody.CustodyKeyring
 import dev.antigravity.fluidengine.account.host.custody.CustodyVault
 import dev.antigravity.fluidengine.account.host.custody.KeystoreCustodyVault
+import dev.antigravity.fluidengine.account.host.custody.WorkKeyGrant
 import dev.antigravity.fluidengine.account.host.server.AccountHttp
 import dev.antigravity.fluidengine.account.host.server.AccountServerClient
 import dev.antigravity.fluidengine.account.host.server.AndroidKeystoreDeviceKey
@@ -54,6 +57,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+internal enum class WorkKeysRefreshOutcome {
+    Refreshed,
+    Locked,
+    NoCustody,
+    KeyLost,
+}
+
 internal class StoreAccountHost private constructor(
     private val context: Context,
     private val root: File,
@@ -64,12 +74,15 @@ internal class StoreAccountHost private constructor(
     deviceKey: DeviceKey,
     val policy: AppPolicy,
     private val notify: (List<String>) -> Unit,
+    private val notifySyncData: (String) -> Boolean,
     private val scheduleBackup: (Boolean) -> Unit,
     val scope: CoroutineScope,
     peopleDeps: StorePeopleDeps?,
     fcm: StoreFcmConfig,
     pushBackend: StorePushBackend,
     pollScheduler: StorePollScheduler,
+    private val installed: () -> Collection<String>?,
+    private val storeVersionCode: Int,
 ) {
     private val baseUrl = StoreBuildConfig.resolveAccountBaseUrl(BuildConfig.ACCOUNT_BASE_URL)
     private val persistence = StorePersistence(context)
@@ -77,8 +90,11 @@ internal class StoreAccountHost private constructor(
     val changes = _changes.asStateFlow()
     private val tokens = TokenCache()
     private val stateMetaLock = Any()
+    private val workKeysLock = Any()
     private val recoveryFlagFile = File(root, "recovery-flag")
     private val forgottenDoorsFile = File(root, "forgotten-doors.json")
+    private val pendingWorkKeysFile = File(root, "pending-work-keys")
+    private val workKeysStampFile = File(root, "work-keys-stamp")
     @Volatile private var cachedHasRecovery = false
 
     val keyring = CustodyKeyring(custodyVault, File(root, "custody"))
@@ -90,7 +106,12 @@ internal class StoreAccountHost private constructor(
         client, baseUrl, SessionStore(custodyVault, File(root, "session")), deviceKey, tokens,
         keyring, policy, ::sessionChanged,
     )
-    val custody = CustodyService(client, session, keyring, policy, { signedIn()?.accountId }, deviceId = { signedIn()?.deviceId })
+    val custody = CustodyService(
+        client, session, keyring, policy,
+        accountId = { signedIn()?.accountId },
+        installed = installed,
+        deviceId = { signedIn()?.deviceId },
+    )
 
     /**
      * Il campanello (`engine-push-fcm`) e il suo ripiego: acceso solo con qualcuno dentro, Firebase solo con le quattro
@@ -155,8 +176,14 @@ internal class StoreAccountHost private constructor(
             hasCustody = keyring.hasCustody,
             hasRemoteExit = session.lastRemoteExit != 0L,
             hasRecovery = cachedHasRecovery,
+            hasPendingCode = runCatching { custody.pendingRecoveryCode() != null }.getOrDefault(false),
         )
-        if (signedIn() != null) scheduleBackup(true)
+        if (signedIn() != null) {
+            scheduleBackup(true)
+            // Q-36 punto 2c/2b · Al primo avvio dopo update Store / cambio tabella AppPolicy (o con flag di attesa
+            // rimasto dopo uno stato locked) ricava subito le chiavi di lavoro e avvisa le app con `keys`.
+            if (keyring.hasCustody) refreshWorkKeysAndNotify(force = false)
+        }
         // R3 · La persona non nasce qui: si ricollega solo se già presente; se i file di sessione esistono ancora su
         // disco durante un restore fallito (A1), non si cancella nulla.
         people.onSession(session.state.value, restored = true, sessionFilesPresent = sessionFilesPresent)
@@ -300,12 +327,156 @@ internal class StoreAccountHost private constructor(
         scope.launch { retryLater { appearance.synchronize() } }
     }
 
+    fun workKeyGrants(): List<WorkKeyGrant> = policy.workKeyGrants(installed())
+
+    val isPendingWorkKeysRefresh: Boolean
+        get() = synchronized(workKeysLock) { pendingWorkKeysFile.exists() }
+
+    /**
+     * Q-36 punti 2–3 · Ricava le chiavi di lavoro dalla custodia (`CustodyService.refreshWorkKeys()`), gestisce
+     * `false` (madre chiusa → persiste [pendingWorkKeysFile] per il retry allo sblocco) e `CustodyKeyLostException`
+     * (porta da riaprire, mai crash in receiver/sottofondo). Se riesce, manda subito `AccountProtocol.What.KEYS`.
+     */
+    fun refreshWorkKeysAndNotify(
+        force: Boolean = true,
+        extraWhat: List<String> = emptyList(),
+    ): WorkKeysRefreshOutcome {
+        val outcome = synchronized(workKeysLock) {
+            if (!keyring.hasCustody) {
+                setPendingWorkKeysRefreshLocked(false)
+                return@synchronized WorkKeysRefreshOutcome.NoCustody
+            }
+            val currentStamp = currentWorkKeysStamp()
+            if (!force && !pendingWorkKeysFile.exists() && readWorkKeysStampLocked() == currentStamp) {
+                return@synchronized WorkKeysRefreshOutcome.NoCustody
+            }
+            try {
+                if (custody.refreshWorkKeys()) {
+                    setPendingWorkKeysRefreshLocked(false)
+                    writeWorkKeysStampLocked(currentStamp)
+                    WorkKeysRefreshOutcome.Refreshed
+                } else {
+                    if (keyring.hasCustody) setPendingWorkKeysRefreshLocked(true)
+                    WorkKeysRefreshOutcome.Locked
+                }
+            } catch (_: CustodyKeyLostException) {
+                setPendingWorkKeysRefreshLocked(false)
+                WorkKeysRefreshOutcome.KeyLost
+            } catch (_: IOException) {
+                if (keyring.hasCustody) setPendingWorkKeysRefreshLocked(true)
+                WorkKeysRefreshOutcome.Locked
+            } catch (_: Exception) {
+                if (keyring.hasCustody) setPendingWorkKeysRefreshLocked(true)
+                WorkKeysRefreshOutcome.Locked
+            }
+        }
+        when (outcome) {
+            WorkKeysRefreshOutcome.Refreshed -> {
+                val what = (extraWhat + AccountProtocol.What.KEYS).distinct()
+                publish(what)
+            }
+            WorkKeysRefreshOutcome.KeyLost -> {
+                controller.markNeedsDoor()
+                if (extraWhat.isNotEmpty()) publish(extraWhat)
+            }
+            WorkKeysRefreshOutcome.Locked, WorkKeysRefreshOutcome.NoCustody -> {
+                if (extraWhat.isNotEmpty()) publish(extraWhat)
+            }
+        }
+        return outcome
+    }
+
+    /** Q-36 punto 2a · App della tabella `AppPolicy` installata/aggiornata (da sistema o dallo Store). */
+    fun onPolicyPackageChanged(packageName: String?): Boolean {
+        val pkg = packageName?.trim()?.takeIf(String::isNotEmpty) ?: return false
+        if (pkg == context.packageName) return false
+        if (policy.entryFor(pkg) == null) return false
+        if (signedIn() == null || !keyring.hasCustody) return false
+        refreshWorkKeysAndNotify(force = true)
+        return true
+    }
+
+    /** Q-36 punto 2b · Sblocco del dispositivo (`ACTION_USER_PRESENT` / `ACTION_USER_UNLOCKED`). */
+    fun onDeviceUnlocked() {
+        if (signedIn() == null && File(root, "session").listFiles()?.isNotEmpty() == true) {
+            session.restore()
+        }
+        if (signedIn() == null || !keyring.hasCustody) return
+        refreshWorkKeysAndNotify(force = false)
+    }
+
+    /**
+     * E-148 (FW-11) · Campanello FCM del relay per `sync.data`: valida rigorosamente che il pacchetto sia nella
+     * tabella `AppPolicy` e abilitato allo scope `sync.data` (mai broadcast arbitrari o verso lo Store stesso),
+     * poi invia `AccountChangedBroadcaster.notifySyncData(pkg)`.
+     */
+    fun onSyncDataBell(data: Map<String, String>): Boolean {
+        if (signedIn() == null) return false
+        val candidates = listOfNotNull(data["package"], data["app"], data["pkg"], data["p"])
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .distinct()
+        val pkg = candidates.singleOrNull() ?: return false
+        if (pkg == context.packageName || pkg == AppPolicy.STORE || pkg == AppPolicy.STORE_DEBUG) return false
+        if (!policy.allows(pkg, "sync", setOf("sync.data"))) return false
+        if (notifySyncData(pkg)) return true
+        if (policy.devBuild && pkg in policy.apps) {
+            return AppPolicy.DEV_SUFFIXES.fold(false) { sent, suffix ->
+                notifySyncData(pkg + suffix) || sent
+            }
+        }
+        return false
+    }
+
+    private fun currentWorkKeysStamp(): String {
+        fun formatGrants(grants: List<WorkKeyGrant>): String = grants
+            .sortedBy(WorkKeyGrant::packageName)
+            .joinToString(",") { g ->
+                "${g.packageName}:${g.purposes.map { it.wire }.sorted().joinToString("+")}"
+            }
+        val account = signedIn()?.accountId.orEmpty()
+        return "v1|$account|$storeVersionCode|${formatGrants(policy.workKeyGrants(null))}|${formatGrants(workKeyGrants())}"
+    }
+
+    private fun setPendingWorkKeysRefreshLocked(pending: Boolean) {
+        runCatching {
+            if (!pending) {
+                pendingWorkKeysFile.delete()
+            } else {
+                root.mkdirs()
+                val tmp = File(root, "pending-work-keys.tmp")
+                tmp.writeText("1")
+                if (!tmp.renameTo(pendingWorkKeysFile)) {
+                    pendingWorkKeysFile.writeText("1")
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
+    private fun readWorkKeysStampLocked(): String? {
+        if (!workKeysStampFile.exists()) return null
+        return runCatching { workKeysStampFile.readText().trim().takeIf(String::isNotEmpty) }.getOrNull()
+    }
+
+    private fun writeWorkKeysStampLocked(stamp: String) {
+        runCatching {
+            root.mkdirs()
+            val tmp = File(root, "work-keys-stamp.tmp")
+            tmp.writeText(stamp)
+            if (!tmp.renameTo(workKeysStampFile)) {
+                workKeysStampFile.writeText(stamp)
+                tmp.delete()
+            }
+        }
+    }
+
     fun custodyReady() {
         if (signedIn() != null) {
             scheduleBackup(true)
             scope.launch { retryLater { people.restoreFromServerIfPresent() } }
         }
-        publish(listOf("state"))
+        refreshWorkKeysAndNotify(force = true, extraWhat = listOf(AccountProtocol.What.STATE))
     }
 
     /** Rimuove il gettone FCM sul server (`PUT /v1/devices/{id}/push` con `{"token":null}`) prima dell'uscita volontaria. */
@@ -341,6 +512,10 @@ internal class StoreAccountHost private constructor(
                 cachedHasRecovery = false
                 writePersistedRecoveryFlag(null, false)
                 runCatching { forgottenDoorsFile.delete() }
+            }
+            synchronized(workKeysLock) {
+                runCatching { pendingWorkKeysFile.delete() }
+                runCatching { workKeysStampFile.delete() }
             }
             controller.clearRemoteState(hasRemoteExit = session.lastRemoteExit != 0L)
             if ("wiped" in what) placesStore.wipe()
@@ -381,13 +556,14 @@ internal class StoreAccountHost private constructor(
         fun create(context: Context): StoreAccountHost {
             val app = context.applicationContext
             val broadcaster = AccountChangedBroadcaster(app)
+            val policy = AppPolicy(devBuild = BuildConfig.DEBUG)
             return StoreAccountHost(
                 app, File(app.noBackupFilesDir, "pampa-account"), UrlConnectionHttp,
                 AndroidKeystoreVault(app, KeystoreCustodyVault.Config(aliasPrefix = "dev.pampa.account.custody")),
                 AndroidKeystoreVault(app, KeystoreCustodyVault.Config(aliasPrefix = "dev.pampa.account.places")),
                 // Il sì alla Chat ha la sua chiave: resta all'uscita (che distrugge la custodia) e a «Ricomincia».
                 AndroidKeystoreVault(app, KeystoreCustodyVault.Config(aliasPrefix = StoreChatGrantsSeal.ALIAS_PREFIX)),
-                AndroidKeystoreDeviceKey(app), AppPolicy(devBuild = BuildConfig.DEBUG), { broadcaster.send(it) },
+                AndroidKeystoreDeviceKey(app), policy, { broadcaster.send(it) }, { broadcaster.notifySyncData(it) },
                 { if (it) BackupScheduler.schedule(app) else BackupScheduler.cancel(app) },
                 CoroutineScope(SupervisorJob() + Dispatchers.IO),
                 // M-26 · Produzione: i gruppi restano spenti (PeopleChatOptions(groups = false)), nessun flag remoto.
@@ -395,7 +571,24 @@ internal class StoreAccountHost private constructor(
                 fcm = StoreFcmConfig.fromBuildConfig(),
                 pushBackend = FirebasePushBackend(app),
                 pollScheduler = WorkManagerPollScheduler(app),
+                installed = { installedPolicyPackages(app, policy) },
+                storeVersionCode = BuildConfig.VERSION_CODE,
             )
+        }
+
+        /** I pacchetti canonici di [policy] attualmente installati sul telefono (sempre compreso lo Store canonico). */
+        internal fun installedPolicyPackages(context: Context, policy: AppPolicy): Set<String> {
+            val pm = context.packageManager
+            val found = linkedSetOf(AppPolicy.STORE)
+            for (pkg in policy.apps.keys) {
+                if (pkg == AppPolicy.STORE) continue
+                val isInstalled = runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess ||
+                    (policy.devBuild && AppPolicy.DEV_SUFFIXES.any { suffix ->
+                        runCatching { pm.getPackageInfo(pkg + suffix, 0) }.isSuccess
+                    })
+                if (isInstalled) found += pkg
+            }
+            return found
         }
 
         /** La versione dello Store per le buste (`minStore`): solo i numeri, senza `-debug`. */
@@ -435,9 +628,12 @@ internal class StoreAccountHost private constructor(
                 override fun schedule() = Unit
                 override fun cancel() = Unit
             },
+            notifySyncData: (String) -> Boolean = AccountChangedBroadcaster(context)::notifySyncData,
+            installed: () -> Collection<String>? = { null },
+            storeVersionCode: Int = BuildConfig.VERSION_CODE,
         ) = StoreAccountHost(
-            context, root, http, custodyVault, placesVault, chatGrantsVault, deviceKey, policy, notify, scheduleBackup, scope,
-            peopleDeps, fcm, pushBackend, pollScheduler,
+            context, root, http, custodyVault, placesVault, chatGrantsVault, deviceKey, policy, notify, notifySyncData,
+            scheduleBackup, scope, peopleDeps, fcm, pushBackend, pollScheduler, installed, storeVersionCode,
         )
     }
 }

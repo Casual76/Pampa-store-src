@@ -24,6 +24,7 @@ import dev.antigravity.fluidengine.account.host.AppPolicy
 import dev.antigravity.fluidengine.account.host.PlaceAccess
 import dev.antigravity.fluidengine.account.host.backup.StoreBackupJob
 import dev.antigravity.fluidengine.account.host.sync.StoreSyncResult
+import dev.antigravity.fluidengine.sync.SyncFailure
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidCheckbox
@@ -58,12 +59,7 @@ internal fun PlacesPage(page: HubPage) {
     var syncStatus by remember { mutableStateOf<Int?>(null) }
 
     fun sync() = page.run({ page.host.syncPlaces() }) {
-        syncStatus = when (it) {
-            is StoreSyncResult.Ok -> R.string.hub_places_synced
-            StoreSyncResult.SignedOut -> R.string.hub_places_local
-            StoreSyncResult.NoE2e, StoreSyncResult.Locked -> R.string.hub_backup_needs_keys
-            else -> R.string.hub_offline
-        }
+        syncStatus = placesSyncStatusMessage(it)
     }
 
     LaunchedEffect(changes) {
@@ -228,6 +224,23 @@ internal fun PlaceAccessPage(page: HubPage) {
                 FluidAlertAction(stringResource(R.string.hub_places_ask_again), { set(null) }),
             ),
         )
+    }
+}
+
+@StringRes
+internal fun placesSyncStatusMessage(result: StoreSyncResult): Int = when (result) {
+    is StoreSyncResult.Ok -> R.string.hub_places_synced
+    StoreSyncResult.SignedOut -> R.string.hub_places_local
+    StoreSyncResult.NoE2e, StoreSyncResult.Locked -> R.string.hub_backup_needs_keys
+    StoreSyncResult.Offline -> R.string.hub_offline
+    is StoreSyncResult.Failed -> when (val failure = result.failure) {
+        SyncFailure.Offline -> R.string.hub_offline
+        is SyncFailure.RetryLater -> R.string.hub_places_retry_later
+        is SyncFailure.Rejected -> when (failure.code) {
+            SyncFailure.QuotaExceeded -> R.string.hub_places_quota_full
+            SyncFailure.Detached -> R.string.hub_places_local
+            else -> R.string.hub_operation_failed
+        }
     }
 }
 

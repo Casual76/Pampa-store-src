@@ -317,7 +317,10 @@ internal fun SignInPage(page: HubPage) {
                     HubRow(R.string.hub_profile, icon = FluidIcons.Person) { page.open(Routes.AccountProfile) }
                 } else {
                     HubRow(R.string.hub_signin_passkey, icon = FluidIcons.Key, enabled = !page.state.busy) {
-                        page.run({ login(page.credentials) }) { page.back() }
+                        page.run({ login(page.credentials) }) {
+                            val s = page.controller.state.value
+                            if (s.activeRecoveryCode != null || s.hasPendingCode) page.open(Routes.AccountRecoveryCode) else page.back()
+                        }
                     }
                     FluidListDivider()
                     HubRow(R.string.hub_register, icon = FluidIcons.Person, enabled = !page.state.busy) { register = true }
@@ -361,7 +364,12 @@ internal fun SignInPage(page: HubPage) {
                 FluidAlertAction(stringResource(R.string.hub_create_passkey), {
                     register = false
                     page.run({ register(name, age, page.credentials) }) {
-                        if (page.controller.state.value.encryptionOffer) page.open(Routes.AccountRecoveryCode) else page.back()
+                        val s = page.controller.state.value
+                        if (s.activeRecoveryCode != null || s.hasPendingCode || s.encryptionOffer) {
+                            page.open(Routes.AccountRecoveryCode)
+                        } else {
+                            page.back()
+                        }
                     }
                 }, enabled = name.isNotBlank() && age),
             ),
@@ -385,10 +393,22 @@ private fun GooglePage(page: HubPage) {
                 when {
                     !page.controller.googleEnabled && !linked -> HubRow(R.string.hub_continue_google, subtitle = stringResource(R.string.hub_google_disabled))
                     page.signedIn == null -> HubRow(R.string.hub_continue_google, enabled = !page.state.busy) {
-                        page.run({ googleLogin(page.credentials) }) { page.open(Routes.AccountProfile) }
+                        page.run({ googleLogin(page.credentials) }) {
+                            val s = page.controller.state.value
+                            if (s.activeRecoveryCode != null || s.hasPendingCode) {
+                                page.open(Routes.AccountRecoveryCode)
+                            } else {
+                                page.open(Routes.AccountProfile)
+                            }
+                        }
                     }
                     linked -> HubRow(R.string.hub_unlink_google, enabled = !page.state.busy) { unlink = true }
-                    else -> page.ActionRow(R.string.hub_link_google) { linkGoogle(page.credentials) }
+                    else -> HubRow(R.string.hub_link_google, enabled = !page.state.busy) {
+                        page.run({ linkGoogle(page.credentials) }) {
+                            val s = page.controller.state.value
+                            if (s.activeRecoveryCode != null || s.hasPendingCode) page.open(Routes.AccountRecoveryCode)
+                        }
+                    }
                 }
             }
         }

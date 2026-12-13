@@ -385,6 +385,8 @@
     <string name="hub_places_read">Consenti lettura</string>
     <string name="hub_places_revoke">Revoca accesso</string>
     <string name="hub_places_synced">Luoghi aggiornati.</string>
+    <string name="hub_places_quota_full">Lo spazio dell’account per i luoghi è pieno. Le modifiche restano qui.</string>
+    <string name="hub_places_retry_later">Il servizio chiede di aspettare prima di sincronizzare i luoghi. Riprova più tardi.</string>
     <string name="hub_places_undecided">Non ha ancora chiesto</string>
     <string name="hub_places_write">Consenti lettura e scrittura</string>
     <string name="hub_profile">Profilo Account Pampa</string>

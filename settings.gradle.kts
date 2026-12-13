@@ -39,6 +39,7 @@ listOf(
     "engine-auth-google",
     "engine-sync",
     "engine-account",
+    "engine-account-sync",
     "engine-account-host",
     "engine-account-ui",
     "engine-people",

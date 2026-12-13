@@ -156,15 +156,23 @@ internal class StoreAccountController(
     val state = _state.asStateFlow()
     val googleEnabled: Boolean get() = googleWebClientId.isNotBlank()
 
-    fun syncLocalFlags(hasCustody: Boolean, hasRemoteExit: Boolean, hasRecovery: Boolean) {
+    fun syncLocalFlags(
+        hasCustody: Boolean,
+        hasRemoteExit: Boolean,
+        hasRecovery: Boolean,
+        hasPendingCode: Boolean = _state.value.hasPendingCode,
+    ) {
         _state.update {
             it.copy(
                 hasCustody = hasCustody,
                 hasRemoteExit = hasRemoteExit,
                 persistedRecovery = hasRecovery,
+                hasPendingCode = hasPendingCode,
             )
         }
     }
+
+    fun markNeedsDoor() = needsDoor()
 
     fun clearRemoteState(hasRemoteExit: Boolean = _state.value.hasRemoteExit) {
         _state.value = StoreAccountState(
@@ -281,13 +289,17 @@ internal class StoreAccountController(
         host.preparePlaces()
         val hasLocalCustody = host.keyring.hasCustody
         _state.update { it.copy(hasCustody = hasLocalCustody, hasRemoteExit = false) }
-        if (hasLocalCustody) custody.refreshWorkKeys()
+        if (hasLocalCustody) host.refreshWorkKeysAndNotify(force = false)
         refreshProfile()
         // «I tuoi dispositivi» e `chat.hello` contano gli altri dispositivi: solo con la persona attiva.
         if (host.people.exists) runCatching { host.people.updateDevices(api.get("/v1/devices")) }
         if (host.keyring.hasCustody) {
             reconcilePendingForgottenDoors()
-            custody.catchUp()
+            val beforeEpoch = runCatching { host.keyring.loadCustody()?.current }.getOrNull()
+            val caught = custody.catchUp()
+            if (beforeEpoch == null || caught.current != beforeEpoch) {
+                host.refreshWorkKeysAndNotify(force = true)
+            }
             _state.update { it.copy(needsDoor = false, tampered = false, hasCustody = true) }
             host.syncPlaces()
             host.people.completePendingPersonaResetIfNeeded()
@@ -345,6 +357,10 @@ internal class StoreAccountController(
                 val door = DoorSecret.prf(result.credentialId, prf, synced = true)
                 api.strong(reauth(credentials)) { custody.startEncryption(null, listOf(door)) }
                 custodyReady()
+            } else {
+                // Q-36 punto 1 · La cifratura E2E parte subito all'ingresso anche senza passkey PRF sincronizzata,
+                // conservando `pendingRecoveryCode()` → `recoveryCodeSeen()` per la mostra obbligatoria una tantum.
+                startEncryption(credentials)
             }
             afterSignIn()
         } finally {
@@ -360,12 +376,27 @@ internal class StoreAccountController(
             val response = api.publicPost("/v1/passkeys/login/verify", challenge.proof(result, device()))
             adopt(response)
             afterSignIn()
-            if (host.keyring.hasCustody) return
-            if (_state.value.needsDoor && prf != null) {
-                val door = DoorSecret.prf(result.credentialId, prf, result.authenticatorData.backedUp)
-                if (response.flag("prfDoor") || custody.keysView().door(door.doorId) != null) {
-                    api.strong(reauth(credentials)) { custody.openWithDoor(door) }
+            if (host.keyring.hasCustody) {
+                custodyReady()
+                return
+            }
+            if (_state.value.needsDoor) {
+                if (prf != null) {
+                    val door = DoorSecret.prf(result.credentialId, prf, result.authenticatorData.backedUp)
+                    if (response.flag("prfDoor") || custody.keysView().door(door.doorId) != null) {
+                        api.strong(reauth(credentials)) { custody.openWithDoor(door) }
+                        custodyReady()
+                    }
+                }
+            } else if (_state.value.encryptionOffer && host.signedIn()?.kind == SessionKind.FULL) {
+                // Q-36 punto 1 · Account senza cifratura ancora avviata: avvia subito E2E all'ingresso.
+                val hasPending = runCatching { custody.pendingRecoveryCode() != null }.getOrDefault(false)
+                if (!hasPending && prf != null && result.authenticatorData.backedUp) {
+                    val door = DoorSecret.prf(result.credentialId, prf, synced = true)
+                    api.strong(reauth(credentials)) { custody.startEncryption(null, listOf(door)) }
                     custodyReady()
+                } else {
+                    startEncryption(credentials)
                 }
             }
         } finally {
@@ -376,12 +407,21 @@ internal class StoreAccountController(
     suspend fun googleLogin(credentials: AccountCredentials) {
         adopt(api.publicPost("/v1/google/login", googleProof(credentials, includeDevice = true)))
         afterSignIn()
+        // Q-36 punto 1 · Se l'account non ha ancora E2E attiva, avvia subito la cifratura con codice di recupero;
+        // su dispositivo nuovo con E2E già attiva (`needsDoor = true`) preserva il flusso `openWithDoor` / QR.
+        if (!host.keyring.hasCustody && !_state.value.needsDoor && _state.value.encryptionOffer && host.signedIn()?.kind == SessionKind.FULL) {
+            startEncryption(credentials)
+        }
     }
 
     suspend fun linkGoogle(credentials: AccountCredentials) {
+        val wasRecovery = host.signedIn()?.kind == SessionKind.RECOVERY
         val proof = googleProof(credentials, includeDevice = false)
         api.change("POST", "/v1/google/link", proof, reauthenticate = reauth(credentials))
         promote(credentials)
+        if (wasRecovery && !host.keyring.hasCustody && !_state.value.needsDoor && !custody.keysView().started) {
+            startEncryption(credentials)
+        }
         refreshProfile()
     }
 
@@ -459,6 +499,7 @@ internal class StoreAccountController(
     }
 
     suspend fun addPasskey(name: String?, credentials: AccountCredentials) {
+        val wasRecovery = host.signedIn()?.kind == SessionKind.RECOVERY
         val prove = reauth(credentials)
         val challenge = api.challenge("/v1/passkeys/add/options", authenticated = true, reauthenticate = prove)
         val result = credentials.passkey(challenge.options, create = true)
@@ -468,6 +509,14 @@ internal class StoreAccountController(
             promote(credentials)
             if (host.keyring.hasCustody && output != null) {
                 api.strong(prove) { custody.addPrfDoor(result.credentialId, output, result.authenticatorData.backedUp) }
+            } else if (wasRecovery && !host.keyring.hasCustody && !_state.value.needsDoor && !custody.keysView().started) {
+                if (output != null && result.authenticatorData.backedUp) {
+                    val door = DoorSecret.prf(result.credentialId, output, synced = true)
+                    api.strong(prove) { custody.startEncryption(null, listOf(door)) }
+                    custodyReady()
+                } else {
+                    startEncryption(credentials)
+                }
             }
             refreshProfile()
         } finally {
@@ -534,7 +583,7 @@ internal class StoreAccountController(
         withContext(NonCancellable) {
             runCatching { host.keyring.loadCustody() }.getOrNull()?.let { mine ->
                 mine.forgetDoor(doorId)
-                host.keyring.saveCustody(mine, host.policy.workKeyGrants())
+                host.keyring.saveCustody(mine, host.workKeyGrants())
             }
             if (doorId == DoorSecret.RECOVERY_DOOR) host.updateHasRecovery(false)
             runCatching { refreshProfile() }
@@ -551,7 +600,7 @@ internal class StoreAccountController(
         withContext(NonCancellable) {
             runCatching { host.keyring.loadCustody() }.getOrNull()?.let { mine ->
                 disappeared.values.forEach { mine.forgetDoor(it) }
-                host.keyring.saveCustody(mine, host.policy.workKeyGrants())
+                host.keyring.saveCustody(mine, host.workKeyGrants())
             }
             disappeared.keys.forEach { host.cancelPendingDoorRemoval(it) }
             if (DoorSecret.RECOVERY_DOOR in disappeared.values) host.updateHasRecovery(false)

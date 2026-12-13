@@ -801,6 +801,9 @@ class StoreEngine internal constructor(
             setInstallState(stateId, DownloadState.Installed(version.version))
             announce(id = "installed-$stateId-${version.version}", title = "Installata la ${version.version}", message = name, tone = StoreEventTone.Success)
             refreshInstalledApps()
+            accountHost?.invoke()?.let { host ->
+              withContext(Dispatchers.IO) { runCatching { host.onPolicyPackageChanged(packageName) } }
+            }
           }
           is InstallEvent.Failure -> {
             setInstallState(stateId, DownloadState.Error(event.message, event.code))

@@ -10,6 +10,7 @@ import androidx.work.Configuration
 import com.pampa.store.account.PeoplePollWorker
 import com.pampa.store.account.StoreAccountHost
 import com.pampa.store.platform.StoreNotifyChannels
+import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.host.backup.AccountHostOwner
 import dev.antigravity.fluidengine.account.host.backup.StoreBackupJob
 import dev.antigravity.fluidengine.notify.FluidNotify
@@ -115,6 +116,7 @@ open class PampaStoreApplication :
             when (kind) {
                 null, BELL_MAIL -> host.people.ring(data)
                 BELL_ACCOUNT -> host.controller.checkRevocationOrRefresh()
+                BELL_SYNC_DATA, BELL_SYNC -> host.onSyncDataBell(data)
             }
             completed = true
         } catch (e: CancellationException) {
@@ -142,8 +144,9 @@ open class PampaStoreApplication :
     override fun storeBackupJob(): StoreBackupJob = accountHost.storeBackupJob
 
     /**
-     * F8.126b · Allo sblocco del telefono la classe consegna si apre: usa `goAsync()` (M5) per completare lo
-     * smistamento entro il budget del ricevitore senza che il sistema interrompa il processo.
+     * F8.126b + F10.9 (Q-36) · Allo sblocco del telefono la classe consegna e la chiave madre si aprono: usa
+     * `goAsync()` (M5) per completare l'eventuale retry di `refreshWorkKeys()` pendente e lo smistamento delle
+     * persone entro il budget del ricevitore senza che il sistema interrompa il processo.
      */
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -151,6 +154,7 @@ open class PampaStoreApplication :
             appScope.launch {
                 try {
                     val finished = withTimeoutOrNull(UNLOCK_DISPATCH_MS) {
+                        runCatching { accountHost.onDeviceUnlocked() }
                         runCatching { accountHost.people.dispatchPending() }
                         true
                     } == true
@@ -159,6 +163,39 @@ open class PampaStoreApplication :
                     runCatching { pending?.finish() }
                 }
             }
+        }
+    }
+
+    /**
+     * F10.9 (Q-36 punto 2a) · Quando un'app della tabella `AppPolicy` viene installata o aggiornata (anche fuori dallo
+     * Store), ricava subito le chiavi di lavoro e invia `AccountProtocol.What.KEYS` così sigillo e backup partono
+     * senza attendere il giro successivo.
+     */
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val action = intent.action ?: return
+            if (action == Intent.ACTION_PACKAGE_ADDED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
+                return
+            }
+            val pkg = intent.data?.schemeSpecificPart?.takeIf(String::isNotBlank) ?: return
+            val pending = runCatching { goAsync() }.getOrNull()
+            appScope.launch {
+                try {
+                    withTimeoutOrNull(UNLOCK_DISPATCH_MS) {
+                        runCatching { accountHost.onPolicyPackageChanged(pkg) }
+                    }
+                } finally {
+                    runCatching { pending?.finish() }
+                }
+            }
+        }
+    }
+
+    /** Fallback di [com.pampa.store.platform.PackageInstallResultReceiver] quando il processo si riavvia durante il prompt di Android. */
+    internal fun onPackageInstallCompleted(packageName: String) {
+        if (packageName.isBlank()) return
+        appScope.launch {
+            runCatching { accountHost.onPolicyPackageChanged(packageName) }
         }
     }
 
@@ -173,6 +210,17 @@ open class PampaStoreApplication :
             },
             // Le due azioni sono broadcast protetti: li manda solo il sistema. `NOT_EXPORTED` sotto Android 13
             // chiederebbe a ContextCompat un permesso dinamico da dichiarare, senza proteggere niente in più.
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        ContextCompat.registerReceiver(
+            this,
+            packageReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            },
+            // Azioni protette del PackageManager: consegnate solo dal sistema.
             ContextCompat.RECEIVER_EXPORTED,
         )
         FluidNotify.install(
@@ -203,6 +251,8 @@ open class PampaStoreApplication :
     private companion object {
         const val BELL_MAIL = "posta"
         const val BELL_ACCOUNT = "account"
+        const val BELL_SYNC_DATA = AccountProtocol.What.SYNC_DATA
+        const val BELL_SYNC = "sync"
         const val UNLOCK_DISPATCH_MS = 8_000L
     }
 }

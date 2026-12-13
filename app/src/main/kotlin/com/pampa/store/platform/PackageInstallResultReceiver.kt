@@ -33,8 +33,16 @@ class PackageInstallResultReceiver : BroadcastReceiver() {
                     InstallEvent.AwaitingUserAction("Conferma l’installazione sul dispositivo."),
                 )
             }
-            PackageInstaller.STATUS_SUCCESS ->
-                PackageInstallSessionRegistry.emit(sessionId, InstallEvent.Success)
+            PackageInstaller.STATUS_SUCCESS -> {
+                val delivered = PackageInstallSessionRegistry.emit(sessionId, InstallEvent.Success)
+                if (!delivered) {
+                    val pkg = intent.getStringExtra(EXTRA_PACKAGE_NAME)
+                        ?: intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)
+                    if (!pkg.isNullOrBlank()) {
+                        (context.applicationContext as? PampaStoreApplication)?.onPackageInstallCompleted(pkg)
+                    }
+                }
+            }
             else -> PackageInstallSessionRegistry.emit(
                 sessionId,
                 InstallEvent.Failure(status.failureCode(), status.failureMessage(message)),
@@ -45,6 +53,7 @@ class PackageInstallResultReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_INSTALL_STATUS = "com.pampa.store.ACTION_INSTALL_STATUS"
         const val EXTRA_SESSION_ID = "com.pampa.store.extra.INSTALL_SESSION_ID"
+        const val EXTRA_PACKAGE_NAME = "com.pampa.store.extra.INSTALL_PACKAGE_NAME"
     }
 }
 
@@ -60,9 +69,11 @@ internal object PackageInstallSessionRegistry {
         sessions.remove(sessionId)
     }
 
-    fun emit(sessionId: Int, event: InstallEvent) {
-        sessions[sessionId]?.tryEmit(event)
+    fun emit(sessionId: Int, event: InstallEvent): Boolean {
+        val target = sessions[sessionId]
+        val delivered = target?.tryEmit(event) == true
         if (event is InstallEvent.Success || event is InstallEvent.Failure) unregister(sessionId)
+        return delivered
     }
 }
 
