@@ -150,7 +150,10 @@ class StoreAccountFlowsTest {
         val credentials = TestCredentials()
         server.dropAfter = "POST /v1/keys/epochs"
         val firstHost = store.host
-        assertNull(firstHost.controller.perform { firstHost.controller.register("Test Person", true, credentials) })
+        assertNotNull(firstHost.controller.perform { firstHost.controller.register("Test Person", true, credentials) })
+        assertNotNull(firstHost.signedIn())
+        assertNotNull(firstHost.controller.state.value.profile)
+        assertEquals(R.string.hub_offline, firstHost.controller.state.value.notice)
         assertFalse(firstHost.keyring.hasCustody)
         assertNull(firstHost.custody.pendingRecoveryCode())
 

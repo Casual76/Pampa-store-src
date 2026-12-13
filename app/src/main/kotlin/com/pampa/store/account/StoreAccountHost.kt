@@ -1,6 +1,8 @@
 package com.pampa.store.account
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import com.pampa.store.BuildConfig
 import com.pampa.store.PampaStoreApplication
 import com.pampa.store.StoreBuildConfig
@@ -59,6 +61,7 @@ import kotlinx.serialization.json.put
 
 internal enum class WorkKeysRefreshOutcome {
     Refreshed,
+    UpToDate,
     Locked,
     NoCustody,
     KeyLost,
@@ -329,6 +332,22 @@ internal class StoreAccountHost private constructor(
 
     fun workKeyGrants(): List<WorkKeyGrant> = policy.workKeyGrants(installed())
 
+    /**
+     * Se la chiave `MOTHER` del Keystore è andata persa mentre la cifratura non è mai partita (`!hasCustody` e
+     * `e2e.enabled == false` sul server), ripulisce il solo `in-sospeso.bin` ormai illeggibile senza toccare la
+     * cassaforte condivisa con `SessionStore`.
+     */
+    fun clearUnreadablePendingCustodyIfNoCustody() {
+        synchronized(workKeysLock) {
+            if (keyring.hasCustody) return
+            val pendingFile = File(File(root, "custody"), "in-sospeso.bin")
+            if (pendingFile.exists()) {
+                runCatching { pendingFile.writeBytes(ByteArray(pendingFile.length().toInt().coerceAtLeast(0))) }
+                runCatching { pendingFile.delete() }
+            }
+        }
+    }
+
     val isPendingWorkKeysRefresh: Boolean
         get() = synchronized(workKeysLock) { pendingWorkKeysFile.exists() }
 
@@ -348,7 +367,7 @@ internal class StoreAccountHost private constructor(
             }
             val currentStamp = currentWorkKeysStamp()
             if (!force && !pendingWorkKeysFile.exists() && readWorkKeysStampLocked() == currentStamp) {
-                return@synchronized WorkKeysRefreshOutcome.NoCustody
+                return@synchronized WorkKeysRefreshOutcome.UpToDate
             }
             try {
                 if (custody.refreshWorkKeys()) {
@@ -379,17 +398,22 @@ internal class StoreAccountHost private constructor(
                 controller.markNeedsDoor()
                 if (extraWhat.isNotEmpty()) publish(extraWhat)
             }
-            WorkKeysRefreshOutcome.Locked, WorkKeysRefreshOutcome.NoCustody -> {
+            WorkKeysRefreshOutcome.UpToDate, WorkKeysRefreshOutcome.Locked, WorkKeysRefreshOutcome.NoCustody -> {
                 if (extraWhat.isNotEmpty()) publish(extraWhat)
             }
         }
         return outcome
     }
 
+    private fun isStorePackage(pkg: String): Boolean =
+        pkg == context.packageName ||
+            pkg == AppPolicy.STORE ||
+            AppPolicy.DEV_SUFFIXES.any { suffix -> pkg == AppPolicy.STORE + suffix }
+
     /** Q-36 punto 2a · App della tabella `AppPolicy` installata/aggiornata (da sistema o dallo Store). */
     fun onPolicyPackageChanged(packageName: String?): Boolean {
         val pkg = packageName?.trim()?.takeIf(String::isNotEmpty) ?: return false
-        if (pkg == context.packageName) return false
+        if (isStorePackage(pkg)) return false
         if (policy.entryFor(pkg) == null) return false
         if (signedIn() == null || !keyring.hasCustody) return false
         refreshWorkKeysAndNotify(force = true)
@@ -417,15 +441,16 @@ internal class StoreAccountHost private constructor(
             .filter(String::isNotEmpty)
             .distinct()
         val pkg = candidates.singleOrNull() ?: return false
-        if (pkg == context.packageName || pkg == AppPolicy.STORE || pkg == AppPolicy.STORE_DEBUG) return false
+        if (isStorePackage(pkg)) return false
         if (!policy.allows(pkg, "sync", setOf("sync.data"))) return false
-        if (notifySyncData(pkg)) return true
         if (policy.devBuild && pkg in policy.apps) {
-            return AppPolicy.DEV_SUFFIXES.fold(false) { sent, suffix ->
-                notifySyncData(pkg + suffix) || sent
+            val targets = buildList {
+                add(pkg)
+                AppPolicy.DEV_SUFFIXES.forEach { suffix -> add(pkg + suffix) }
             }
+            return targets.fold(false) { sent, target -> notifySyncData(target) || sent }
         }
-        return false
+        return notifySyncData(pkg)
     }
 
     private fun currentWorkKeysStamp(): String {
@@ -582,14 +607,23 @@ internal class StoreAccountHost private constructor(
             val found = linkedSetOf(AppPolicy.STORE)
             for (pkg in policy.apps.keys) {
                 if (pkg == AppPolicy.STORE) continue
-                val isInstalled = runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess ||
+                val isInstalled = pm.isPackageInstalled(pkg) ||
                     (policy.devBuild && AppPolicy.DEV_SUFFIXES.any { suffix ->
-                        runCatching { pm.getPackageInfo(pkg + suffix, 0) }.isSuccess
+                        pm.isPackageInstalled(pkg + suffix)
                     })
                 if (isInstalled) found += pkg
             }
             return found
         }
+
+        private fun PackageManager.isPackageInstalled(pkg: String): Boolean = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                getPackageInfo(pkg, 0)
+            }
+        }.isSuccess
 
         /** La versione dello Store per le buste (`minStore`): solo i numeri, senza `-debug`. */
         val peopleStoreVersion: String = BuildConfig.VERSION_NAME.substringBefore('-')

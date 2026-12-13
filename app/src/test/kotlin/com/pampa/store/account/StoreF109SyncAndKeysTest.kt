@@ -1,9 +1,11 @@
 package com.pampa.store.account
 
+import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.content.pm.Signature
@@ -16,6 +18,7 @@ import com.pampa.store.StoreEngineFixture
 import com.pampa.store.data.Channel
 import com.pampa.store.data.DownloadState
 import com.pampa.store.fixtureApp
+import com.pampa.store.platform.PackageInstallResultReceiver
 import com.pampa.store.ui.placesSyncStatusMessage
 import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.AccountState
@@ -28,9 +31,13 @@ import dev.antigravity.fluidengine.account.TokenResult
 import dev.antigravity.fluidengine.account.crypto.PampaBase64
 import dev.antigravity.fluidengine.account.host.AppPolicy
 import dev.antigravity.fluidengine.account.host.custody.AppKeyPurpose
+import dev.antigravity.fluidengine.account.host.custody.CustodyKeyLostException
+import dev.antigravity.fluidengine.account.host.custody.CustodyVault
 import dev.antigravity.fluidengine.account.host.custody.KeyClass
 import dev.antigravity.fluidengine.account.host.custody.RecoveryCode
+import dev.antigravity.fluidengine.account.host.server.SessionKind
 import dev.antigravity.fluidengine.account.host.sync.StoreSyncResult
+import dev.antigravity.fluidengine.account.host.testing.MemoryCustodyVault
 import dev.antigravity.fluidengine.account.sync.PampaAppSync
 import dev.antigravity.fluidengine.account.sync.PampaSyncAccount
 import dev.antigravity.fluidengine.account.sync.SyncAlignment
@@ -41,6 +48,7 @@ import dev.antigravity.fluidengine.sync.InMemorySyncStore
 import dev.antigravity.fluidengine.sync.SyncConfig
 import dev.antigravity.fluidengine.sync.SyncFailure
 import dev.antigravity.fluidengine.sync.SyncSpaceId
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -59,7 +67,9 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowBinder
+import org.robolectric.shadows.ShadowBroadcastPendingResult
 
 /**
  * Pacchetto F10.9 (Pampa Store · R38 + `engine-account-sync` + Q-36 + E-148):
@@ -663,6 +673,270 @@ class StoreF109SyncAndKeysTest {
             R.string.hub_operation_failed,
             placesSyncStatusMessage(StoreSyncResult.Failed(SyncFailure.Rejected("unknown"))),
         )
+    }
+
+    // ── Revisione F10.9 · Difetto 1 (ALTO): isolamento errori avvio automatico E2E ──────────────────────────────────
+
+    @Test
+    fun autoStartE2eIoExceptionDoesNotFailSignInOrPromotionAndKeepsProfileAndPendingCode() = runBlocking {
+        // 1) googleLogin con caduta rete su POST /v1/recovery: login riuscito, profile presente, pending preservato.
+        run {
+            val server = HubTestServer().apply { dropAfter = "POST /v1/recovery" }
+            val phone = phone(server)
+            val ctrl = StoreAccountController(phone.host, "test-client")
+            val outcome = ctrl.perform { ctrl.googleLogin(TestCredentials(prf = false)) }
+            assertNotNull("googleLogin non deve fallire in perform() se cade l'avvio automatico E2E", outcome)
+            assertNotNull(phone.host.signedIn())
+            assertNotNull("afterSignIn() deve popolare il profilo", ctrl.state.value.profile)
+            assertNotNull("pendingRecoveryCode deve restare su disco", phone.host.custody.pendingRecoveryCode())
+            assertTrue(ctrl.state.value.hasPendingCode)
+            assertFalse(ctrl.state.value.needsDoor)
+            assertTrue(ctrl.state.value.encryptionOffer)
+            assertEquals(R.string.hub_offline, ctrl.state.value.notice)
+        }
+
+        // 2) login passkey senza PRF con caduta rete su POST /v1/recovery.
+        run {
+            val server = HubTestServer().apply { dropAfter = "POST /v1/recovery" }
+            val phone = phone(server)
+            val outcome = phone.host.controller.perform { phone.host.controller.login(TestCredentials(prf = false)) }
+            assertNotNull("login non deve fallire in perform() se cade l'avvio automatico E2E", outcome)
+            assertNotNull(phone.host.signedIn())
+            assertNotNull(phone.host.controller.state.value.profile)
+            assertNotNull(phone.host.custody.pendingRecoveryCode())
+            assertTrue(phone.host.controller.state.value.hasPendingCode)
+            assertFalse(phone.host.controller.state.value.needsDoor)
+            assertEquals(R.string.hub_offline, phone.host.controller.state.value.notice)
+        }
+
+        // 3) register senza PRF con caduta rete su POST /v1/recovery: adopt + afterSignIn completano.
+        run {
+            val server = HubTestServer().apply { dropAfter = "POST /v1/recovery" }
+            val phone = phone(server)
+            val outcome = phone.host.controller.perform {
+                phone.host.controller.register("Alice", true, TestCredentials(prf = false))
+            }
+            assertNotNull("register non deve fallire in perform() se cade l'avvio automatico E2E", outcome)
+            assertNotNull(phone.host.signedIn())
+            assertNotNull("register deve eseguire afterSignIn() anche se auto-E2E fallisce", phone.host.controller.state.value.profile)
+            assertNotNull(phone.host.custody.pendingRecoveryCode())
+            assertTrue(phone.host.controller.state.value.hasPendingCode)
+            assertFalse(phone.host.controller.state.value.needsDoor)
+            assertEquals(R.string.hub_offline, phone.host.controller.state.value.notice)
+        }
+
+        // 4) addPasskey da sessione RECOVERY con caduta rete su POST /v1/recovery: promote + refreshProfile completano.
+        run {
+            val server = HubTestServer()
+            val phone = phone(server)
+            phone.host.session.adopt(loginPayload(kind = SessionKind.RECOVERY.wire), "Test Person", app.packageName)
+            server.dropAfter = "POST /v1/recovery"
+            val outcome = phone.host.controller.perform {
+                phone.host.controller.addPasskey("Nuova", TestCredentials(prf = false))
+            }
+            assertNotNull("addPasskey non deve fallire dopo promote() se cade auto-E2E", outcome)
+            assertEquals(SessionKind.FULL, phone.host.signedIn()?.kind)
+            assertNotNull("refreshProfile() deve essere eseguito", phone.host.controller.state.value.profile)
+            assertNotNull(phone.host.custody.pendingRecoveryCode())
+            assertTrue(phone.host.controller.state.value.hasPendingCode)
+            assertFalse(phone.host.controller.state.value.needsDoor)
+            assertEquals(R.string.hub_offline, phone.host.controller.state.value.notice)
+        }
+
+        // 5) linkGoogle da sessione RECOVERY con caduta rete su POST /v1/recovery: promote + refreshProfile completano.
+        run {
+            val server = HubTestServer()
+            val phone = phone(server)
+            val ctrl = StoreAccountController(phone.host, "test-client")
+            phone.host.session.adopt(loginPayload(kind = SessionKind.RECOVERY.wire), "Test Person", app.packageName)
+            server.dropAfter = "POST /v1/recovery"
+            val outcome = ctrl.perform { ctrl.linkGoogle(TestCredentials(prf = false)) }
+            assertNotNull("linkGoogle non deve fallire dopo promote() se cade auto-E2E", outcome)
+            assertEquals(SessionKind.FULL, phone.host.signedIn()?.kind)
+            assertNotNull("refreshProfile() deve essere eseguito", ctrl.state.value.profile)
+            assertNotNull(phone.host.custody.pendingRecoveryCode())
+            assertTrue(ctrl.state.value.hasPendingCode)
+            assertFalse(ctrl.state.value.needsDoor)
+            assertEquals(R.string.hub_offline, ctrl.state.value.notice)
+        }
+    }
+
+    @Test
+    fun custodyKeyLostWithResidualPendingFileAndE2eDisabledNeverSetsNeedsDoorAndAllowsEncryptionStart() = runBlocking {
+        // Caso A: in-sospeso.bin residuo + MOTHER invalidata + server con e2e.enabled = false -> pulisce e riparte pulito.
+        run {
+            val server = HubTestServer()
+            val phone = phone(server)
+            phone.signIn()
+            server.dropAfter = "POST /v1/recovery"
+            assertNull(phone.host.controller.perform { phone.host.controller.startEncryption(TestCredentials(prf = false)) })
+            assertNotNull(phone.host.custody.pendingRecoveryCode())
+            assertFalse(phone.host.keyring.hasCustody)
+
+            // Simula invalidazione della chiave MOTHER del Keystore lasciando in-sospeso.bin su disco.
+            phone.custody.invalidate(KeyClass.MOTHER)
+            val ctrl = StoreAccountController(phone.host, "test-client")
+            val outcome = ctrl.perform { ctrl.googleLogin(TestCredentials(prf = false)) }
+            assertNotNull("googleLogin deve riuscire anche con in-sospeso.bin illeggibile e e2e.enabled=false", outcome)
+            assertFalse("needsDoor non deve MAI essere true quando e2e.enabled=false", ctrl.state.value.needsDoor)
+            assertTrue("Con chiave rigenerabile la cifratura deve poter partire pulitamente", phone.host.keyring.hasCustody)
+            assertNotNull(phone.host.custody.pendingRecoveryCode())
+            assertFalse(ctrl.state.value.encryptionOffer)
+        }
+
+        // Caso B: chiave MOTHER permanentemente persa anche su seal() con e2e.enabled = false -> needsDoor resta false e
+        // encryptionOffer resta true così il pulsante «Avvia cifratura» in SecurityPage/RecoveryCodePage resta attivo!
+        run {
+            val server = HubTestServer()
+            val delegate = MemoryCustodyVault()
+            var motherPermanentlyLost = false
+            val brokenMotherVault = object : CustodyVault {
+                override fun seal(keyClass: KeyClass, plaintext: ByteArray, aad: ByteArray): ByteArray {
+                    if (motherPermanentlyLost && keyClass == KeyClass.MOTHER) throw CustodyKeyLostException(keyClass)
+                    return delegate.seal(keyClass, plaintext, aad)
+                }
+
+                override fun open(keyClass: KeyClass, sealed: ByteArray, aad: ByteArray): ByteArray {
+                    if (motherPermanentlyLost && keyClass == KeyClass.MOTHER) throw CustodyKeyLostException(keyClass)
+                    return delegate.open(keyClass, sealed, aad)
+                }
+
+                override fun destroy() = delegate.destroy()
+            }
+            val host = StoreAccountHost.forTesting(
+                context = app,
+                http = server,
+                custodyVault = brokenMotherVault,
+                placesVault = MemoryCustodyVault(),
+                deviceKey = dev.antigravity.fluidengine.account.host.testing.SoftwareDeviceKey(),
+                root = folder.newFolder(),
+                policy = AppPolicy(devBuild = true),
+                scope = this,
+                chatGrantsVault = MemoryCustodyVault(),
+            )
+            host.session.adopt(loginPayload(), "Test Person", app.packageName)
+            server.dropAfter = "POST /v1/recovery"
+            assertNull(host.controller.perform { host.controller.startEncryption(TestCredentials(prf = false)) })
+            assertNotNull(host.custody.pendingRecoveryCode())
+
+            motherPermanentlyLost = true
+            val ctrl = StoreAccountController(host, "test-client")
+            val loginOutcome = ctrl.perform { ctrl.googleLogin(TestCredentials(prf = false)) }
+            assertNotNull("googleLogin deve completare anche se MOTHER è persa con e2e.enabled=false", loginOutcome)
+            assertNotNull(host.signedIn())
+            assertNotNull(ctrl.state.value.profile)
+            assertFalse("needsDoor deve restare false con e2e.enabled=false", ctrl.state.value.needsDoor)
+            assertTrue("encryptionOffer deve restare true (pulsante avvio cifratura attivo)", ctrl.state.value.encryptionOffer)
+
+            // Anche un tentativo manuale da RecoveryCodePage non deve mai mettere needsDoor=true con e2e.enabled=false.
+            assertNull(ctrl.perform { ctrl.startEncryption(TestCredentials(prf = false)) })
+            assertFalse(ctrl.state.value.needsDoor)
+            assertTrue(ctrl.state.value.encryptionOffer)
+        }
+    }
+
+    @Test
+    fun custodyLockedDuringRegisterWithoutPrfCompletesAdoptAndAfterSignInCleanly() = runBlocking {
+        val server = HubTestServer()
+        val phone = phone(server)
+        // Madre bloccata mentre DELIVERY è aperta: adopt() riesce, auto-E2E prende CustodyLockedException.
+        phone.custody.locked = true
+        val outcome = phone.host.controller.perform {
+            phone.host.controller.register("Alice", true, TestCredentials(prf = false))
+        }
+        assertNotNull("register senza PRF con MOTHER bloccata non deve fallire in perform()", outcome)
+        assertNotNull(phone.host.signedIn())
+        assertNotNull("afterSignIn() deve completare e popolare profile", phone.host.controller.state.value.profile)
+        assertFalse(phone.host.keyring.hasCustody)
+        assertFalse(phone.host.controller.state.value.needsDoor)
+        assertTrue(phone.host.controller.state.value.encryptionOffer)
+        assertEquals(R.string.hub_backup_needs_keys, phone.host.controller.state.value.notice)
+    }
+
+    // ── Revisione F10.9 · Difetto 2 (MEDIO-ALTO): goAsync() nel fallback cold-start di PackageInstallResultReceiver ──
+
+    @Test
+    fun packageInstallResultReceiverColdStartFallbackUsesGoAsyncAndFinishesPendingResult() = runBlocking {
+        val server = HubTestServer()
+        val phone = phone(server)
+        app.testHost = phone.host
+        phone.signIn()
+        phone.host.controller.startEncryption(TestCredentials(prf = false))
+        phone.notifications.clear()
+        val sealsBefore = phone.custody.sealedCount[KeyClass.DELIVERY] ?: 0
+
+        val receiver = PackageInstallResultReceiver()
+        val resultType = BroadcastReceiver.PendingResult::class.java
+        val pendingResult = resultType.getDeclaredConstructor().newInstance()
+        BroadcastReceiver::class.java.getMethod("setPendingResult", resultType).invoke(receiver, pendingResult)
+
+        // Sessione non registrata -> PackageInstallSessionRegistry.emit ritorna false (fallback cold-start).
+        val intent = Intent(PackageInstallResultReceiver.ACTION_INSTALL_STATUS).apply {
+            putExtra(PackageInstallResultReceiver.EXTRA_SESSION_ID, 987_654)
+            putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_SUCCESS)
+            putExtra(PackageInstallResultReceiver.EXTRA_PACKAGE_NAME, AppPolicy.ARCHIVE)
+        }
+        receiver.onReceive(app, intent)
+
+        assertTrue("Il fallback cold-start deve acquisire goAsync()", shadowOf(receiver).wentAsync())
+        val completion = Shadow.extract<ShadowBroadcastPendingResult>(pendingResult).future
+        completion.get(5, TimeUnit.SECONDS)
+        assertTrue("PendingResult.finish() deve essere stato invocato nel finally", completion.isDone)
+        assertTrue(
+            "Il fallback cold-start deve completare refreshWorkKeys() e mandare What.KEYS",
+            awaitUntil { phone.notifications.any { AccountProtocol.What.KEYS in it } },
+        )
+        assertTrue((phone.custody.sealedCount[KeyClass.DELIVERY] ?: 0) > sealsBefore)
+    }
+
+    // ── Revisione F10.9 · Note minori N1, N2, N3, N4 ────────────────────────────────────────────────────────────────
+
+    @Test
+    fun minorNotesN1N2N3N4AreClosedCleanly() = runBlocking {
+        val storeSig = Signature("cafe")
+        installReceiverPackage(app.packageName, storeSig)
+        installReceiverPackage("${AppPolicy.STORE}.dev", storeSig)
+        installReceiverPackage(AppPolicy.ARCHIVE, storeSig)
+        installReceiverPackage("${AppPolicy.ARCHIVE}.debug", storeSig)
+
+        // N1: `${AppPolicy.STORE}.dev` deve essere ignorato da onSyncDataBell anche con devBuild = true.
+        val server = HubTestServer()
+        val phone = phone(server)
+        app.testHost = phone.host
+        phone.signIn()
+        shadowOf(app).clearBroadcastIntents()
+        app.onBell(mapOf("k" to "sync.data", "package" to "${AppPolicy.STORE}.dev"))
+        assertTrue("N1: ${AppPolicy.STORE}.dev non deve mai ricevere notifySyncData", sentChangedBroadcasts().isEmpty())
+
+        // N2: con devBuild = true e sia canonico sia `.debug` installati, entrambi ricevono sync.data.
+        shadowOf(app).clearBroadcastIntents()
+        app.onBell(mapOf("k" to "sync.data", "package" to AppPolicy.ARCHIVE))
+        assertEquals(
+            setOf(AppPolicy.ARCHIVE, "${AppPolicy.ARCHIVE}.debug"),
+            sentChangedBroadcasts().mapNotNull { it.`package` }.toSet(),
+        )
+
+        // N3: addPasskey da sessione RECOVERY con PRF sincronizzata ma pendingRecoveryCode già presente su disco
+        // deve riprendere il codice pendente invece di sovrascriverlo con un ramo PRF-only.
+        run {
+            val n3Server = HubTestServer()
+            val n3Phone = phone(n3Server)
+            n3Phone.host.session.adopt(loginPayload(kind = SessionKind.RECOVERY.wire), "Test Person", app.packageName)
+            n3Server.dropAfter = "POST /v1/recovery"
+            assertNull(n3Phone.host.controller.perform { n3Phone.host.controller.startEncryption(TestCredentials(prf = false)) })
+            val pending = checkNotNull(n3Phone.host.custody.pendingRecoveryCode())
+            assertFalse(n3Phone.host.keyring.hasCustody)
+
+            n3Phone.host.controller.addPasskey("Passkey PRF", TestCredentials(prf = true))
+            assertTrue(n3Phone.host.keyring.hasCustody)
+            assertEquals("N3: addPasskey deve riprendere il codice pendente", pending, n3Phone.host.custody.pendingRecoveryCode())
+            assertEquals(pending, n3Phone.host.controller.state.value.activeRecoveryCode)
+        }
+
+        // N4: refreshWorkKeysAndNotify(force = false) su custodia già aggiornata deve restituire UpToDate.
+        phone.host.controller.startEncryption(TestCredentials(prf = false))
+        val repeatedOutcome = phone.host.refreshWorkKeysAndNotify(force = false)
+        assertEquals("N4: una custodia già aggiornata deve restituire UpToDate", WorkKeysRefreshOutcome.UpToDate, repeatedOutcome)
     }
 
     private companion object {

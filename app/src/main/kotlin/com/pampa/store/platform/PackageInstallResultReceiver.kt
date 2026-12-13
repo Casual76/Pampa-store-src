@@ -38,8 +38,10 @@ class PackageInstallResultReceiver : BroadcastReceiver() {
                 if (!delivered) {
                     val pkg = intent.getStringExtra(EXTRA_PACKAGE_NAME)
                         ?: intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)
-                    if (!pkg.isNullOrBlank()) {
-                        (context.applicationContext as? PampaStoreApplication)?.onPackageInstallCompleted(pkg)
+                    val app = context.applicationContext as? PampaStoreApplication
+                    if (!pkg.isNullOrBlank() && app != null) {
+                        val pending = runCatching { goAsync() }.getOrNull()
+                        app.onPackageInstallCompleted(pkg, pending)
                     }
                 }
             }

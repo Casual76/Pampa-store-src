@@ -16,6 +16,7 @@ import dev.antigravity.fluidengine.account.host.backup.StoreBackupJob
 import dev.antigravity.fluidengine.account.host.custody.AppKeyPurpose
 import dev.antigravity.fluidengine.account.host.custody.CustodyBehindException
 import dev.antigravity.fluidengine.account.host.custody.CustodyKeyLostException
+import dev.antigravity.fluidengine.account.host.custody.CustodyLockedException
 import dev.antigravity.fluidengine.account.host.custody.CustodyTamperedException
 import dev.antigravity.fluidengine.account.host.custody.DoorSecret
 import dev.antigravity.fluidengine.account.host.custody.EpochKind
@@ -201,14 +202,7 @@ internal class StoreAccountController(
                 _state.update { it.copy(wait = wait ?: it.wait, notice = if (wait == null) R.string.hub_waiting_generic else null) }
                 updatePendingCode()
             } else {
-                notice(when (e.code) {
-                    "session_revoked" -> R.string.hub_remote_exit
-                    "store_outdated" -> R.string.hub_update_required
-                    "reauth_required" -> R.string.hub_reauth_required
-                    "rate_limited" -> R.string.hub_try_later
-                    "google_in_use" -> R.string.hub_google_in_use
-                    else -> if (e.status >= 500) R.string.hub_offline else R.string.hub_operation_failed
-                })
+                notice(serverNotice(e))
             }
             null
         } catch (_: CustodyTamperedException) {
@@ -218,7 +212,15 @@ internal class StoreAccountController(
             needsDoor()
             null
         } catch (_: CustodyKeyLostException) {
-            needsDoor()
+            if (isServerE2eEnabled() || host.keyring.hasCustody) {
+                needsDoor()
+            } else {
+                host.clearUnreadablePendingCustodyIfNoCustody()
+                _state.update { it.copy(needsDoor = false, encryptionOffer = true, notice = R.string.hub_operation_failed) }
+            }
+            null
+        } catch (_: CustodyLockedException) {
+            notice(R.string.hub_backup_needs_keys)
             null
         } catch (_: TransferEndedException) {
             notice(R.string.hub_qr_ended)
@@ -353,16 +355,15 @@ internal class StoreAccountController(
             val response = api.publicPost("/v1/passkeys/register/verify", challenge.proof(result, device()))
             adopt(response, chosenName)
             _state.update { it.copy(encryptionOffer = true) }
-            if (prf != null && result.authenticatorData.backedUp) {
-                val door = DoorSecret.prf(result.credentialId, prf, synced = true)
-                api.strong(reauth(credentials)) { custody.startEncryption(null, listOf(door)) }
-                custodyReady()
+            // Q-36 punto 1 · Avvio automatico E2E isolato: la registrazione già conclusa (adopt) e afterSignIn()
+            // non devono fallire se rete o Keystore interrompono la cifratura; pendingRecoveryCode() resta salvo.
+            val prfDoor = if (prf != null && result.authenticatorData.backedUp) {
+                DoorSecret.prf(result.credentialId, prf, synced = true)
             } else {
-                // Q-36 punto 1 · La cifratura E2E parte subito all'ingresso anche senza passkey PRF sincronizzata,
-                // conservando `pendingRecoveryCode()` → `recoveryCodeSeen()` per la mostra obbligatoria una tantum.
-                startEncryption(credentials)
+                null
             }
-            afterSignIn()
+            tryAutoStartEncryption(credentials, prfDoor = prfDoor)
+            afterSignInBestEffort()
         } finally {
             prf?.fill(0)
         }
@@ -375,7 +376,7 @@ internal class StoreAccountController(
         try {
             val response = api.publicPost("/v1/passkeys/login/verify", challenge.proof(result, device()))
             adopt(response)
-            afterSignIn()
+            afterSignInBestEffort()
             if (host.keyring.hasCustody) {
                 custodyReady()
                 return
@@ -383,21 +384,32 @@ internal class StoreAccountController(
             if (_state.value.needsDoor) {
                 if (prf != null) {
                     val door = DoorSecret.prf(result.credentialId, prf, result.authenticatorData.backedUp)
-                    if (response.flag("prfDoor") || custody.keysView().door(door.doorId) != null) {
-                        api.strong(reauth(credentials)) { custody.openWithDoor(door) }
-                        custodyReady()
+                    try {
+                        if (response.flag("prfDoor") || custody.keysView().door(door.doorId) != null) {
+                            api.strong(reauth(credentials)) { custody.openWithDoor(door) }
+                            custodyReady()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: AccountServerException) {
+                        if (e.isSessionRevoked) throw e
+                        notice(serverNotice(e))
+                    } catch (_: CustodyLockedException) {
+                        notice(R.string.hub_backup_needs_keys)
+                    } catch (_: IOException) {
+                        notice(R.string.hub_offline)
+                    } catch (_: Exception) {
+                        notice(R.string.hub_operation_failed)
                     }
                 }
             } else if (_state.value.encryptionOffer && host.signedIn()?.kind == SessionKind.FULL) {
-                // Q-36 punto 1 · Account senza cifratura ancora avviata: avvia subito E2E all'ingresso.
-                val hasPending = runCatching { custody.pendingRecoveryCode() != null }.getOrDefault(false)
-                if (!hasPending && prf != null && result.authenticatorData.backedUp) {
-                    val door = DoorSecret.prf(result.credentialId, prf, synced = true)
-                    api.strong(reauth(credentials)) { custody.startEncryption(null, listOf(door)) }
-                    custodyReady()
+                // Q-36 punto 1 · Account senza cifratura ancora avviata: avvia subito E2E all'ingresso in modo isolato.
+                val prfDoor = if (prf != null && result.authenticatorData.backedUp) {
+                    DoorSecret.prf(result.credentialId, prf, synced = true)
                 } else {
-                    startEncryption(credentials)
+                    null
                 }
+                tryAutoStartEncryption(credentials, prfDoor = prfDoor)
             }
         } finally {
             prf?.fill(0)
@@ -406,11 +418,11 @@ internal class StoreAccountController(
 
     suspend fun googleLogin(credentials: AccountCredentials) {
         adopt(api.publicPost("/v1/google/login", googleProof(credentials, includeDevice = true)))
-        afterSignIn()
-        // Q-36 punto 1 · Se l'account non ha ancora E2E attiva, avvia subito la cifratura con codice di recupero;
-        // su dispositivo nuovo con E2E già attiva (`needsDoor = true`) preserva il flusso `openWithDoor` / QR.
+        afterSignInBestEffort()
+        // Q-36 punto 1 · Se l'account non ha ancora E2E attiva, avvia subito la cifratura con codice di recupero
+        // in modo isolato; su dispositivo nuovo con E2E già attiva (`needsDoor = true`) preserva `openWithDoor` / QR.
         if (!host.keyring.hasCustody && !_state.value.needsDoor && _state.value.encryptionOffer && host.signedIn()?.kind == SessionKind.FULL) {
-            startEncryption(credentials)
+            tryAutoStartEncryption(credentials)
         }
     }
 
@@ -419,10 +431,10 @@ internal class StoreAccountController(
         val proof = googleProof(credentials, includeDevice = false)
         api.change("POST", "/v1/google/link", proof, reauthenticate = reauth(credentials))
         promote(credentials)
-        if (wasRecovery && !host.keyring.hasCustody && !_state.value.needsDoor && !custody.keysView().started) {
-            startEncryption(credentials)
+        if (wasRecovery && !host.keyring.hasCustody && !_state.value.needsDoor) {
+            tryAutoStartEncryption(credentials, checkServerNotStarted = true)
         }
-        refreshProfile()
+        refreshProfileBestEffort()
     }
 
     suspend fun recoveryLogin(text: String) {
@@ -440,7 +452,7 @@ internal class StoreAccountController(
     }
 
     suspend fun startEncryption(credentials: AccountCredentials): RecoveryCode {
-        val pending = custody.pendingRecoveryCode()
+        val pending = readPendingRecoveryCodeSafely()
         if (pending == null) {
             // Una registrazione PRF interrotta può aver già inviato l'epoca, anche senza un codice pendente.
             val resumedPrf = try {
@@ -509,16 +521,20 @@ internal class StoreAccountController(
             promote(credentials)
             if (host.keyring.hasCustody && output != null) {
                 api.strong(prove) { custody.addPrfDoor(result.credentialId, output, result.authenticatorData.backedUp) }
-            } else if (wasRecovery && !host.keyring.hasCustody && !_state.value.needsDoor && !custody.keysView().started) {
-                if (output != null && result.authenticatorData.backedUp) {
-                    val door = DoorSecret.prf(result.credentialId, output, synced = true)
-                    api.strong(prove) { custody.startEncryption(null, listOf(door)) }
-                    custodyReady()
+            } else if (wasRecovery && !host.keyring.hasCustody && !_state.value.needsDoor) {
+                val prfDoor = if (output != null && result.authenticatorData.backedUp) {
+                    DoorSecret.prf(result.credentialId, output, synced = true)
                 } else {
-                    startEncryption(credentials)
+                    null
                 }
+                tryAutoStartEncryption(
+                    credentials = credentials,
+                    prfDoor = prfDoor,
+                    reauthProof = prove,
+                    checkServerNotStarted = true,
+                )
             }
-            refreshProfile()
+            refreshProfileBestEffort()
         } finally {
             output?.fill(0)
         }
@@ -913,6 +929,130 @@ internal class StoreAccountController(
         if (_state.value.profile == null) refreshProfile()
     }
 
+    private suspend fun afterSignInBestEffort() {
+        try {
+            afterSignIn()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AccountServerException) {
+            if (e.isSessionRevoked) throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    private suspend fun refreshProfileBestEffort() {
+        try {
+            refreshProfile()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AccountServerException) {
+            if (e.isSessionRevoked) throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun isServerE2eEnabled(): Boolean =
+        _state.value.profile?.obj("e2e")?.flag("enabled") == true
+
+    private suspend fun readPendingRecoveryCodeSafely(): RecoveryCode? = try {
+        custody.pendingRecoveryCode()
+    } catch (e: CustodyKeyLostException) {
+        val serverStarted = runCatching { custody.keysView().started }.getOrDefault(isServerE2eEnabled())
+        if (!host.keyring.hasCustody && !serverStarted) {
+            host.clearUnreadablePendingCustodyIfNoCustody()
+            null
+        } else {
+            throw e
+        }
+    }
+
+    /**
+     * Q-36 punto 1 · Avvio automatico E2E nei flussi di ingresso e promozione: gli errori di rete, attesa 202 o
+     * custodia bloccata/persa non annullano mai un `adopt()`/`promote()` già riuscito e non impostano mai
+     * `needsDoor = true` quando `e2e.enabled == false`.
+     */
+    private suspend fun tryAutoStartEncryption(
+        credentials: AccountCredentials,
+        prfDoor: DoorSecret? = null,
+        reauthProof: suspend () -> Unit = reauth(credentials),
+        checkServerNotStarted: Boolean = false,
+    ) {
+        try {
+            if (checkServerNotStarted && custody.keysView().started) return
+            val hasPending = readPendingRecoveryCodeSafely() != null
+            if (!hasPending && prfDoor != null) {
+                api.strong(reauthProof) { custody.startEncryption(null, listOf(prfDoor)) }
+                custodyReady()
+            } else {
+                startEncryption(credentials)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AccountServerException) {
+            if (e.isSessionRevoked) throw e
+            if (e.isWaiting || e.status == 202) {
+                val wait = SecurityWait.from(e.body)
+                _state.update {
+                    it.copy(
+                        wait = wait ?: it.wait,
+                        notice = if (wait == null) R.string.hub_waiting_generic else null,
+                    )
+                }
+            } else {
+                notice(serverNotice(e))
+            }
+            finishAutoStartFailure()
+        } catch (_: CustodyTamperedException) {
+            _state.update { it.copy(tampered = true, notice = R.string.hub_custody_tampered) }
+            finishAutoStartFailure()
+        } catch (_: CustodyBehindException) {
+            if (isServerE2eEnabled()) needsDoor() else notice(R.string.hub_operation_failed)
+            finishAutoStartFailure()
+        } catch (_: CustodyKeyLostException) {
+            if (isServerE2eEnabled()) {
+                needsDoor()
+            } else {
+                host.clearUnreadablePendingCustodyIfNoCustody()
+                notice(R.string.hub_operation_failed)
+            }
+            finishAutoStartFailure()
+        } catch (_: CustodyLockedException) {
+            notice(R.string.hub_backup_needs_keys)
+            finishAutoStartFailure()
+        } catch (_: CredentialStopped) {
+            finishAutoStartFailure()
+        } catch (_: IOException) {
+            notice(R.string.hub_offline)
+            finishAutoStartFailure()
+        } catch (_: Exception) {
+            notice(R.string.hub_operation_failed)
+            finishAutoStartFailure()
+        }
+    }
+
+    private fun finishAutoStartFailure() {
+        val hasCustodyNow = host.keyring.hasCustody
+        val e2eStartedOnServer = isServerE2eEnabled()
+        _state.update {
+            it.copy(
+                hasCustody = hasCustodyNow,
+                needsDoor = if (e2eStartedOnServer) it.needsDoor else false,
+                encryptionOffer = !hasCustodyNow && !e2eStartedOnServer,
+            )
+        }
+        updatePendingCode()
+    }
+
+    @StringRes
+    private fun serverNotice(e: AccountServerException): Int = when (e.code) {
+        "session_revoked" -> R.string.hub_remote_exit
+        "store_outdated" -> R.string.hub_update_required
+        "reauth_required" -> R.string.hub_reauth_required
+        "rate_limited" -> R.string.hub_try_later
+        "google_in_use" -> R.string.hub_google_in_use
+        else -> if (e.status >= 500) R.string.hub_offline else R.string.hub_operation_failed
+    }
+
     private suspend fun adopt(response: JsonObject, name: String = response.text("displayName").orEmpty()) {
         // Le risposte verify e redeem possono omettere il nome. Quello scritto da adopt è anche
         // il nome offline che il provider pubblica alle altre app.
@@ -987,7 +1127,7 @@ internal class StoreAccountController(
         host.custodyReady()
     }
 
-    private fun needsDoor() = _state.update { it.copy(needsDoor = true) }
+    private fun needsDoor() = _state.update { it.copy(needsDoor = true, encryptionOffer = false) }
 
     private fun notice(@StringRes message: Int) = _state.update { it.copy(notice = message) }
 }

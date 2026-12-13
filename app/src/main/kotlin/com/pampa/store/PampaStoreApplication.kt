@@ -192,11 +192,20 @@ open class PampaStoreApplication :
     }
 
     /** Fallback di [com.pampa.store.platform.PackageInstallResultReceiver] quando il processo si riavvia durante il prompt di Android. */
-    internal fun onPackageInstallCompleted(packageName: String) {
-        if (packageName.isBlank()) return
-        appScope.launch {
-            runCatching { accountHost.onPolicyPackageChanged(packageName) }
+    internal fun onPackageInstallCompleted(
+        packageName: String,
+        pending: BroadcastReceiver.PendingResult? = null,
+    ) {
+        if (packageName.isBlank()) {
+            runCatching { pending?.finish() }
+            return
         }
+        val job = appScope.launch {
+            withTimeoutOrNull(UNLOCK_DISPATCH_MS) {
+                runCatching { accountHost.onPolicyPackageChanged(packageName) }
+            }
+        }
+        job.invokeOnCompletion { runCatching { pending?.finish() } }
     }
 
     override fun onCreate() {
