@@ -5,64 +5,76 @@ se può rifiutarla, se l’aggiornamento arriva senza consenso e se si ritrova u
 Il risultato vale per la build annotata nel verbale. Tenere separati autorizzazione dell’origine,
 dialogo di sistema e proprietà degli aggiornamenti.
 
-## Costruire sul PC
+## Prima della finestra sul PC di Alessio
 
-Dopo il push dell’orchestratore, sul PC Windows di Alessio usare un checkout pulito di
-`t3/pampa-store-orologio` aggiornato a quel push, con il submodule `engine` alla revisione del ramo
-(`git submodule update --init --recursive`). Annotare `git rev-parse HEAD`. Servono JDK 17 o superiore,
-Android SDK 36, Platform-Tools e Build Tools recenti, con `adb` e `apksigner` nel PATH di PowerShell 7.
-Lavorare dalla radice del checkout.
+**Claude Opus è l’operatore** ed esegue i comandi sul PC con Windows PowerShell 5.1.
+Alessio legge i dati dal Watch, esegue i gesti sul polso e riferisce l’esito.
+**Solo Alessio riavvia l’orologio dal polso** nel caso 4. Mai riavviarlo da remoto.
 
-Impostare `$env:JAVA_TOOL_OPTIONS = '-Duser.language=it -Duser.country=IT'`. Lanciare in un solo
-lotto Gradle i task seguenti. In PowerShell la proprietà `-P…` va **tra virgolette**, altrimenti
-PowerShell la spezza al punto. Su un host gestito da `gradle-slots` passare la cartella e la stessa
-riga di task a `gradle_prepare`, poi eseguire il comando restituito.
+L’orchestratore compila sulla VM e prepara la cartella `D:\pampa-store-o1\<commit>\`.
+Sostituire `<commit>` negli esempi con il riferimento della consegna e annotarlo nel verbale.
+Sul PC non occorre installare né compilare nulla. Tenere insieme i file dello stesso lotto.
+
+| File | Contenuto |
+|---|---|
+| `wear-debug.apk` | Store di prova, `com.pampa.store.debug` |
+| `wear-probe-v1-debug.apk` | Sonda v1, `com.pampa.store.wearprobe` |
+| `wear-probe-v2-debug.apk` | Sonda v2, stesso pacchetto |
+| `SHA256SUMS` | Impronte SHA-256 dei tre APK preparate sulla VM |
+| `o1.ps1`, `o1-test.ps1` | Copia dei due script in UTF-8 con BOM, leggibili da Windows PowerShell 5.1 anche fuori dal repository |
+
+**Prima della finestra, senza dispositivi**, Claude Opus esegue dalla cartella di consegna
+il test simulato. Usa soltanto file temporanei e processi PowerShell locali.
+L’ultima riga deve essere **`O1 OK`** con codice di uscita 0. Altrimenti fermarsi.
 
 ```powershell
-.\gradlew.bat :wear:assembleDebug :wear-probe:assembleV1Debug :wear-probe:assembleV2Debug --max-workers=2 '-Pkotlin.daemon.jvmargs=-Xmx4096m'
+Set-Location -LiteralPath 'D:\pampa-store-o1\<commit>'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\o1-test.ps1
 ```
 
-| Artefatto | Percorso dalla radice |
-|---|---|
-| Store | `wear/build/outputs/apk/debug/wear-debug.apk` |
-| Sonda v1 | `wear-probe/build/outputs/apk/v1/debug/wear-probe-v1-debug.apk` |
-| Sonda v2 | `wear-probe/build/outputs/apk/v2/debug/wear-probe-v2-debug.apk` |
+Il coordinatore verifica firma, pacchetti e hash prima della prova. Claude Opus esegue
+un secondo controllo sui file ricevuti. Aprire `powershell.exe -NoProfile -ExecutionPolicy Bypass`
+nella stessa cartella, quindi caricare lo script con il punto e uno spazio.
+Questi sono i percorsi previsti sul PC. Se `java` non è nel PATH, passare a `-Java` il percorso
+completo di `java.exe` già presente.
 
 ```powershell
-. ./docs/orologio/o1.ps1
+. .\o1.ps1 -ApkDir 'D:\pampa-store-o1\<commit>' `
+    -Adb 'C:\Users\casua\AppData\Local\Android\Sdk\platform-tools\adb.exe' `
+    -Java 'java' `
+    -ApksignerJar 'C:\Users\casua\AppData\Local\Android\Sdk\build-tools\37.0.0\lib\apksigner.jar'
+Get-Content -LiteralPath .\SHA256SUMS -Encoding UTF8
 Test-O1Apk | Format-List
 ```
 
-Conservare dimensioni, SHA-256 dei file e impronte del certificato. Il comando esegue
-`apksigner verify --print-certs` e si ferma se manca una firma valida, se ci sono più firmatari
-o se i tre certificati hanno impronte diverse. **Sul PC i tre APK devono avere la stessa firma
-di debug locale**, diversa da quella della VM. Non mescolare i lotti. Solo per controllare un
-lotto già consegnato si può aggiungere `-Firmatario` con l’impronta SHA-256 attesa per quel lotto.
-Il controllo si ripete prima dell’installazione e prima dell’invio delle sonde.
+Confrontare per nome **tutti e tre** gli SHA-256 stampati con `SHA256SUMS`. Fermarsi se manca
+un file o se un valore differisce. Conservare dimensioni, hash e impronta del certificato.
+`Test-O1Apk` esegue `java -jar <percorso-apksigner.jar> verify --print-certs` su ogni APK.
+Richiede un unico firmatario valido per APK. L’impronta predefinita di `-Firmatario` è quella
+della chiave di debug della VM, `f95bf6c3858e4730f4fe9d46a0958a4c3083d568ab67bc5c649d5336277ed1fe`.
+La firma viene ricontrollata prima dell’installazione e prima dell’invio delle sonde.
 
 ## Usare il copione a processi separati
 
-Per verificare le guardie senza collegare un dispositivo, eseguire
-`pwsh -NoProfile -NonInteractive -File ./docs/orologio/o1-test.ps1`. Usa un Watch simulato
-e una cartella temporanea. L’esito atteso è `O1 OK`.
-
-Ogni comando qui sotto può partire in una nuova shell. In ogni processo caricare prima il file
-con il punto e uno spazio. Per esempio, da PowerShell 7 si può eseguire un singolo caso così.
+Eseguire un solo passo alla volta, sempre dalla cartella di consegna. A ogni nuovo processo
+ricaricare `o1.ps1` con gli stessi parametri. Se i percorsi sono quelli sopra si possono omettere
+`-Adb`, `-Java` e `-ApksignerJar`. Senza `-ApkDir` lo script cerca gli APK accanto a sé.
+Esempio per il caso 1, da usare solo al momento indicato più avanti.
 
 ```powershell
-pwsh -NoProfile -NonInteractive -Command '. ./docs/orologio/o1.ps1; Invoke-O1Caso1'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ". .\o1.ps1 -ApkDir 'D:\pampa-store-o1\<commit>'; Invoke-O1Caso1"
 ```
 
-Eseguire un solo passo alla volta. Lo stato predefinito è `$HOME/Pampa-O1/o1-stato.json`.
+Lo stato predefinito è `$HOME\Pampa-O1\o1-stato.json`.
 Contiene indirizzo di abbinamento e di connessione, seriale, cartella degli esiti, contatore
 di avvio e riferimenti per riprendere la prova. I rapporti hanno data e ora nel nome.
 `Get-O1State` mostra lo stato. Per una nuova prova usare un file nuovo, passando ad ogni
-caricamento ad esempio `. ./docs/orologio/o1.ps1 -Stato "$HOME/Pampa-O1/seconda.json"`.
+caricamento ad esempio `. .\o1.ps1 -Stato "$HOME\Pampa-O1\seconda.json"`.
 Non cancellare lo stato prima della pulizia. Tenere rapporti, seriale e indirizzi fuori dal repository.
 
-**Messaggi d'errore.** Ogni errore dello script comincia con `RIPETERE` (ripetere solo quel passo,
-dopo aver sistemato ciò che dice) oppure con `FERMARSI` (eseguire `Stop-O1`). Un errore di `adb`
-riporta anche il suo testo. **Tempi:** `Install-O1Store` manda via Wi-Fi uno Store di prova di circa
+Se il messaggio indica `RIPETERE`, correggere la causa e ripetere solo quel passo. Se indica
+`FERMARSI`, seguire le istruzioni di arresto e pulizia. In caso di errore di rete controllare
+la porta e il collegamento. `Install-O1Store` manda via Wi-Fi uno Store di prova di circa
 70 MB. Dare al comando un timeout di almeno 10 minuti. Lo stato è salvato prima dell'installazione,
 quindi la pulizia regge anche se il comando scade.
 
@@ -173,7 +185,7 @@ il risultato. Conservare gli orari in `tentativi-v2.txt` e quelli effettivi degl
 1. Con gli esiti precedenti salvati, `Invoke-O1Caso4 -Passo Prepara` rimuove la sola sonda
    se presente e riapre lo Store. «Rileggi», «Installa v1», fermarsi a `CONFIRM`
    **prima** di «Conferma». Eseguire `Invoke-O1Caso4 -Passo Prima` e conservare ID e contatore.
-2. Alessio riavvia dal menu di alimentazione, sblocca il Watch, riapre lo Store e, se serve,
+2. **Solo Alessio riavvia dal polso** con il menu di alimentazione. Sblocca il Watch, riapre lo Store e, se serve,
    riattiva il debug senza fili. Attendere la lettura. Eseguire
    `Invoke-O1Caso4 -Passo Dopo -Indirizzo 192.0.2.1:40567` con la nuova porta.
    Il comando controlla seriale e cambio di `boot_count`, rilegge AppOps e salva il rapporto.
@@ -185,7 +197,7 @@ il risultato. Conservare gli orari in `tentativi-v2.txt` e quelli effettivi degl
 4. Eseguire **`Invoke-O1Caso4 -Passo Esito`**. Dichiarare **conferma ritrovata** solo con
    contatore cambiato, stesso `sessionId` prima e dopo, `RESUMABLE`, evento `ripresa`,
    **nuovo −1 e poi 0** su quell’ID nel nuovo avvio, consenso osservato e v1 installata.
-   Il comando controlla le evidenze del rapporto, il runner verifica gesto e versione sul polso.
+   Il comando controlla le evidenze del rapporto, Claude Opus verifica con Alessio gesto e versione sul polso.
 
 «Conferma» subito senza «Riprendi», anche con lo stesso ID, è un’anomalia da annotare.
 Per `INTERRUPTED`, stallo o sessione persa registrare **conferma non recuperata**.
@@ -213,9 +225,11 @@ API non disponibili ed eventuali divergenze.
 
 ## Pulizia anche se la prova fallisce
 
+Dalla cartella di consegna, con gli stessi parametri della prova (ripetere anche `-Stato`
+se era personalizzato).
+
 ```powershell
-. ./docs/orologio/o1.ps1
-Stop-O1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ". .\o1.ps1 -ApkDir 'D:\pampa-store-o1\<commit>'; Stop-O1"
 ```
 
 Il comando tenta un ultimo salvataggio prima che la disinstallazione cancelli la cartella esterna.
