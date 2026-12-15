@@ -88,7 +88,15 @@ function Invoke-O1Process([string]$Programma, [string[]]$Argomenti, [string]$Cod
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     $info.RedirectStandardInput = [bool]$Codice
-    $proc = [Diagnostics.Process]::Start($info)
+    # .NET Framework scrive subito il preambolo di Console.InputEncoding sullo stdin rediretto:
+    # con la console in UTF-8 (65001) adb riceverebbe un BOM prima del codice.
+    $vecchia = $null
+    if ($Codice -and [Console]::InputEncoding.GetPreamble().Length) {
+        $vecchia = [Console]::InputEncoding
+        [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+    }
+    try { $proc = [Diagnostics.Process]::Start($info) }
+    finally { if ($vecchia) { [Console]::InputEncoding = $vecchia } }
     try {
         $out = $proc.StandardOutput.ReadToEndAsync()
         $err = $proc.StandardError.ReadToEndAsync()
@@ -121,7 +129,23 @@ function Invoke-O1Native([string]$Programma, [string[]]$Argomenti, [switch]$Ulti
     if ($output) { $output.TrimEnd([char[]]"`r`n") -split '\r?\n' }
 }
 
+function Get-O1Sums {
+    # SHA256SUMS di consegna: «<sha256>  <nome>», una riga per APK. Se c'è, deve coprire tutti e tre.
+    $attesi = @{}
+    $file = Join-Path (Split-Path $o1Apk[0]) 'SHA256SUMS'
+    if (Test-Path -LiteralPath $file) {
+        foreach ($riga in (Get-Content -LiteralPath $file -Encoding UTF8)) {
+            if ($riga -match '^([0-9a-fA-F]{64})\s+\*?(\S+)\s*$') { $attesi[$Matches[2]] = $Matches[1].ToLowerInvariant() }
+        }
+        foreach ($apk in $o1Apk) {
+            if (!$attesi.ContainsKey((Split-Path $apk -Leaf))) { throw "NON INSTALLARE: SHA256SUMS senza $(Split-Path $apk -Leaf)" }
+        }
+    }
+    $attesi
+}
+
 function Test-O1Apk([string]$Firmatario = 'f95bf6c3858e4730f4fe9d46a0958a4c3083d568ab67bc5c649d5336277ed1fe') {
+    $attesi = Get-O1Sums
     foreach ($apk in $o1Apk) {
         $lines = Invoke-O1Native $o1Java @('-jar', $o1Jar, 'verify', '--print-certs', $apk)
         # Build Tools 37 scrive «V2 Signer:» per gli APK della VM, le versioni precedenti «Signer #1».
@@ -132,10 +156,14 @@ function Test-O1Apk([string]$Firmatario = 'f95bf6c3858e4730f4fe9d46a0958a4c3083d
         }
         if ($Matches[1] -ne $Firmatario) { throw "Firma diversa per $apk" }
         $item = Get-Item -LiteralPath $apk
+        $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($attesi.Count -and $attesi[$item.Name] -cne $hash) {
+            throw "NON INSTALLARE: SHA-256 di $($item.Name) diverso da SHA256SUMS. Avvisare l'orchestratore."
+        }
         [pscustomobject]@{
             Nome = $item.Name
             Byte = $item.Length
-            SHA256 = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash
+            SHA256 = $hash
             Firmatario = $Firmatario
         }
     }
@@ -146,7 +174,7 @@ function Assert-O1PairAllowed {
     if (Test-Path -LiteralPath $o1Stato) {
         $s = Get-O1State
         if ($s.seriale -or $s.prova -or $s.chiusa) {
-            throw 'FERMARSI: prova già iniziata. Usare Connect-O1 o un altro file di stato.'
+            throw 'NON ABBINARE: prova già iniziata. Usare Connect-O1, oppure un altro file di stato per una prova nuova.'
         }
     }
 }
@@ -373,13 +401,13 @@ function Invoke-O1Caso3([ValidateSet('Inizio', 'Consenso', 'Esito', 'Ripeti')][s
         "Ora $($s.inizioV2). Alessio può toccare Aggiorna a v2."
         return
     }
-    if ($null -eq $s.inizioEventi) { throw 'FERMARSI: eseguire prima Invoke-O1Caso3 -Passo Inizio' }
+    if ($null -eq $s.inizioEventi) { throw 'RIPETERE dopo Invoke-O1Caso3 -Passo Inizio' }
     $events = @(Save-WatchCase "v2-$($Passo.ToLower())")
     $primo = $events | Select-Object -Skip $s.inizioEventi | Where-Object {
         $_.step -eq 'creazione' -and $_.targetVersion -eq 2 -and
         $_.userActionNotRequired -eq $true -and $_.installedVersion -eq 1
     } | Select-Object -First 1
-    if (!$primo) { throw 'FERMARSI: nessun aggiornamento v2 sopra v1 dopo Inizio. Controllare che v1 fosse installata.' }
+    if (!$primo) { throw 'ANNOTARE «aggiornamento senza consenso non avviato»: nessun aggiornamento v2 sopra v1 dopo Inizio. Controllare che v1 fosse installata, poi passare al caso 4.' }
     $sessione = @($events | Where-Object { $_.sessionId -eq $primo.sessionId })
     $sessione
     $consenso = @($sessione | Where-Object { $_.status -eq -1 })
@@ -415,7 +443,7 @@ function Invoke-O1Caso4(
                 throw 'RIPETERE dopo «Installa» v1, senza toccare «Conferma»: manca la v1 in CONFIRM prima del tocco'
             }
             if ($events | Where-Object { $_.sessionId -eq $pending.sessionId -and $_.step -in 'tocco conferma', 'apertura conferma' }) {
-                throw 'FERMARSI per il caso 4: la conferma di questa sessione è già stata toccata. Ripartire da Prepara.'
+                throw 'RIPETERE da Invoke-O1Caso4 -Passo Prepara: la conferma di questa sessione è già stata toccata.'
             }
             $s.prima = @{ id = $pending.sessionId; boot = $boot; eventi = $events.Count }
             $s.dopo = $null

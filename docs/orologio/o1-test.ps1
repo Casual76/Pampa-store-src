@@ -121,6 +121,19 @@ exit [int]$args[3]
     Assert-O1Error { Test-O1Apk } 'multiplo'
     $watch.firme = @($firmaVM)
 
+    # R3: con SHA256SUMS gli hash devono coincidere e coprire tutti e tre gli APK.
+    $sums = Join-Path $lotto 'SHA256SUMS'
+    $righe = @(foreach ($nome in $nomi) {
+        "$((Get-FileHash -LiteralPath (Join-Path $lotto $nome) -Algorithm SHA256).Hash.ToLowerInvariant())  $nome"
+    })
+    Set-Content -LiteralPath $sums -Value $righe -Encoding UTF8
+    Test-O1Apk | Out-Null
+    Set-Content -LiteralPath $sums -Value $righe[0..1] -Encoding UTF8
+    Assert-O1Error { Test-O1Apk } 'SHA256SUMS senza'
+    Set-Content -LiteralPath $sums -Value @($righe[0], $righe[1], (('0' * 64) + '  ' + $nomi[2])) -Encoding UTF8
+    Assert-O1Error { Test-O1Apk } 'diverso da SHA256SUMS'
+    Remove-Item -LiteralPath $sums
+
     # N1: adb pair esce con 0 anche quando fallisce; conta il testo, e il codice non resta su disco.
     function Invoke-O1Process($Programma, $Argomenti, $Codice) {
         if ($Programma -cne $adbSimulato -or $Argomenti.Count -ne 2 -or

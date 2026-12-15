@@ -72,9 +72,17 @@ di avvio e riferimenti per riprendere la prova. I rapporti hanno data e ora nel 
 caricamento ad esempio `. .\o1.ps1 -Stato "$HOME\Pampa-O1\seconda.json"`.
 Non cancellare lo stato prima della pulizia. Tenere rapporti, seriale e indirizzi fuori dal repository.
 
-Se il messaggio indica `RIPETERE`, correggere la causa e ripetere solo quel passo. Se indica
-`FERMARSI`, seguire le istruzioni di arresto e pulizia. In caso di errore di rete controllare
-la porta e il collegamento. `Install-O1Store` manda via Wi-Fi uno Store di prova di circa
+**Come leggere i messaggi d'errore dello script:**
+
+| Inizio del messaggio | Cosa fare |
+|---|---|
+| `RIPETERE …` | Correggere la causa scritta nel messaggio e rilanciare **solo** il passo indicato. |
+| `ANNOTARE …` | Scriverlo nel verbale e passare al caso indicato. Non chiudere la prova. |
+| `NON ABBINARE …` / `NON INSTALLARE …` | Non eseguire quel passo. Nulla è ancora cambiato sul Watch: avvisare l'orchestratore. |
+| `FERMARSI (Stop-O1) …` | **Solo questo** chiude la prova: eseguire `Stop-O1`. |
+| Nessun prefisso (firma, seriale, SDK, «Riavvio non verificato», «Conferma non recuperata») | Annotare e chiedere all'orchestratore **prima** di qualsiasi `Stop-O1`. Resta valida la regola: identità incerta → far spegnere il debug ad Alessio dal polso. |
+
+In caso di errore di rete controllare la porta e il collegamento. `Install-O1Store` manda via Wi-Fi uno Store di prova di circa
 70 MB. Dare al comando un timeout di almeno 10 minuti. Lo stato è salvato prima dell'installazione,
 quindi la pulizia regge anche se il comando scade.
 
@@ -83,6 +91,26 @@ stallo, salvare prima `Save-WatchCase stallo`. Per sbloccare la prova Alessio pu
 «Annulla sessione» nello Store, anche durante «In attesa di Android». Salvare
 `Save-WatchCase annullata`. L’annullamento manuale registra `ABORTED` e va distinto dal rifiuto
 nel dialogo Android. Se il Watch è offline, riconnetterlo prima della pulizia come indicato sotto.
+
+## Sequenza in breve
+
+Ogni riga è un processo `powershell.exe` separato. Per brevità si omette il prefisso comune
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ". D:\pampa-store-o1\1f47ec8\o1.ps1; …"`.
+I tempi sono indicativi; le attese dipendono dai gesti di Alessio.
+
+| # | Comando | Chi agisce | Tempo |
+|---|---|---|---|
+| 0 | `.\o1-test.ps1` (con `-File`, prima della finestra, senza dispositivi) → `O1 OK` | operatore | 1 min |
+| 1 | `Test-O1Apk` → tre righe con firma `f95bf6c3…` e hash uguali a `SHA256SUMS` | operatore | 1 min |
+| 2 | `Test-O1Pair -Indirizzo <IP:porta abbinamento>` | Alessio apre «Accoppia» | 2 min |
+| 3 | codice con `request_secret` (lo chiede l'engine), poi `Pair-O1 -Indirizzo … -File <file>` | Alessio legge il codice | 2 min |
+| 4 | `Connect-O1 -Indirizzo <IP:porta connessione>` | — | 1 min |
+| 5 | `Install-O1Store` (timeout ≥ 10 min), poi `Send-O1Sonde` | — | 5–10 min |
+| 6 | caso 1, `Invoke-O1Caso1` | Alessio rifiuta | 5 min |
+| 7 | caso 2, `Invoke-O1Caso2` | Alessio accetta | 5 min |
+| 8 | caso 3, `Invoke-O1Caso3 -Passo Inizio`, poi `Invoke-O1Caso3` | Alessio tocca «Aggiorna» | 5 min |
+| 9 | caso 4, `Invoke-O1Caso4 -Passo Prepara`, `Prima`, `Dopo -Indirizzo …`, `Esito` | Alessio riavvia dal polso | 15 min |
+| 10 | `Stop-O1` (anche dopo un errore; ultimo comando: debug senza fili spento) | Alessio controlla dal polso | 5 min |
 
 ## Abbinare e verificare il Watch
 
