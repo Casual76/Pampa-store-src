@@ -16,6 +16,8 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />
+        <!-- Contratto orologio §2: lo Store per orologio porta lo stesso segno delle app che installa. -->
+        <meta-data android:name="com.pampa.store.WEAR_APK" android:value="true" />
 
         <activity
             android:name=".MainActivity"

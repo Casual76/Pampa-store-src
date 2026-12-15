@@ -1,7 +1,9 @@
 # Pampa Store Publisher
 
 Il publisher prepara le release Android di Pampa Store da riga di comando o tramite MCP.
-**La modalità predefinita è la simulazione**, anche per le release del solo telefono.
+**Con l'APK dell'orologio (`--wear-apk` / `wearApk`) la modalità predefinita è la simulazione**:
+per scrivere serve `--publish` o `"publish": true`. **Le release del solo telefono si comportano come
+prima**: senza flag pubblicano, e `--dry-run` / `dryRun: true` simula.
 Il comando legge i dati correnti da GitHub e stampa un piano JSON senza creare release,
 caricare asset o modificare i manifest.
 
@@ -91,7 +93,7 @@ pulito e un commit HEAD già incluso nel ramo remoto prima di scrivere.
 
 Solo dopo la verifica del piano e il via libera alla pubblicazione, sostituisci
 `--dry-run` con **`--publish`**. In MCP rimuovi `dryRun` e imposta **`"publish": true`**.
-Il solo `dryRun: false` viene rifiutato. Se il caricamento si interrompe, verifica lo stato
+Con `wearApk` il solo `dryRun: false` viene rifiutato. Se il caricamento si interrompe, verifica lo stato
 della release prima di procedere. Un nuovo tentativo con lo stesso tag viene bloccato.
 
 ## Altri flussi e configurazione

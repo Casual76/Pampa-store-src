@@ -33,7 +33,7 @@ PUBLISH_TOOL_INPUT_SCHEMA: dict[str, Any] = {
         "channel": {"type": "string", "enum": ["stable", "beta"]},
         "dryRun": {
             "type": "boolean",
-            "description": "Simula la pubblicazione senza scritture remote (predefinito).",
+            "description": "Simula senza scritture remote. Senza flag: simulazione se c'è wearApk, altrimenti pubblicazione come prima.",
         },
         "publish": {"type": "boolean", "default": False, "description": "Abilita esplicitamente le scritture remote."},
         "repoRoot": {"type": "string"},
@@ -127,9 +127,10 @@ def build_parser() -> argparse.ArgumentParser:
     publish_parser.add_argument("--skip-build", action="store_true", help="Skip the Gradle build step.")
     publish_parser.add_argument("--force", action="store_true", help="Salta solo il confronto di versione del telefono.")
     mode = publish_parser.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", dest="dry_run", action="store_true", help="Simula senza scritture (predefinito).")
+    mode.add_argument("--dry-run", dest="dry_run", action="store_true", help="Simula senza scritture.")
     mode.add_argument("--publish", dest="dry_run", action="store_false", help="Crea la release e scrive i manifest.")
-    publish_parser.set_defaults(dry_run=True)
+    # Senza flag: simulazione solo con --wear-apk; il solo telefono pubblica come prima.
+    publish_parser.set_defaults(dry_run=None)
     return parser
 
 
@@ -185,10 +186,15 @@ def build_publish_namespace(params: dict[str, Any] | None) -> argparse.Namespace
     if channel not in {"stable", "beta"}:
         raise SkillError("Field 'channel' must be either 'stable' or 'beta'.")
 
-    live = source.get("publish", False)
-    dry_run = source.get("dryRun", not live)
-    if type(live) is not bool or type(dry_run) is not bool or dry_run == live:
+    live = source.get("publish")
+    dry = source.get("dryRun")
+    if any(value is not None and type(value) is not bool for value in (live, dry)):
+        raise SkillError("Flag incoerenti: publish e dryRun devono essere booleani.")
+    if live is not None and dry is not None and live == dry:
         raise SkillError("Flag incoerenti. Per pubblicare impostare publish a true e omettere dryRun.")
+    dry_run = dry if dry is not None else (None if live is None else not live)
+    if coerce_string(source.get("wearApk")) and dry_run is False and live is not True:
+        raise SkillError("Con wearApk la pubblicazione richiede publish: true esplicito.")
 
     repo_root = coerce_string(source.get("repoRoot")) or str(default_repo_root())
     return argparse.Namespace(
@@ -268,7 +274,15 @@ def probe(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def resolve_dry_run(args: argparse.Namespace) -> bool:
+    """Senza scelta esplicita: simulazione con l'APK dell'orologio, pubblicazione per il solo telefono."""
+    if args.dry_run is None:
+        return bool(getattr(args, "wear_apk", ""))
+    return bool(args.dry_run)
+
+
 def publish(args: argparse.Namespace) -> dict[str, Any]:
+    args.dry_run = resolve_dry_run(args)
     wear_path = Path(args.wear_apk).expanduser().resolve() if args.wear_apk else None
     if wear_path and not args.apk_path:
         raise SkillError("Con --wear-apk serve anche l'APK firmato del telefono (--apk-path / apkPath).")

@@ -180,13 +180,27 @@ class WearPublisherTests(unittest.TestCase):
             self.assertIn(key, props)
         args = ["publish", "--channel", "beta", "--apk-path", str(self.phone), "--wear-apk", str(self.watch)]
         parser = publisher.build_parser()
-        self.assertTrue(parser.parse_args(args).dry_run)
-        self.assertTrue(parser.parse_args(args + ["--dry-run"]).dry_run)
-        self.assertFalse(parser.parse_args(args + ["--publish"]).dry_run)
+        resolve = publisher.resolve_dry_run
+        self.assertTrue(resolve(parser.parse_args(args)))
+        self.assertTrue(resolve(parser.parse_args(args + ["--dry-run"])))
+        self.assertFalse(resolve(parser.parse_args(args + ["--publish"])))
         self.assertFalse(publisher.build_publish_namespace({**self.params, "publish": True}).dry_run)
+        self.assertTrue(resolve(publisher.build_publish_namespace(self.params)))
         for flags in ({"publish": "true"}, {"publish": True, "dryRun": True}, {"dryRun": False}):
             with self.subTest(flags=flags), self.assertRaises(publisher.SkillError):
                 publisher.build_publish_namespace({**self.params, **flags})
+
+    def test_solo_telefono_pubblica_come_prima_senza_flag(self):
+        # Gli altri orchestratori usano già il publisher: senza wearApk il comportamento non cambia.
+        args = ["publish", "--channel", "beta", "--apk-path", str(self.phone)]
+        parser = publisher.build_parser()
+        resolve = publisher.resolve_dry_run
+        self.assertFalse(resolve(parser.parse_args(args)))
+        self.assertTrue(resolve(parser.parse_args(args + ["--dry-run"])))
+        phone = {key: value for key, value in self.params.items() if key != "wearApk"}
+        self.assertFalse(resolve(publisher.build_publish_namespace(phone)))
+        self.assertFalse(resolve(publisher.build_publish_namespace({**phone, "dryRun": False})))
+        self.assertTrue(resolve(publisher.build_publish_namespace({**phone, "dryRun": True})))
 
     def test_cli_stampa_il_piano_senza_scritture_ne_build(self):
         argv = [
@@ -387,7 +401,7 @@ class WearPublisherTests(unittest.TestCase):
 
     def test_un_aggiornamento_del_solo_telefono_conserva_la_sezione_wear(self):
         self.set_versions(stable=previous(40), history=[previous(20)])
-        self.assertEqual(self.app["wear"], self.section(wearApk=""))
+        self.assertEqual(self.app["wear"], self.section(wearApk="", dryRun=True))
 
     def test_hash_conflittuale_anche_fra_canali_o_nello_storico(self):
         for versions in ({"stable": previous(80)}, {"beta": previous(80)}, {"history": [previous(80)]},
