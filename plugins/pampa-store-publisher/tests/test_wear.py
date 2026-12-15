@@ -9,6 +9,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from contextlib import ExitStack
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -18,12 +19,13 @@ from zipfile import ZipFile
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN / "mcp"))
 
+import android_apk
 import publisher
 import store_tools
 
 
 TRUST = PLUGIN.parents[1] / "wear-protocol/src/main/kotlin/com/pampa/store/wear/protocol/WatchTrust.kt"
-PIN = re.search(r'const val PAMPA = "([0-9a-f]{64})"', TRUST.read_text()).group(1)
+PIN = re.search(r'const val PAMPA = "([0-9a-f]{64})"', TRUST.read_text(encoding="utf-8")).group(1)
 PACKAGE = "dev.pampa.fluidify"
 WATCH = "android.hardware.type.watch"
 MARKER = "com.pampa.store.WEAR_APK"
@@ -47,6 +49,7 @@ WEAR_BADGING = (
     f"package: name='{PACKAGE}' versionCode='80' versionName='1.8-beta.2'\n"
     "minSdkVersion:'33'\ntargetSdkVersion:'35'\n"
 )
+STRINGS = "String pool of 1 unique UTF-16 non-sorted strings, 1 entries and 0 styles using 32 bytes:\nString #0 : x\n"
 CERT = f"Signer #1 certificate SHA-256 digest: {PIN}\n"
 REPOSITORY = {"repoOwner": "Casual76", "repoName": "Fluidify", "manifestPath": "manifest.json"}
 
@@ -80,10 +83,20 @@ class WearPublisherTests(unittest.TestCase):
         for path in (self.phone, self.watch):
             with ZipFile(path, "w") as archive:
                 archive.writestr("AndroidManifest.xml", path.name)
+        with ZipFile(self.phone, "a") as archive:
+            archive.writestr("META-INF/MANIFEST.MF", "")
+            archive.writestr("META-INF/CERT.EC", "")
+        stack.enter_context(patch.dict(os.environ, ANDROID_HOME=str(self.root)))
         self.tools = self.root / "build-tools" / "37.0.0"
         self.tools.mkdir(parents=True)
+        (self.tools / "source.properties").write_text("Pkg.Revision=37.0.0")
+        (self.tools / "lib").mkdir()
+        (self.tools / "lib/apksigner.jar").touch()
         for tool in ("aapt2", "apksigner", "zipalign"):
-            (self.tools / tool).touch()
+            suffix = (".bat" if tool == "apksigner" else ".exe") if os.name == "nt" else ""
+            binary = self.tools / (tool + suffix)
+            binary.touch()
+            binary.chmod(0o755)
         self.outputs = {
             self.phone: {"badging": PHONE_BADGING, "xmltree": PHONE_TREE, "verify": CERT},
             self.watch: {
@@ -119,13 +132,16 @@ class WearPublisherTests(unittest.TestCase):
 
     def run_tool(self, args, **kwargs):
         tool, *options = map(str, args)
+        if Path(tool).stem == "java":
+            self.assertEqual(["-jar", str(self.tools / "lib/apksigner.jar")], options[:2])
+            tool, options = self.tools / "apksigner", options[2:]
         self.assertEqual(self.tools, Path(tool).parent)
         self.commands.append((Path(tool).stem, options))
         path = next(p for p in self.outputs if str(p) in options)
         if Path(tool).stem == "aapt2":
             self.assertEqual("dump", options[0])
             action = options[1]
-            if action == "xmltree":
+            if action in ("xmltree", "xmlstrings"):
                 self.assertIn("--file", options)
                 self.assertIn("AndroidManifest.xml", options)
         elif Path(tool).stem == "apksigner":
@@ -137,7 +153,8 @@ class WearPublisherTests(unittest.TestCase):
             action = "zipalign"
         if self.failure == (path, action):
             return CompletedProcess(args, 1, "", "verifica fallita")
-        return CompletedProcess(args, 0, self.outputs[path].get(action, ""), "")
+        default = STRINGS if action == "xmlstrings" else ""
+        return CompletedProcess(args, 0, self.outputs[path].get(action, default), "")
 
     def plan(self, **overrides):
         result = publisher.publish_from_params({**self.params, **overrides})
@@ -160,7 +177,7 @@ class WearPublisherTests(unittest.TestCase):
         plan = self.plan()
         self.assertNotIn("wear", self.app)
         self.assertTrue(plan["checks"])
-        self.assertEqual(6, len(self.commands))
+        self.assertEqual(8, len(self.commands))
         self.assertEqual("stable-fluidify-v2.0", plan["releaseTag"])
         self.assertEqual({
             "packageName": PACKAGE, "signers": [PIN], "history": [],
@@ -186,7 +203,11 @@ class WearPublisherTests(unittest.TestCase):
         self.assertFalse(resolve(parser.parse_args(args + ["--publish"])))
         self.assertFalse(publisher.build_publish_namespace({**self.params, "publish": True}).dry_run)
         self.assertTrue(resolve(publisher.build_publish_namespace(self.params)))
-        for flags in ({"publish": "true"}, {"publish": True, "dryRun": True}, {"dryRun": False}):
+        for live, dry in (("true", "off"), (" yes ", 0), (1, "false")):
+            ns = publisher.build_publish_namespace({**self.params, "publish": live, "dryRun": dry})
+            self.assertFalse(resolve(ns))
+        for flags in ({"publish": "on", "dryRun": 1}, {"publish": False, "dryRun": "0"},
+                      {"publish": True, "dryRun": True}, {"dryRun": False}, {"dryRun": "false"}):
             with self.subTest(flags=flags), self.assertRaises(publisher.SkillError):
                 publisher.build_publish_namespace({**self.params, **flags})
 
@@ -230,7 +251,7 @@ class WearPublisherTests(unittest.TestCase):
 
     def test_errore_aapt2_blocca_il_piano_per_entrambi_gli_apk(self):
         for apk in self.outputs:
-            for action in ("badging", "xmltree"):
+            for action in ("badging", "xmltree", "xmlstrings"):
                 with self.subTest(apk=apk.name, action=action):
                     self.failure = apk, action
                     self.reject("aapt2")
@@ -283,8 +304,7 @@ class WearPublisherTests(unittest.TestCase):
         self.reject("versionCode", repoName="Pampa-store-src", channel="beta", force=True)
 
     def test_pin_e_repository_allineati_a_watchtrust(self):
-        import android_apk
-        source = TRUST.read_text()
+        source = TRUST.read_text(encoding="utf-8")
         self.assertEqual(PIN, android_apk.RELEASE_SIGNER)
         self.assertIn("repositories.mapValues { setOf(PAMPA) }", source)
         self.assertIn(f'const val STORE_PACKAGE = "{android_apk.STORE_PACKAGE}"', source)
@@ -333,7 +353,92 @@ class WearPublisherTests(unittest.TestCase):
         ):
             with self.subTest(error=error), patch.dict(self.outputs[self.phone], xmltree=tree):
                 self.reject(error)
-                self.reject(error, wearApk="")
+
+    def test_stringhe_su_piu_righe_anche_se_sembrano_elementi_validi(self):
+        for continuation in (FEATURE, "String #1 : y\n"):
+            with patch.dict(self.outputs[self.watch], xmlstrings=STRINGS + continuation):
+                self.reject("xmltree|xmlstrings")
+
+    def test_feature_watch_obbligatoria_e_valori_multilinea(self):
+        for required in ("false", "(type 0x12)0x0", "@0x7f090000"):
+            tree = WEAR_TREE.replace(FEATURE, FEATURE + f"        A: android:required={required}\n")
+            with patch.dict(self.outputs[self.watch], xmltree=tree):
+                self.reject("required|obbligatori")
+        forged = ROOT + '    A: android:label="riga\n' + FEATURE + '        A: android:label="fine"\n' + APPLICATION + META
+        with patch.dict(self.outputs[self.watch], xmltree=forged):
+            self.reject("xmltree")
+        with patch.dict(self.outputs[self.watch], xmltree=WEAR_TREE + '            A: android:label="fine" (Raw: "x\ny")\n'):
+            self.reject("xmltree")
+
+    def test_permesso_di_aggiornamento_e_consegna_nel_secondo_dex(self):
+        permission = ('      E: uses-permission-sdk-23\n'
+                      '        A: android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"\n')
+        with patch.dict(self.outputs[self.watch], xmltree=WEAR_TREE.replace(ROOT, ROOT + permission)):
+            self.reject("UPDATE_PACKAGES_WITHOUT_USER_ACTION")
+        with ZipFile(self.watch, "a") as archive:
+            archive.writestr("classes.dex", b"Lcom/example/WeatherWorker;")
+        self.plan()
+        with ZipFile(self.watch, "a") as archive:
+            archive.writestr("classes2.dex", b"Landroid/content/pm/PackageInstaller$Session;")
+        self.reject("PackageInstaller")
+
+    def test_indizi_di_consegna_e_proprieta_anche_a_cavallo_dei_blocchi(self):
+        for marker in (b"/WatchSelfUpdateWorker;", b"/WatchInstallResultReceiver;", b"/WatchUpdateActionReceiver;",
+                       b"/WatchPackageReplacedReceiver;", b"_adb-tls-pairing._tcp", b"setRequestUpdateOwnership",
+                       b"relinquishUpdateOwnership"):
+            with self.subTest(marker=marker):
+                with ZipFile(self.watch, "w") as archive:
+                    archive.writestr("classes.dex", b"x" * (1024 * 1024 - 5) + marker)
+                self.reject("consegna")
+
+    def test_zip_corrotto_diventa_skillerror(self):
+        for exc in (RuntimeError(), NotImplementedError(), zlib.error()):
+            with self.subTest(exc=exc), patch.object(ZipFile, "testzip", side_effect=exc):
+                self.reject("APK illeggibile")
+
+    def test_build_tools_mcp_fuori_sdk_o_incompleti_non_vengono_eseguiti(self):
+        import shutil
+        outside = self.root / "altro" / "build-tools" / self.tools.name
+        shutil.copytree(self.tools, outside)
+        self.reject("Build Tools", buildTools=str(outside))
+        self.reject("Build Tools", buildTools=str(self.root))
+        (self.tools / ("zipalign.exe" if os.name == "nt" else "zipalign")).unlink()
+        self.reject("Build Tools")
+        self.assertEqual([], self.commands)
+
+    @unittest.skipIf(os.name == "nt", "Il link simbolico può richiedere privilegi su Windows")
+    def test_eseguibile_mcp_non_puo_uscire_dal_sdk(self):
+        signer = self.tools / "apksigner"
+        target = self.root / "estraneo"
+        signer.rename(target)
+        signer.symlink_to(target)
+        self.reject("Build Tools")
+        self.assertEqual([], self.commands)
+
+    def test_sdk_locale_di_windows_e_revisione_degli_strumenti(self):
+        directory = self.root / "Android" / "Sdk" / "build-tools" / self.tools.name
+        directory.parent.mkdir(parents=True)
+        self.tools.rename(directory)
+        for name in ("aapt2.exe", "zipalign.exe"):
+            binary = directory / name
+            binary.touch()
+            binary.chmod(0o755)
+        with patch.object(sys, "platform", "win32"), patch.dict(
+            os.environ, ANDROID_HOME="", ANDROID_SDK_ROOT="", LOCALAPPDATA=str(self.root)
+        ):
+            self.assertEqual(directory, android_apk.build_tools_dir(from_mcp=True))
+            (directory / "source.properties").write_text("Pkg.Revision=36.0.0")
+            with self.assertRaisesRegex(publisher.SkillError, "Versione"):
+                android_apk.build_tools_dir(str(directory), from_mcp=True)
+
+    def test_windows_usa_java_senza_bat(self):
+        with patch.object(sys, "platform", "win32"), patch("subprocess.run") as run:
+            run.return_value = CompletedProcess([], 0, "ok", "")
+            apk = str(self.root / "wear%test%^.apk")
+            android_apk._run(self.tools, "apksigner", "verify", "--print-certs", apk)
+            command = run.call_args.args[0]
+            self.assertEqual("java", Path(command[0]).stem)
+            self.assertEqual(["-jar", str(self.tools / "lib/apksigner.jar"), "verify", "--print-certs", apk], command[1:])
 
     def test_telefono_blocca_anche_feature_risolta_nel_badging(self):
         with patch.dict(self.outputs[self.phone], badging=PHONE_BADGING + f"  uses-feature-not-required: name='{WATCH}'\n"):
