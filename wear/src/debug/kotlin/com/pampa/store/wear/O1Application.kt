@@ -1,7 +1,7 @@
 package com.pampa.store.wear
 
 import android.os.Build
-import android.provider.Settings
+import android.os.Bundle
 import android.util.AtomicFile
 import android.util.Log
 import androidx.core.util.writeBytes
@@ -106,30 +106,62 @@ internal class O1Application : WearApplication() {
         val source = event.installed
         val line = JSONObject()
             .put("timeMs", System.currentTimeMillis())
-            .put("bootCount", Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1))
+            .put("bootCount", installer.bootCount)
+            .put("bootEpoch", installer.bootEpoch)
             .put("sdk", Build.VERSION.SDK_INT)
             .put("canRequestPackageInstalls", installer.allowed)
             .put("step", event.step)
             .put("file", event.file)
             .put("packageName", PROBE)
-            .put("sessionId", session?.sessionId)
+            .put("sessionId", event.sessionId)
             .put("targetVersion", session?.apk?.versionCode)
             .put("requestUpdateOwnership", session?.flags?.requestOwnership)
             .put("userActionNotRequired", session?.flags?.noUserAction)
+            .put("sessionInfo", event.sessionInfo?.let { info ->
+                JSONObject()
+                    .put("requireUserAction", info.requireUserAction)
+                    .put("packageSource", info.packageSource)
+                    .put("isRequestUpdateOwnership", if (Build.VERSION.SDK_INT >= 34) info.isRequestUpdateOwnership else JSONObject.NULL)
+            })
+            .put("sessionInfoError", event.sessionInfoError)
             .put("phase", session?.phase?.name)
             .put("status", event.status)
+            .put("extras", event.extras?.asReport())
             .put("result", result)
             .put("message", event.message)
             .put("installedVersion", source?.versionCode ?: JSONObject.NULL)
             .put("initiatingPackageName", source?.initiatingPackageName ?: JSONObject.NULL)
             .put("installingPackageName", source?.installingPackageName ?: JSONObject.NULL)
             .put("updateOwnerPackageName", source?.updateOwnerPackageName ?: JSONObject.NULL)
+            .put("packageSource", source?.packageSource ?: JSONObject.NULL)
             .put("sourceError", source?.sourceError)
         Log.i(TAG, line.toString())
         history.put(line)
         AtomicFile(File(noBackupFilesDir, "o1.json")).writeBytes(history.toString().encodeToByteArray())
         val report = JSONObject().put("events", history)
         AtomicFile(File(directory, "esito.json")).writeBytes(report.toString().encodeToByteArray())
+    }
+
+    // Anche le chiavi sconosciute del produttore servono a spiegare una richiesta di consenso.
+    @Suppress("DEPRECATION")
+    private fun Bundle.asReport() = JSONObject().also { json ->
+        for (key in keySet()) {
+            val text = runCatching {
+                when (val value = get(key)) {
+                    is Array<*> -> value.contentDeepToString()
+                    is IntArray -> value.contentToString()
+                    is LongArray -> value.contentToString()
+                    is BooleanArray -> value.contentToString()
+                    is ByteArray -> value.contentToString()
+                    is CharArray -> value.contentToString()
+                    is ShortArray -> value.contentToString()
+                    is FloatArray -> value.contentToString()
+                    is DoubleArray -> value.contentToString()
+                    else -> value.toString()
+                }
+            }.getOrElse { "Illeggibile: $it" }
+            json.put(key, text)
+        }
     }
 
     private companion object {
