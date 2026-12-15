@@ -54,8 +54,8 @@ TOOLS = [
     build_tool("get_pampa_store_app", "Get App", "App details.", {"type": "object", "properties": {"appId": {"type": "string"}}, "required": ["appId"], "additionalProperties": False}),
     build_tool(
         "publish_pampa_store_android_release",
-        "Publish",
-        "Build and sync.",
+        "Prepara o pubblica una release Android",
+        "Verifica l'APK del telefono e l'eventuale APK per orologio. Simula salvo publish esplicito.",
         publisher.PUBLISH_TOOL_INPUT_SCHEMA,
     ),
 ]

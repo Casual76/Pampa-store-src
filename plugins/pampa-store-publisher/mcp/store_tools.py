@@ -11,7 +11,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import android_apk
 import publisher
+import wear_manifest
 
 
 def get_pampa_store_context(params: dict[str, Any] | None) -> dict[str, Any]:
@@ -642,6 +644,13 @@ def validate_store_manifest(manifest: dict[str, Any], errors: list[str], warning
         apps = []
     if "storeReleases" not in manifest:
         warnings.append("Store manifest does not contain 'storeReleases'.")
+    elif not isinstance(manifest["storeReleases"], dict):
+        errors.append("storeReleases deve essere un oggetto.")
+    else:
+        try:
+            wear_manifest.validate(manifest["storeReleases"], android_apk.STORE_PACKAGE)
+        except publisher.SkillError as error:
+            errors.append(str(error))
 
     valid_apps = 0
     for index, entry in enumerate(apps):
@@ -678,6 +687,10 @@ def validate_app_manifest(manifest: dict[str, Any], errors: list[str], warnings:
         for field in ("version", "releaseDate", "releaseTag", "apkAsset"):
             if not str(channel_info.get(field, "")).strip():
                 errors.append(f"Channel '{channel}' is missing '{field}'.")
+    try:
+        wear_manifest.validate(app, app.get("packageName"))
+    except publisher.SkillError as error:
+        errors.append(str(error))
     return summarize_versions(app)
 
 
