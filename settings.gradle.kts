@@ -16,7 +16,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "PampaStore"
 
-include(":app")
+include(":app", ":wear", ":wear-probe")
 
 // fluid-engine (inizio)
 val engineDir = file("engine")
@@ -48,6 +48,8 @@ listOf(
     "engine-transfer",
     "engine-notify",
     "engine-account-testing",
+    "engine-wear-sync",
+    "engine-wear",
 ).forEach { moduleName ->
     include(":$moduleName")
     project(":$moduleName").projectDir = engineDir.resolve(moduleName)
