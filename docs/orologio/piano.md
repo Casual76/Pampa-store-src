@@ -1,0 +1,239 @@
+# Pampa Store · Orologio (Wear OS) — piano a fasi
+
+_2026-12-15, approvato da Alessio con le quattro decisioni in fondo. Analisi di base: [analisi-fluidify-classeviva.md](analisi-fluidify-classeviva.md)
+(GPT-6.3 Astra, Fluidify `d3610e81` e ClasseViva `ffcc844` a confronto). Base del codice: `t3/pampa-store-f109`
+(engine R38 `2f13ea06`), su un ramo nuovo `t3/pampa-store-orologio`._
+
+## La decisione (Alessio, 15/12)
+
+Lo Store gestisce **da solo** le app Pampa per orologio: prima installazione (ADB senza fili compreso),
+aggiornamenti, versioni e catalogo. L'orologio funziona soltanto con lo Store. Le app smettono di consegnare da sé
+la loro parte per orologio, **ma solo quando la versione dello Store funziona**.
+
+- **Le app per orologio sono quattro:** ClasseViva Expressive, Fluidify, FluidWeather e PampAI. FluidWeather e
+  PampAI sono nuove, decise il 15/12.
+- **L'orologio di Alessio è un Galaxy Watch 7.** Per Samsung il modello è su Wear OS 6 (Android 16) da luglio 2026,
+  ma la versione del suo esemplare va letta prima della prova.
+
+## Il disegno
+
+```
+ TELEFONO                                          OROLOGIO
+ ┌───────────────────────────────┐                 ┌──────────────────────────────────┐
+ │ Pampa Store (:app)            │   Data Layer    │ Pampa Store per Wear OS (:wear)  │
+ │  · catalogo con sezione wear  │◀──────────────▶│  stesso pacchetto, stessa firma  │
+ │  · sezione «Orologio»         │  messaggi +     │  · installer di tutte le app     │
+ │  · coda per (orologio, app)   │  canale APK     │    Pampa per orologio            │
+ │  · prima installazione ADB ───┼── Wi-Fi ──────▶│  · riverifica + PackageInstaller │
+ └───────────────────────────────┘   (una volta)   └──────────────────────────────────┘
+```
+
+**1. Un'app «Pampa Store» per Wear OS.** È il modulo `:wear`: stesso `applicationId` dello Store (`com.pampa.store`,
+e `.debug` per la variante di prova), stessa firma, `minSdk 33`, cioè Wear OS 4 e successivi.
+- Il Data Layer collega solo app con lo stesso pacchetto e la stessa firma. Lo Store del telefono non può parlare
+  con l'app orologio di ClasseViva o di Fluidify: serve un pezzo nostro sull'orologio.
+- È l'installer delle app Pampa sull'orologio: `PackageInstaller`, `PACKAGE_SOURCE_STORE`,
+  `UPDATE_PACKAGES_WITHOUT_USER_ACTION` e, da Android 14, la proprietà degli aggiornamenti per le app nuove.
+- Dopo la prima volta ADB non serve più.
+
+**2. La prima installazione via ADB senza fili**, una volta per orologio, dalla sezione «Orologio» del telefono.
+- La sequenza: scoperta mDNS, abbinamento col codice a 6 cifre, installazione del solo `:wear` dello Store
+  (APK verificato prima dell'abbinamento), `appops REQUEST_INSTALL_PACKAGES allow`, controllo dal polso che
+  l'autorizzazione sia davvero attiva, apertura.
+- Alla fine lo Store **spegne il debug senza fili** e **cancella la chiave ADB**: l'orologio non resta autorizzato.
+- Via ADB passa solo lo Store per orologio. Le app si installano poi dallo Store sul polso, con le sue verifiche.
+
+**3. La fiducia.** I certificati ammessi per ogni pacchetto sono **scritti nello Store** (`WatchTrust`), non presi
+dal catalogo.
+- Il campo `signers` del manifest deve coincidere con quelli scritti nello Store, altrimenti la release si rifiuta.
+- L'orologio riverifica sui byte della sessione: pacchetto, firma, `versionCode`, SHA-256, dimensione, SDK minimo,
+  ABI, `android.hardware.type.watch` e il segno `com.pampa.store.WEAR_APK`.
+- Un'app per orologio in più richiede una release dello Store.
+
+**4. Il catalogo.** L'app per orologio è la sezione `app.wear` del `manifest.json` dell'app del telefono, con lo
+stesso `app.id`. Non è mai una voce a sé.
+- La coda e lo stato sono per `(destinazione, orologio, app)`: lo stato del telefono non finisce sulla scheda
+  dell'orologio.
+- Lo Store non installa mai un APK per orologio sul telefono, né il contrario.
+- Lo Store per orologio ha la sua voce in `storeReleases.wear` dell'indice.
+
+**5. Gli aggiornamenti.** Il telefono confronta l'inventario dell'orologio col catalogo quando aggiorna il catalogo,
+lavoro che esiste già. Poi scarica con `engine-transfer`, verifica, offre all'orologio e manda l'APK sul canale
+Data Layer verso quel solo orologio. L'orologio riverifica e installa.
+- Una sessione attiva per orologio.
+- «Annulla» vale nei due versi.
+- I nuovi tentativi si fanno solo per rete e stalli.
+
+**6. Le app.** Nell'app del telefono il tasto «Installa/Aggiorna sull'orologio» apre lo Store sulla voce giusta. Le
+app per orologio non contengono codice di consegna né di aggiornamento.
+
+## Basi del codice (dall'analisi)
+
+| Pezzo | Base | Cosa cambia |
+|---|---|---|
+| ADB e abbinamento | ClasseViva (`WatchAdbInstaller`, `WatchAdbRules`) | Corretti i difetti B1–B5 trovati da ClasseViva:<br>• certificato riletto con la factory di sistema e prova R8 a dati puliti;<br>• limiti veri su ogni I/O di libadb e «Annulla» a ogni passo;<br>• errori distinti;<br>• al «Riprova» si chiede solo la porta;<br>• guida Galaxy e Pixel.<br>Inoltre: chiave effimera, niente `-g`, Conscrypt **2.9.0** (la 2.5.3 di Fluidify porta le vecchie licenze OpenSSL). |
+| Manifest e versioni | ClasseViva (`WatchManifest`, `WatchVersions`) | Esiti distinti (pubblicata, non pubblicata, rotta, irraggiungibile), «più nuovo» per `versionCode`, beta per codice massimo, solo HTTPS verso origini ammesse. |
+| Verifica APK | ClasseViva + controlli di Fluidify | Verificatore puro con rifiuti tipizzati. In più: nome del pacchetto, feature, SDK minimo, ABI, firmatari per app. |
+| Installer sull'orologio | ClasseViva per stati ed esiti, Fluidify per la conferma | Diventa un installer per molte app. Il registro delle sessioni è persistente e si recupera dal sistema dopo un riavvio. |
+| Trasporto e protocollo | ClasseViva per porte, stati, scadenze e coda; Fluidify per vicinanza del nodo e chiusura del canale | Coordinatore riscritto per più app e più orologi. Ogni operazione ha `operationId`, con inventario, ricevute e annullamento confermato. |
+| Aggiornamento senza telefono | ClasseViva corretto (B8) + rete di Fluidify | Un controllo solo per tutte le app, dal primo avvio o dall'ultimo contatto. |
+| Test | Entrambe, dalle prove integrate di ClasseViva | Più release minificata e due orologi simulati. |
+
+Da scartare:
+- il server musicale e l'RPC di Fluidify;
+- il download Wi-Fi doppio;
+- la scelta di un APK arbitrario in release;
+- l'adozione forzata via ADB delle app già installate (decisione 4).
+
+## Il contratto per le app (mandato all'engine il 15/12, che lo gira alle quattro app)
+
+Il testo di riferimento, con le risposte alle domande delle app, è [contratto.md](contratto.md). Qui sotto il riassunto.
+
+Il contratto ha quattro parti: la sezione `app.wear` del manifest, i requisiti dell'APK per orologio, il link
+diretto e il passaggio dalla consegna fatta da sé allo Store.
+
+### La sezione `app.wear` del manifest
+
+Va nel `manifest.json` dell'app del telefono. **La scrive il publisher dall'APK firmato**, non si compila a mano. Le
+versioni vecchie dello Store la ignorano.
+
+```json
+"wear": {
+  "packageName": "<uguale ad app.packageName>",
+  "signers": ["<SHA-256 del certificato di firma>"],
+  "stable": {
+    "version": "8.0.1", "versionCode": 2026121051,
+    "minSdk": 33, "targetSdk": 36, "abis": [],
+    "releaseTag": "stable-v8.0.1", "apkAsset": "classeviva-expressive-wear-8.0.1.apk",
+    "sizeBytes": 9512345, "sha256": "<64 cifre esadecimali>",
+    "changelog": "…", "releaseDate": "2026-12-10"
+  },
+  "beta": { "…": "stessi campi" },
+  "history": []
+}
+```
+
+### L'APK per orologio
+
+Deve:
+- avere lo stesso `applicationId` e la stessa chiave dell'app del telefono, con le varianti di prova
+  `.debug` abbinate fra loro;
+- essere un APK unico, senza split;
+- dichiarare `<uses-feature android:name="android.hardware.type.watch"/>`;
+- avere il meta-data `com.pampa.store.WEAR_APK = true` nell'`<application>`;
+- avere `targetSdk` ≥ 35, perché gli aggiornamenti senza conferma lo richiedono;
+- avere un `versionCode` sempre crescente fra le build per orologio. Il «+50» di ClasseViva va bene, ma non è
+  obbligatorio.
+
+Non deve:
+- contenere codice di consegna o di aggiornamento da sé;
+- dichiarare `REQUEST_INSTALL_PACKAGES`. Va tolto anche se arriva da `engine-update`, con
+  `tools:node="remove"`;
+- chiedere o rinunciare alla proprietà degli aggiornamenti.
+
+### Il link diretto
+
+`pampastore://watch/<packageName>`, aperto con `Intent.ACTION_VIEW` e `setPackage("com.pampa.store")`.
+- Se lo Store non c'è, si apre la pagina di download dello Store.
+- Uno Store vecchio, che non conosce il link, apre la Home.
+
+### Il passaggio
+
+Una app toglie la sua consegna solo dopo la prova della migrazione sul Galaxy Watch 7, con una release di passaggio
+coordinata. Fino ad allora:
+- Fluidify tiene la sua consegna;
+- ClasseViva tiene fermi i suoi moduli;
+- FluidWeather e PampAI non pubblicano build per orologio.
+
+## Le fasi
+
+| Fase | Cosa | Stima | Scrive · rivede |
+|---|---|---|---|
+| **O0** Contratto | schema, link, requisiti dell'APK, protocollo (`hello`, `inventory`, `offer`, `status`, `cancel`, `apk/<operationId>`) | S | io · Astra |
+| **O1** Prova di fattibilità sul Galaxy Watch 7 ⚠️ | uno Store per orologio minimo, installato via ADB dal PC, prova su un'app di prova distinta: prima installazione con conferma, aggiornamento senza conferma, rifiuto, conferma ritrovata dopo un riavvio, proprietà letta dal sistema. **Fa da cancello:** se non funziona, si corregge la strada prima di costruire il resto | M | Astra · Claude, runner sul PC |
+| **O2** Catalogo | `app.wear` e `storeReleases.wear`, `WatchTrust`, versioni per `versionCode`, coda per destinazione, blocco telefono↔orologio, dati di prova locali per le quattro app | M | Astra · Claude |
+| **O3** Protocollo | modulo `:wear-protocol` in Kotlin puro, versionato, con capacità negoziate | M | Astra · Claude |
+| **O4** Store per orologio | `:wear` completo: ricezione, verifica, installer per molte app con registro persistente, conferma, inventario, notifiche, «Novità», interfaccia `engine-wear` **con catalogo sfogliabile e installazione dal polso** (decisione 1) | L+ | Astra · Claude |
+| **O5** Consegna dal telefono | coordinatore per orologio e per app, `FluidTransfers`, invio sul canale con controllo della vicinanza, annulla e riprova, più orologi; sezione «Orologio» e link diretto | L | Astra · Claude |
+| **O6** Prima installazione ADB | come nella tabella delle basi, guida Galaxy e Pixel al 200% e con TalkBack, debug spento e chiave cancellata alla fine | L | Astra · Claude |
+| **O7** Autonomia e pubblicazione | aggiornamento senza telefono (decisione 2) e download dal polso per le installazioni chieste senza telefono (decisione 1); `pampa-store-publisher` che estrae i metadati dall'APK firmato e scrive `app.wear` | M | Astra · Sonnet |
+| **O8** Prova sul vero | Galaxy Watch 7 + S25, finestra chiesta all'engine, elenco sotto | M | runner sul PC · io |
+| **O9** Passaggio delle app | ClasseViva e Fluidify tolgono la consegna, FluidWeather e PampAI nascono senza, tutte mettono il link | — | thread delle app |
+
+O2 e O3 partono subito, in parallelo con O1, perché servono in ogni caso. O4–O6 aspettano l'esito di O1.
+
+Ogni fase chiude con:
+- verifica completa via `gradle-slots`: `:app` e `:wear` debug e release, test, lint e `lintVitalRelease`;
+- `SECRET_HITS=0` prima di ogni commit;
+- revisione indipendente da un modello diverso dall'autore: TDD rosso→verde, 200%, TalkBack, RTL, chiaro e scuro,
+  sicurezza (ADB, IPC, verifica dell'APK).
+
+Niente pubblicazioni. Modelli (direttiva del 15/12): implementazione a GPT-6.3 Astra xhigh, lavori meccanici a
+Sonnet o Haiku, revisioni a un modello diverso dall'autore.
+
+### Prova sul vero (O8)
+
+- [ ] Prima installazione su un Galaxy Watch 7 pulito: scoperta, abbinamento, installazione, `appops`, apertura,
+      debug spento e chiave cancellata alla fine.
+- [ ] App nuova dallo Store: conferma sul polso, provenienza e proprietà lette dal sistema.
+- [ ] Fluidify già installata da sé: dati intatti, presa in carico al primo aggiornamento (decisione 4), poi un secondo
+      aggiornamento senza conferma.
+- [ ] Errori: codice sbagliato, altra rete o access point che isola, porta non annunciata, «Annulla» a metà di ogni
+      passo.
+- [ ] Invio interrotto (Bluetooth via, riavvio dell'orologio): stato corretto, parziale buttato, nuovo invio da zero (decisione 3).
+- [ ] Catalogo sul polso: sfogliare, installare un'app nuova dal polso col telefono vicino e senza telefono sul Wi-Fi.
+- [ ] Rifiuti con il motivo giusto: firma non ammessa, SHA-256 sbagliato, `versionCode` più basso, SDK troppo basso,
+      APK da telefono.
+- [ ] Release minificata a dati puliti (rischio R8 sulla prima chiave).
+- [ ] Senza telefono per sette giorni (simulati).
+- [ ] Consumi a schermo spento e in Doze.
+- [ ] TalkBack e testo grande sui due lati.
+
+## Rischi
+
+- **La prima conferma per un'app nuova sul polso.** Nessuna delle due basi prova che uno Store normale ottenga su
+  Wear OS una conferma di sistema usabile per un pacchetto diverso da sé. È il motivo di O1.
+- **R8 e Bouncy Castle sulla prima chiave ADB** in release. Rischio strutturale anche in Fluidify, non ancora
+  riprodotto.
+- **libadb senza timeout veri.** Può servire una piccola modifica alla dipendenza.
+- **Reti che isolano i dispositivi** (Wi-Fi ospiti, access point con isolamento): l'ADB senza fili non passa.
+  Lo diciamo chiaro.
+- **Android 15 e 16.** I servizi `dataSync` in background hanno un limite di 6 ore al giorno, il `PendingIntent`
+  dell'esito deve essere mutabile e la protezione della rete locale va provata con mDNS.
+- **Peso.** Le librerie native di Conscrypt 2.9.0 e SPAKE2 pesano circa 10,5 MB non compressi su quattro ABI e
+  2,8 MB solo arm64. Si misura sulla release vera senza togliere ABI per comodità.
+- **Licenze.**
+  - Si usa libadb sotto GPL-3.0 e SPAKE2 sotto LGPL-3.0, con testi e sorgenti.
+  - Conscrypt 2.9.0 è sotto Apache-2.0 e Bouncy Castle sotto MIT.
+  - `play-services-wearable` rientra nell'eccezione § 7 dello Store, da aggiornare nell'inventario.
+  - Resta il limite LibrePods in `engine-ui`, nota A1, che decidi tu.
+- **Varianti di prova.** Lo Store `.debug` parla solo col suo `:wear` `.debug` e installa solo le varianti di
+  prova delle app.
+- **Verifica degli sviluppatori Android** (FAQ Google del 03/12/2026). L'ADB per prove è esentato, la distribuzione
+  dai negozi no. Oggi non risulta un obbligo in Italia. Riguarda tutto lo Store.
+
+## Decisioni prese nel piano (si possono cambiare)
+
+- **Supporto:** si parte dal Galaxy Watch 7; altri modelli e Wear OS 4–6 entrano quando superano la prova.
+- **Proprietà degli aggiornamenti:** sì, per le app nuove installate dallo Store, da Android 14.
+- **Canale:** l'orologio eredita il canale stabile o beta dell'app del telefono, con una scelta separata per app.
+- **Modello che non permette la prima conferma:** lo si dichiara non ancora supportato e si tiene la strada di prima
+  finché serve.
+
+## Decisioni di Alessio (15/12)
+
+1. **Sull'orologio: gestione + catalogo.** Lo Store sul polso mostra le app Pampa installate, gli aggiornamenti, le
+   novità e le impostazioni, e in più permette di **sfogliare il catalogo e installare app nuove dal polso**.
+   - Il catalogo arriva dal telefono come elemento del Data Layer, tenuto sull'orologio anche quando il telefono è
+     lontano.
+   - Un'installazione chiesta dal polso la consegna il telefono. Se il telefono non c'è e l'orologio è sul Wi-Fi, la
+     scarica l'orologio con lo stesso codice dell'autonomia.
+   - La conferma di Android resta sempre sul polso.
+2. **Senza telefono si aggiorna da solo.** Dopo 7 giorni senza telefono, solo se l'utente l'ha attivato,
+   l'orologio aggiorna le app già installate, in carica e su Wi-Fi che non costa.
+   - Il conteggio parte dal primo avvio o dall'ultimo contatto.
+   - Le app nuove non si installano mai da sole.
+3. **Un invio interrotto riparte da zero.** Il pezzo parziale si butta, mentre gli APK completi e verificati restano
+   sui due lati. Niente ripresa a metà nella prima versione.
+4. **Le app già installate si prendono in carico al primo aggiornamento**, con una conferma sul polso e i dati
+   intatti. Niente reinstallazioni forzate via ADB.
