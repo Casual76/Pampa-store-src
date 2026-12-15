@@ -32,6 +32,8 @@ internal sealed interface StoreDestination {
     /** F7 Mail · Dettaglio contatto da `section = people` + extra `pid` (`pampastore://account/people/pid/<pid>`). */
     data class PeopleContact(val pid: String) : StoreDestination
 
+    data object WatchSetup : StoreDestination
+
     data class App(val packageName: String, val watchPackageName: String? = null) : StoreDestination
 }
 
@@ -50,6 +52,7 @@ internal object StoreDeepLinks {
         val uri = intent.data
         if (intent.action == Intent.ACTION_VIEW && uri?.scheme == Scheme) {
             return when {
+                uri.toString() == "pampastore://watch" -> StoreDestination.WatchSetup
                 uri.encodedAuthority == "watch" -> uri.pathSegments.singleOrNull()?.let { variant ->
                     currentWatchTrust.catalogPackageName(variant)?.let { StoreDestination.App(it, variant) }
                 }
@@ -93,6 +96,7 @@ internal object StoreDeepLinks {
 
     fun uri(destination: StoreDestination): Uri = Uri.Builder().scheme(Scheme).apply {
         when (destination) {
+            StoreDestination.WatchSetup -> authority("watch")
             is StoreDestination.Tab -> authority(destination.route)
             is StoreDestination.AccountSection -> authority(AccountSections.ACCOUNT).appendPath(destination.section)
             is StoreDestination.PeopleContact -> authority(AccountSections.ACCOUNT)

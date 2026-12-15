@@ -49,6 +49,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Person
 import dev.antigravity.fluidengine.ui.fluid.icons.PriorityHigh
 import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
 import dev.antigravity.fluidengine.ui.fluid.icons.Security
+import dev.antigravity.fluidengine.ui.fluid.icons.Schedule
 import dev.antigravity.fluidengine.ui.fluid.icons.Settings
 import dev.antigravity.fluidengine.ui.fluid.icons.Sync
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
@@ -79,6 +80,7 @@ fun AccountScreen(
     onOpenAccountPage: ((String) -> Unit)? = null,
     accountMessage: String? = null,
     people: PeopleSummary? = null,
+    onWatchSetup: (() -> Unit)? = null,
 ) {
     val preferences = state.preferences
     val selectableAccents = preferences.selectableAccents()
@@ -267,6 +269,10 @@ fun AccountScreen(
                     },
                     onClick = onOpenInstallSettings,
                 )
+                if (onWatchSetup != null) {
+                    FluidListDivider()
+                    HubRow(R.string.watch_title, icon = FluidIcons.Schedule, onClick = onWatchSetup)
+                }
             }
         }
 

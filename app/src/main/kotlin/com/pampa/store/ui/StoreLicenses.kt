@@ -64,11 +64,32 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
         role = "Anteprima e acquisizione fotocamera per la scansione dei codici QR.",
     ),
     FluidLicense(
+        name = "libadb-android 3.0.0",
+        author = "Muntashir Al-Islam, Cameron Gutman",
+        licence = "GPL-3.0, BSD-3-Clause",
+        url = "https://github.com/MuntashirAkon/libadb-android/tree/3.0.0",
+        role = "Protocollo ADB per la prima installazione dello Store sull’orologio.",
+    ),
+    FluidLicense(
+        name = "SPAKE2 Android 2.2.1",
+        author = "Muntashir Al-Islam e collaboratori",
+        licence = "LGPL-3.0",
+        url = "https://github.com/Casual76/Pampa-store-src/tree/master/LICENSES/adb",
+        role = "Abbinamento con codice. Sorgenti e istruzioni per la sostituzione nel repository dello Store.",
+    ),
+    FluidLicense(
+        name = "Conscrypt 2.9.0 e BoringSSL",
+        author = "Android Open Source Project e collaboratori di BoringSSL",
+        licence = "Apache License 2.0",
+        url = "https://github.com/Casual76/Pampa-store-src/tree/master/LICENSES/adb",
+        role = "Connessione TLS 1.3 per il debug senza fili.",
+    ),
+    FluidLicense(
         name = "Bouncy Castle",
         author = "The Legion of the Bouncy Castle Inc.",
         licence = "MIT-style Bouncy Castle License",
         url = "https://www.bouncycastle.org/license.html",
-        role = "Primitive crittografiche leggere per la custodia E2E, Persone e Chat.",
+        role = "Crittografia per la custodia E2E, Persone e Chat. La versione 1.85.2 genera anche il certificato temporaneo per ADB.",
     ),
     FluidLicense(
         name = "Kotlin, kotlinx.coroutines, kotlinx.serialization",

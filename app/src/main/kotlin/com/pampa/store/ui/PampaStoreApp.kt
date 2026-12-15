@@ -33,6 +33,12 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.pampa.store.R
 import com.pampa.store.StoreDestination
+import com.pampa.store.PampaStoreApplication
+import com.pampa.store.data.CachedCatalog
+import com.pampa.store.data.Channel
+import com.pampa.store.data.enumOrDefault
+import com.pampa.store.watch.adb.Step
+import com.pampa.store.watch.adb.prepareStore
 import com.pampa.store.account.StoreAccountHost
 import com.pampa.store.account.StoreAccountState
 import dev.antigravity.fluidengine.account.host.HostSession
@@ -103,6 +109,7 @@ internal object Routes {
     val Updates = StoreDestination.Tab.Updates.route
     val Account = StoreDestination.Tab.Account.route
     const val Detail = "detail/{appId}"
+    const val WatchSetup = "watch"
     const val Transfers = "transfers"
     const val Notifications = "notifications"
     const val NotificationHealth = "notifications/health"
@@ -256,6 +263,7 @@ internal fun PampaStoreApp(
                             return@LaunchedEffect
                         }
                         when (target) {
+                            StoreDestination.WatchSetup -> navController.push(Routes.WatchSetup)
                             is StoreDestination.Tab -> navController.selectTab(target.route)
                             is StoreDestination.AccountSection -> {
                                 navController.selectTab(Routes.Account)
@@ -373,6 +381,7 @@ internal fun PampaStoreApp(
                                         onOpenNotificationSettings = viewModel::openNotificationSettings,
                                         onOpenTransfers = openTransfers,
                                         onOpenNotificationCenter = { navController.push(Routes.Notifications) },
+                                        onWatchSetup = { navController.push(Routes.WatchSetup) },
                                         onOpenNotificationHealth = { navController.push(Routes.NotificationHealth) },
                                         account = session.asAccountState(accountState),
                                         people = rememberPeopleSummary(accountHost, session is HostSession.SignedIn),
@@ -435,6 +444,29 @@ internal fun PampaStoreApp(
                                         onForceTransfer = viewModel::forceTransfer,
                                         onCancelTransfer = viewModel::cancelTransfer,
                                         onRefresh = viewModel::refreshCatalog,
+                                    )
+                                }
+                            }
+                            composable(Routes.WatchSetup) {
+                                PushedPage(shell) {
+                                    val app = context.applicationContext as PampaStoreApplication
+                                    val installer = app.watchInstaller
+                                    val setup by installer.state.collectAsStateWithLifecycle()
+                                    val candidates = if (setup.step == Step.Ready) {
+                                        installer.found.collectAsStateWithLifecycle().value
+                                    } else emptyList()
+                                    WatchInstallScreen(
+                                        setup, candidates,
+                                        onBegin = {
+                                            val catalog = CachedCatalog(state.apps.map { it.entry }, state.storeReleases)
+                                            val channel = enumOrDefault(state.preferences.storeUpdateChannel, Channel.STABLE)
+                                            installer.begin { prepareStore(app, catalog, channel) }
+                                        },
+                                        onPair = installer::pair,
+                                        onPort = installer::retryPort,
+                                        onConfirm = installer::confirm,
+                                        onCancel = installer::cancel,
+                                        onBack = { navController.popBackStack() },
                                     )
                                 }
                             }
