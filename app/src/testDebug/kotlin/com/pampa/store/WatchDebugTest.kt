@@ -89,6 +89,7 @@ class WatchDebugTest {
         assertTrue(currentWatchTrust.matches("com.pampa.store.debug", listOf(vm)))
         assertFalse(currentWatchTrust.matches("dev.pampa.pampai.debug", listOf(vm)))
         assertFalse(currentWatchTrust.matches("dev.antigravity.classevivaexpressive.debug", listOf(pc)))
+        assertTrue(currentWatchTrust.matches("dev.antigravity.classevivaexpressive.debug", listOf(vm)))
     }
 
     @Test

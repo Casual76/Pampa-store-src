@@ -9,7 +9,7 @@
   },
   {
     "packageName": "dev.antigravity.classevivaexpressive.debug",
-    "signers": []
+    "signers": ["f95bf6c3858e4730f4fe9d46a0958a4c3083d568ab67bc5c649d5336277ed1fe"]
   },
   {
     "packageName": "dev.pampa.pampai.debug",

@@ -11,6 +11,7 @@ internal val currentWatchTrust = WatchTrust.testing(
     pins = mapOf(
         "dev.pampa.fluidify.e4" to setOf(PC),
         "dev.pampa.fluidweather.debug" to setOf(VM),
+        "dev.antigravity.classevivaexpressive.debug" to setOf(VM),
         "com.pampa.store.debug" to setOf(VM),
     ),
 )
