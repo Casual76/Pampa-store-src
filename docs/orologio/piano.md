@@ -237,3 +237,28 @@ Sonnet o Haiku, revisioni a un modello diverso dall'autore.
    sui due lati. Niente ripresa a metà nella prima versione.
 4. **Le app già installate si prendono in carico al primo aggiornamento**, con una conferma sul polso e i dati
    intatti. Niente reinstallazioni forzate via ADB.
+
+## Note aperte dalle revisioni (da chiudere nelle fasi indicate)
+
+Ricontrollo O2+O3 del 2026-12-15 (Claude Opus 5.5): **APPROVATO CON NOTE**, con M1–M7 e B1–B12 chiusi.
+
+- **Prima di O4:**
+  - **N5:** il corpo dei messaggi porta sempre `PROTOCOL_VERSION`. Una v2 farebbe leggere a uno Store v1
+    anche la radice v1 come versione futura, e `HelloRequest` non dichiara l'intervallo del telefono.
+    Va scritto in `protocollo.md` e sistemato nel codice.
+  - **N1:** lo storico filtrato con `problem()` indebolisce il controllo dei conflitti.
+  - **N4:** un'icona non ammessa nasconde l'intera app dal catalogo del polso invece di togliere solo l'icona.
+  - **Rinviati dalla revisione O1** («Cosa può aspettare O4»):
+    - registro per pacchetto con `operationId`;
+    - SHA-256 calcolato durante la scrittura;
+    - sessioni orfane;
+    - `<queries>` in release;
+    - autoaggiornamento dello Store;
+    - ritmo dei tentativi silenziosi;
+    - notifiche.
+- **Prima di O5:** N3. Gli host ammessi per i redirect degli APK vanno scritti nel contratto: GitHub oggi
+  rimanda a `release-assets.githubusercontent.com`.
+- **In O4/O5:** collegare davvero M2 (catalogo locale di prova) e M4 (fiducia condivisa) a `:wear`.
+- **In O8:** eseguire sull'S25 `WatchArchiveTest` (androidTest di M6, oggi solo compilato) e coprire il ramo
+  API ≥ 28 della verifica locale (N2).
+- **N6:** `STATO.md` descrive il lotto rosso in modo impreciso. Va corretto al prossimo aggiornamento.
