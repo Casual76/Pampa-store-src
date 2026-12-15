@@ -47,6 +47,8 @@ data class AppEntry(
     val stable: VersionInfo? = null,
     val beta: VersionInfo? = null,
     val history: List<VersionInfo> = emptyList(),
+    @Serializable(with = WearInfoSerializer::class)
+    val wear: WearInfo? = null,
 )
 
 @Serializable
@@ -74,6 +76,8 @@ data class StoreReleaseChannels(
     ),
     val stable: VersionInfo? = null,
     val beta: VersionInfo? = null,
+    @Serializable(with = WearInfoSerializer::class)
+    val wear: WearInfo? = null,
 )
 
 @Serializable

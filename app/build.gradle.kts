@@ -164,6 +164,7 @@ configurations.configureEach {
 }
 
 dependencies {
+    implementation(project(":wear-protocol"))
     implementation(project(":engine-foundation"))
     implementation(project(":engine-ui"))
     implementation(project(":engine-storage"))

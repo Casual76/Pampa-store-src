@@ -126,6 +126,7 @@ class AndroidAppService(private val context: Context) {
         val verifiedSha256 = verifyApkFileMetadata(file, expectedSizeBytes, expectedSha256)
         val info = context.packageManager.archivePackageInfo(file.absolutePath)
             ?: error("Android non riesce a leggere l’APK scaricato.")
+        require(!info.isWatchApk()) { WATCH_APK_ERROR }
         if (expectedPackageName.isNotBlank()) {
             require(info.packageName == expectedPackageName) {
                 "Il pacchetto ${info.packageName} non corrisponde a $expectedPackageName."
@@ -191,6 +192,10 @@ class AppInstaller(private val context: Context) {
         }
 
         val packageInfo = context.packageManager.archivePackageInfo(file.absolutePath)
+        if (packageInfo?.isWatchApk() == true) {
+            emit(InstallEvent.Failure("watch_apk", WATCH_APK_ERROR))
+            return@flow
+        }
         if (packageInfo == null ||
             (expectedPackageName.isNotBlank() && packageInfo.packageName != expectedPackageName)
         ) {
@@ -258,13 +263,15 @@ private fun PackageManager.installedPackageInfo(packageName: String): PackageInf
         getPackageInfo(packageName, 0)
     }
 
+private const val WATCH_APK_ERROR = "Questo APK è per orologio e non si può installare sul telefono."
+
+private fun PackageInfo.isWatchApk(): Boolean =
+    reqFeatures.orEmpty().any { it.name == PackageManager.FEATURE_WATCH } ||
+        applicationInfo?.metaData?.containsKey("com.pampa.store.WEAR_APK") == true
+
 @Suppress("DEPRECATION")
 private fun PackageManager.archivePackageInfo(path: String): PackageInfo? =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(0))
-    } else {
-        getPackageArchiveInfo(path, 0)
-    }
+    getPackageArchiveInfo(path, PackageManager.GET_CONFIGURATIONS or PackageManager.GET_META_DATA)
 
 private fun PackageInfo.longVersionCodeCompat(): Long =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) longVersionCode else {
