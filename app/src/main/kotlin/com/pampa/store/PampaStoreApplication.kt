@@ -10,6 +10,9 @@ import androidx.work.Configuration
 import com.pampa.store.account.PeoplePollWorker
 import com.pampa.store.account.StoreAccountHost
 import com.pampa.store.platform.StoreNotifyChannels
+import com.pampa.store.watch.adb.LibAdbSession
+import com.pampa.store.watch.adb.WatchAdbInstaller
+import com.pampa.store.watch.adb.watchDiscovery
 import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.host.backup.AccountHostOwner
 import dev.antigravity.fluidengine.account.host.backup.StoreBackupJob
@@ -51,6 +54,9 @@ open class PampaStoreApplication :
     PampaPushHost {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val watchInstaller by lazy {
+        WatchAdbInstaller(appScope, watchDiscovery(this, appScope), ::LibAdbSession)
+    }
     private val foregroundMutex = Mutex()
     @Volatile private var foregroundRequested = false
     private val _accountHostState = MutableStateFlow<StoreAccountHost?>(null)

@@ -163,8 +163,21 @@ configurations.configureEach {
     exclude(group = "androidx.compose.material", module = "material-icons-extended")
 }
 
+// Il provider nativo è per Android, non per la JVM di Robolectric.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "org.conscrypt", module = "conscrypt-android")
+}
+
 dependencies {
     implementation(project(":wear-protocol"))
+    // Solo sul telefono. SPAKE2 2.2.1 ha i segmenti ELF a 16 KiB, bcprov è comune con engine-account.
+    implementation("com.github.MuntashirAkon:libadb-android:3.0.0") {
+        exclude(group = "com.github.MuntashirAkon.spake2-java", module = "android")
+        exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
+    }
+    implementation("com.github.MuntashirAkon.spake2-java:spake2-android:2.2.1")
+    implementation("org.conscrypt:conscrypt-android:2.9.0")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.85.2")
     implementation(project(":engine-foundation"))
     implementation(project(":engine-ui"))
     implementation(project(":engine-storage"))
