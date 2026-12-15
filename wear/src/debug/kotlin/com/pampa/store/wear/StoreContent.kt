@@ -72,6 +72,14 @@ internal fun StoreContent() {
                 ) { Text(label) }
             }
         }
+        if (pending != null) {
+            item {
+                Button(
+                    onClick = { app.enqueue { app.installer.cancel(pending.sessionId) } },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Annulla sessione") }
+            }
+        }
         item {
             Button(onClick = app::refresh, modifier = Modifier.fillMaxWidth()) { Text("Rileggi") }
         }

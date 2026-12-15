@@ -42,6 +42,19 @@ class InstallRulesTest {
         assertEquals(Phase.INTERRUPTED, restore(confirmation = false))
     }
 
+    @Test fun riavvioDaContatoriValidiOppureDaEpocaOltreLaTolleranza() {
+        val epoch = 1_700_000_000_000L
+        assertTrue(InstallRules.rebooted(0, 1, epoch, epoch))
+        assertFalse(InstallRules.rebooted(-1, 1, epoch, epoch))
+        assertFalse(InstallRules.rebooted(1, -1, epoch, epoch))
+        assertFalse(InstallRules.rebooted(1, 1, null, epoch))
+        for (sign in listOf(-1, 1)) {
+            assertFalse(InstallRules.rebooted(-1, -1, epoch, epoch + sign * 60_000))
+            assertTrue(InstallRules.rebooted(-1, -1, epoch, epoch + sign * 60_001))
+            assertTrue(InstallRules.rebooted(1, 1, epoch, epoch + sign * 60_001))
+        }
+    }
+
     @Test fun dopoIlRiavvioNonAspettiamoUnCallbackPerso() {
         assertEquals(Phase.RESUMABLE, restore(Phase.COMMITTED, rebooted = true))
         assertEquals(Phase.RESUMABLE, restore(rebooted = true))
