@@ -382,6 +382,18 @@ class WearPublisherTests(unittest.TestCase):
             archive.writestr("classes2.dex", b"Landroid/content/pm/PackageInstaller$Session;")
         self.reject("PackageInstaller")
 
+    def test_play_services_che_citano_packageinstaller_restano_ammessi(self):
+        # N1 del ricontrollo O7: play-services-wearable cita PackageInstaller e le sessioni in sola
+        # lettura senza installare nulla. Solo l'apertura di una sessione d'installazione è consegna.
+        with ZipFile(self.watch, "a") as archive:
+            archive.writestr("classes2.dex", b"Landroid/content/pm/PackageInstaller;"
+                             b"Landroid/content/pm/PackageInstaller$SessionInfo;"
+                             b"Landroid/content/pm/PackageInstaller$SessionCallback;")
+        self.plan()
+        with ZipFile(self.watch, "a") as archive:
+            archive.writestr("classes3.dex", b"Landroid/content/pm/PackageInstaller$SessionParams;")
+        self.reject("PackageInstaller")
+
     def test_indizi_di_consegna_e_proprieta_anche_a_cavallo_dei_blocchi(self):
         for marker in (b"/WatchSelfUpdateWorker;", b"/WatchInstallResultReceiver;", b"/WatchUpdateActionReceiver;",
                        b"/WatchPackageReplacedReceiver;", b"_adb-tls-pairing._tcp", b"setRequestUpdateOwnership",

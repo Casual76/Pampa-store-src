@@ -278,8 +278,11 @@ def _check_elf(archive: zipfile.ZipFile, entry: zipfile.ZipInfo) -> None:
 
 def _check_delivery_code(archive: zipfile.ZipFile) -> None:
     # Indizi diretti anche nei DEX secondari. I worker e i receiver generici sono leciti.
+    # Solo l'apertura di una sessione d'installazione è consegna: play-services-wearable cita
+    # PackageInstaller e le sessioni in sola lettura ($SessionInfo, $SessionCallback) senza installare.
     markers = (
-        b"Landroid/content/pm/PackageInstaller", b"setRequestUpdateOwnership", b"relinquishUpdateOwnership",
+        b"Landroid/content/pm/PackageInstaller$Session;", b"Landroid/content/pm/PackageInstaller$SessionParams;",
+        b"setRequestUpdateOwnership", b"relinquishUpdateOwnership",
         b"Lio/github/muntashirakon/adb/", b"_adb-tls-pairing._tcp", b"_adb-tls-connect._tcp",
         b"/WatchSelfUpdateWorker;", b"/WatchInstallResultReceiver;",
         b"/WatchPackageReplacedReceiver;", b"/WatchUpdateActionReceiver;",

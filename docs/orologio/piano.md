@@ -269,3 +269,14 @@ in `o1-test.ps1`. Restano per **O4**, nel codice di `WearPackageInstaller`:
 - **N5:** usare `bootEpoch` solo quando un contatore è `< 0`. Oggi un salto d'orologio di oltre 60 s conta come
   riavvio anche con `BOOT_COUNT` valido.
 - **N7:** `runCatching` sull'`abandonSession` di `cancel()`, poi `ABORTED` col messaggio, oppure `reconcile()`.
+
+Ricontrollo O7 del 2026-12-15 (Claude Sonnet 5.5): confronto indipendente con il publisher di `1296869` su
+590 scenari, 0 differenze impreviste per il solo telefono. N1 (alta) chiuso dall'orchestratore: il controllo
+del codice di consegna cerca solo `PackageInstaller$Session;` e `$SessionParams;`, perché
+`play-services-wearable` cita `PackageInstaller` senza installare. Test di regressione aggiunto. Restano note
+minori da chiudere **prima della prima pubblicazione reale di un APK per orologio**:
+- **N2:** vincoli dei Build Tools via MCP e messaggio senza Java su Windows, da provare sul PC;
+- **N3:** chiavi MCP sbagliate non `wear*` danno solo un avviso;
+- **N4:** nessun comando di pulizia dopo un errore fra upload e PUT;
+- **N5:** due nit.
+
