@@ -51,6 +51,7 @@ import com.pampa.store.data.StorePreferences
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.VersionInfo
 import com.pampa.store.data.sortedFor
+import com.pampa.store.data.watchFixture
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferControls
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferOverview
@@ -258,6 +259,25 @@ class StoreUiPhase2Test {
     // ---------------------------------------------------------------------------------------------
     // Dettaglio: canale a schede di vetro, tasto a goccia per ogni stato, conferma del ritorno indietro
     // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun dettaglioMostraSoloUnaBuildOrologioValida() {
+        val valid = watchFixture()
+        var entry by mutableStateOf(valid)
+        compose.setContent {
+            Harness(fontScale = 2f, rtl = true, reducedMotion = true) {
+                DetailScreen(StoreApp(entry), StorePreferences(), InstallPrerequisites(), {}, {}, {}, {}, {})
+            }
+        }
+        advance(600)
+        val label = hasText("Anche per orologio")
+        scrollIntoView(label)
+        assertTrue(count(hasText("2.1-polso")) > 0)
+        entry = valid.copy(wear = valid.wear?.copy(signers = emptyList()))
+        advance(400)
+        assertEquals(0, count(label))
+        assertEquals(0, count(hasText("2.1-polso")))
+    }
 
     @Test
     fun detailChannelTabsAndDropletForEveryState() {

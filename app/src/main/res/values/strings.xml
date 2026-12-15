@@ -114,6 +114,7 @@
     <string name="detail_available_version">Available version</string>
     <string name="detail_not_available">Not available</string>
     <string name="detail_installed_version">Installed version</string>
+    <string name="detail_watch_available">Also available for your watch</string>
     <string name="detail_not_installed">Not installed</string>
     <string name="detail_package">Android package</string>
     <string name="detail_package_missing">Not declared</string>

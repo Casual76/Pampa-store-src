@@ -17,6 +17,7 @@ dependencyResolutionManagement {
 rootProject.name = "PampaStore"
 
 include(":app")
+include(":wear-protocol")
 
 // fluid-engine (inizio)
 val engineDir = file("engine")

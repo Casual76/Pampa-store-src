@@ -1,9 +1,15 @@
 package com.pampa.store.platform
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.FeatureInfo
 import android.content.pm.PackageInfo
+import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
+import com.pampa.store.data.InstallEvent
 import java.io.File
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -55,6 +61,47 @@ class ApkIntegrityTest {
 @Config(sdk = [32])
 class ApkArchiveValidationTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    @Config(sdk = [32, 35])
+    fun rifiutaAncheUnSoloMarcatoreWearConHashCorretto() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = folder.newFile("wear.apk").apply { writeText("abc") }
+        val manager = shadowOf(context.packageManager)
+        val service = AndroidAppService(context)
+        val pkg = "dev.pampa.fluidify"
+        val feature = FeatureInfo().apply { name = "android.hardware.type.watch" }
+        val marker = ApplicationInfo().apply {
+            metaData = Bundle().apply { putBoolean("com.pampa.store.WEAR_APK", true) }
+        }
+        for (apk in listOf(
+            PackageInfo().apply { reqFeatures = arrayOf(feature) },
+            PackageInfo().apply { applicationInfo = marker },
+        )) {
+            apk.packageName = pkg
+            manager.setPackageArchiveInfo(file.absolutePath, apk)
+            val result = service.validateApk(file, pkg, expectedSha256 = sha256Hex(file))
+            assertTrue(result.exceptionOrNull()?.message?.contains("orologio") == true)
+        }
+    }
+
+    @Test
+    fun ancheInstallazioneDirettaRifiutaPrimaDiAprireLaSessione() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = folder.newFile("wear.apk").apply { writeText("abc") }
+        val manager = shadowOf(context.packageManager)
+        manager.setCanRequestPackageInstalls(true)
+        val pkg = "dev.pampa.fluidify"
+        manager.setPackageArchiveInfo(file.absolutePath, PackageInfo().apply {
+            packageName = pkg
+            applicationInfo = ApplicationInfo().apply {
+                metaData = Bundle().apply { putBoolean("com.pampa.store.WEAR_APK", false) }
+            }
+        })
+        val event = AppInstaller(context).install(file, pkg).first { it !is InstallEvent.Preparing }
+        assertTrue(event is InstallEvent.Failure && event.message.contains("orologio"))
+        assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+    }
 
     @Test
     fun validatesAndroidPackageAndVersionAfterCheckingFileMetadata() {

@@ -46,9 +46,11 @@ import com.pampa.store.data.InstallPrerequisites
 import com.pampa.store.data.StoreApp
 import com.pampa.store.data.StorePreferences
 import com.pampa.store.data.VersionInfo
+import com.pampa.store.data.WatchReleaseResult
 import com.pampa.store.data.enumOrDefault
 import com.pampa.store.data.requiresUninstallFirst
 import com.pampa.store.data.versionFor
+import com.pampa.store.data.watchRelease
 import com.pampa.store.util.formatBytes
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
@@ -160,6 +162,9 @@ fun DetailScreen(
         mutableStateOf(if (defaultChannel == Channel.BETA && app.entry.beta != null) Channel.BETA else Channel.STABLE)
     }
     val selectedVersion = app.entry.versionFor(selectedChannel)
+    val watchVersion = remember(app.entry, selectedChannel) {
+        (app.entry.watchRelease(selectedChannel) as? WatchReleaseResult.Valid)?.release?.version
+    }
     val targetInstalled = selectedVersion?.version == app.installedVersion
     val action = detailAction(app, selectedVersion)
     // La faccia di riposo: quella che il tasto riprende dopo la spunta o propone dopo un errore.
@@ -325,6 +330,14 @@ fun DetailScreen(
                         subtitle = app.installedVersion ?: stringResource(R.string.detail_not_installed),
                         tone = if (app.installedVersion != null) FluidTone.Success else FluidTone.Neutral,
                     )
+                    if (watchVersion != null) {
+                        FluidListDivider()
+                        FluidListRow(
+                            title = stringResource(R.string.detail_watch_available),
+                            subtitle = watchVersion,
+                            tone = FluidTone.Primary,
+                        )
+                    }
                     FluidListDivider()
                     FluidListRow(
                         title = stringResource(R.string.detail_package),
