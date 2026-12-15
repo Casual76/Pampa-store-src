@@ -262,3 +262,10 @@ Ricontrollo O2+O3 del 2026-12-15 (Claude Opus 5.5): **APPROVATO CON NOTE**, con 
 - **In O8:** eseguire sull'S25 `WatchArchiveTest` (androidTest di M6, oggi solo compilato) e coprire il ramo
   API ≥ 28 della verifica locale (N2).
 - **N6:** `STATO.md` descrive il lotto rosso in modo impreciso. Va corretto al prossimo aggiornamento.
+
+Ricontrollo O1 del 2026-12-15 (Claude Opus 5.5): **PRONTO CON NOTE**, con C1–C7 e W1–W4 chiusi. Lo script e il
+copione hanno avuto le correzioni N1, N2, N3, N4, N6 e N8, fatte dall'orchestratore e coperte dai test simulati
+in `o1-test.ps1`. Restano per **O4**, nel codice di `WearPackageInstaller`:
+- **N5:** usare `bootEpoch` solo quando un contatore è `< 0`. Oggi un salto d'orologio di oltre 60 s conta come
+  riavvio anche con `BOOT_COUNT` valido.
+- **N7:** `runCatching` sull'`abandonSession` di `cancel()`, poi `ABORTED` col messaggio, oppure `reconcile()`.

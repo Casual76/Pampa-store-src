@@ -35,12 +35,18 @@ function Assert-O1Address([string]$Indirizzo) {
 # Catturare il codice subito, nello stesso ambito del processo nativo.
 function Invoke-O1Native([string]$Programma, [string[]]$Argomenti, [switch]$Ultimo) {
     $PSNativeCommandUseErrorActionPreference = $false
-    $output = & $Programma @Argomenti
-    $code = $LASTEXITCODE
+    $err = [IO.Path]::GetTempFileName()
+    try {
+        $output = & $Programma @Argomenti 2> $err
+        $code = $LASTEXITCODE
+        $stderr = (Get-Content -LiteralPath $err -Raw)
+    } finally {
+        Remove-Item -LiteralPath $err -Force -ErrorAction SilentlyContinue
+    }
     if ($Ultimo) {
         Write-Host "Spegnimento ADB senza fili, exit $code. Verificare dal polso anche se cade il collegamento."
     } elseif ($code -ne 0) {
-        throw "$Programma ha restituito $code. $output"
+        throw "RIPETERE il passo se è un errore di rete, altrimenti FERMARSI (Stop-O1): $Programma $($Argomenti[0]) ha restituito $code. $output $stderr"
     }
     $output
 }
@@ -64,27 +70,63 @@ function Test-O1Apk([string]$Firmatario) {
     }
 }
 
+function Assert-O1PairAllowed {
+    # Un abbinamento fallito non lascia stato; uno stato senza seriale né prova si può rifare.
+    if (Test-Path -LiteralPath $o1Stato) {
+        $s = Get-O1State
+        if ($s.seriale -or $s.prova -or $s.chiusa) {
+            throw 'FERMARSI: prova già iniziata. Usare Connect-O1 o un altro file di stato.'
+        }
+    }
+}
+
+# Da lanciare PRIMA di chiedere il codice ad Alessio: controlla indirizzo, stato e server adb.
+function Test-O1Pair([string]$Indirizzo) {
+    Assert-O1Address $Indirizzo
+    Assert-O1PairAllowed
+    Invoke-O1Native adb @('start-server') | Out-Null
+    "Pronto per l'abbinamento con $Indirizzo. Ora chiedere il codice con request_secret."
+}
+
+# Il codice passa solo dallo stdin. adb pair esce con 0 anche quando fallisce: conta il testo.
+function Invoke-O1Pair([string]$Indirizzo, [string]$Codice) {
+    $info = [Diagnostics.ProcessStartInfo]::new((Get-Command adb -CommandType Application | Select-Object -First 1).Source)
+    $info.UseShellExecute = $false
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+    $info.ArgumentList.Add('pair')
+    $info.ArgumentList.Add($Indirizzo)
+    $proc = [Diagnostics.Process]::Start($info)
+    try {
+        $out = $proc.StandardOutput.ReadToEndAsync()
+        $err = $proc.StandardError.ReadToEndAsync()
+        $proc.StandardInput.Write($Codice + [char]10)
+        $proc.StandardInput.Close()
+        if (!$proc.WaitForExit(60000)) {
+            $proc.Kill($true)
+            throw 'RIPETERE: adb pair non ha risposto in 60 s. Controllare rete e porta di abbinamento.'
+        }
+        "$($out.Result)$($err.Result)"
+    } finally { $proc.Dispose() }
+}
+
 function Pair-O1([string]$Indirizzo, [string]$File) {
     try {
         Assert-O1Address $Indirizzo
-        if (Test-Path -LiteralPath $o1Stato) { throw 'Prova già iniziata. Usare Connect-O1 o un altro file di stato.' }
+        Assert-O1PairAllowed
         $codice = (Get-Content -LiteralPath $File -Raw).Trim()
-        if ($codice -cnotmatch '\A[0-9]{6}\z') { throw 'Codice di abbinamento non valido' }
-        $info = [Diagnostics.ProcessStartInfo]::new((Get-Command adb -CommandType Application | Select-Object -First 1).Source)
-        $info.UseShellExecute = $false
-        $info.RedirectStandardInput = $true
-        $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
-        $info.ArgumentList.Add('pair')
-        $info.ArgumentList.Add($Indirizzo)
-        $proc = [Diagnostics.Process]::Start($info)
-        try {
-            $proc.StandardInput.Write($codice + [char]10)
-            $proc.StandardInput.Close()
-            $proc.WaitForExit()
-            if ($proc.ExitCode -ne 0) { throw 'Abbinamento fallito' }
-        } finally { $proc.Dispose() }
+        if ($codice -cnotmatch '\A[0-9]{6}\z') { throw 'RIPETERE con un nuovo codice: codice di abbinamento non valido' }
+        Invoke-O1Native adb @('start-server') | Out-Null
+        $esito = [string](Invoke-O1Pair $Indirizzo $codice)
+        $codice = $null
+        Write-Host ($esito.Trim())
+        if ($esito -notmatch 'Successfully paired to' -or $esito -match '(?i)\bFailed\b') {
+            throw 'RIPETERE con un nuovo codice e la porta di abbinamento aggiornata: abbinamento fallito.'
+        }
     } finally {
-        if ($File) { Remove-Item -LiteralPath $File -Force }
+        if ($File) { Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue }
     }
     $esiti = Join-Path (Split-Path $o1Stato) (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
     [void][IO.Directory]::CreateDirectory($esiti)
@@ -113,7 +155,9 @@ function Invoke-WatchAdb($s, [string[]]$Comando) {
 
 function Get-O1Boot($s) {
     $count = [string](Invoke-WatchAdb $s @('shell', 'settings', 'get', 'global', 'boot_count'))
-    if ($count -notmatch '^\d+$') { throw 'boot_count non disponibile o non valido' }
+    if ($count -notmatch '^\d+$') {
+        throw 'boot_count non disponibile o non valido: caso 4 non dimostrabile. Annotare e passare alla pulizia (Stop-O1).'
+    }
     [int]$count
 }
 
@@ -121,7 +165,10 @@ function Connect-O1([string]$Indirizzo) {
     $s = Get-O1State
     Assert-O1Address $Indirizzo
     if (!$s.seriale -and ($s.indirizzo -or $s.prova)) { throw 'Stato incompleto. Manca il seriale salvato.' }
-    Invoke-O1Native adb @('connect', $Indirizzo)
+    $connesso = [string](Invoke-O1Native adb @('connect', $Indirizzo))
+    if ($connesso -notmatch '(?i)\b(connected to|already connected)\b' -or $connesso -match '(?i)fail|cannot|unable') {
+        throw "RIPETERE con la porta di CONNESSIONE letta ora sul Watch: $connesso"
+    }
     $s.indirizzo = $Indirizzo
     if (!$s.seriale) { $s.seriale = Get-O1Serial $Indirizzo }
     Test-WatchIdentity $s
@@ -133,7 +180,11 @@ function Connect-O1([string]$Indirizzo) {
     # Anche se manca boot_count, resta possibile pulire su questa destinazione verificata.
     $s.bootCount = $null
     Save-O1State $s
-    $s.bootCount = Get-O1Boot $s
+    try { $s.bootCount = Get-O1Boot $s }
+    catch {
+        $s.bootCount = -1
+        Write-Warning 'boot_count non disponibile: i casi 1–3 restano possibili, il caso 4 no.'
+    }
     Save-O1State $s
     "Seriale $($s.seriale), SDK $sdk, boot_count $($s.bootCount), esiti in $($s.esiti)"
     foreach ($prop in 'ro.product.model', 'ro.build.version.release', 'ro.build.fingerprint') {
@@ -256,6 +307,7 @@ function Invoke-O1Caso3([ValidateSet('Inizio', 'Consenso', 'Esito', 'Ripeti')][s
             Write-Host 'Solo diagnosi. Attesa di 60 s prima di riprovare.'
             Start-Sleep -Seconds 60
         }
+        $s.inizioEventi = @(Save-WatchCase "v2-$($Passo.ToLower())").Count
         Open-O1Store
         $s.inizioV2 = (Get-Date).ToString('o')
         Add-Content -LiteralPath (Join-Path $s.esiti 'tentativi-v2.txt') -Value "$Passo $($s.inizioV2)"
@@ -263,13 +315,23 @@ function Invoke-O1Caso3([ValidateSet('Inizio', 'Consenso', 'Esito', 'Ripeti')][s
         "Ora $($s.inizioV2). Alessio può toccare Aggiorna a v2."
         return
     }
-    $events = @(Save-WatchCase "v2-$Passo")
-    $primo = $events | Where-Object { $_.step -eq 'creazione' -and $_.targetVersion -eq 2 } | Select-Object -First 1
-    if (!$primo) { throw 'Nessuna sessione v2 nel rapporto' }
+    if ($null -eq $s.inizioEventi) { throw 'FERMARSI: eseguire prima Invoke-O1Caso3 -Passo Inizio' }
+    $events = @(Save-WatchCase "v2-$($Passo.ToLower())")
+    $primo = $events | Select-Object -Skip $s.inizioEventi | Where-Object {
+        $_.step -eq 'creazione' -and $_.targetVersion -eq 2 -and
+        $_.userActionNotRequired -eq $true -and $_.installedVersion -eq 1
+    } | Select-Object -First 1
+    if (!$primo) { throw 'FERMARSI: nessun aggiornamento v2 sopra v1 dopo Inizio. Controllare che v1 fosse installata.' }
     $sessione = @($events | Where-Object { $_.sessionId -eq $primo.sessionId })
     $sessione
-    if ($sessione | Where-Object { $_.status -eq -1 }) {
-        Write-Warning 'Il primo tentativo v2 ha ricevuto -1. Valutare SessionInfo, extra e dialogo.'
+    $consenso = @($sessione | Where-Object { $_.status -eq -1 })
+    $fine = $sessione | Where-Object { $null -ne $_.status } | Select-Object -Last 1
+    if ($consenso) {
+        Write-Warning "Aggiornamento senza consenso: NON riuscito, la sessione $($primo.sessionId) ha ricevuto -1. Valutare SessionInfo, extra e dialogo."
+    } elseif ($fine.status -eq 0 -and $fine.installedVersion -eq 2) {
+        "Aggiornamento senza consenso: RIUSCITO (sessione $($primo.sessionId), esito 0, versione 2, nessun -1)."
+    } else {
+        Write-Warning "Esito non concluso per la sessione $($primo.sessionId): ultimo stato $($fine.status). Salvare di nuovo più tardi."
     }
 }
 
@@ -292,7 +354,10 @@ function Invoke-O1Caso4(
             if ($pending.phase -ne 'CONFIRM' -or $pending.targetVersion -ne 1 -or
                 $null -eq $pending.sessionId -or $pending.bootCount -ne $boot -or
                 $pending.step -in 'tocco conferma', 'apertura conferma') {
-                throw 'Manca la v1 in CONFIRM prima del tocco'
+                throw 'RIPETERE dopo «Installa» v1, senza toccare «Conferma»: manca la v1 in CONFIRM prima del tocco'
+            }
+            if ($events | Where-Object { $_.sessionId -eq $pending.sessionId -and $_.step -in 'tocco conferma', 'apertura conferma' }) {
+                throw 'FERMARSI per il caso 4: la conferma di questa sessione è già stata toccata. Ripartire da Prepara.'
             }
             $s.prima = @{ id = $pending.sessionId; boot = $boot; eventi = $events.Count }
             $s.dopo = $null
@@ -303,7 +368,8 @@ function Invoke-O1Caso4(
             if (!$s.prima) { throw 'Manca il salvataggio prima del riavvio' }
             Connect-O1 -Indirizzo $Indirizzo
             $s = Get-O1Trial
-            if ($s.bootCount -eq $s.prima.boot) { throw 'boot_count invariato. Riavvio non dimostrato.' }
+            if ($s.bootCount -lt 0) { throw 'FERMARSI (Stop-O1): boot_count non disponibile dopo il riavvio. Riavvio non dimostrabile.' }
+            if ($s.bootCount -eq $s.prima.boot) { throw 'RIPETERE dopo un vero riavvio: boot_count invariato. Riavvio non dimostrato.' }
             $s.dopo = $s.bootCount
             Save-O1State $s
             Invoke-WatchAdb $s @('shell', 'appops', 'get', $o1Store, 'REQUEST_INSTALL_PACKAGES')

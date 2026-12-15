@@ -14,11 +14,12 @@ Android SDK 36, Platform-Tools e Build Tools recenti, con `adb` e `apksigner` ne
 Lavorare dalla radice del checkout.
 
 Impostare `$env:JAVA_TOOL_OPTIONS = '-Duser.language=it -Duser.country=IT'`. Lanciare in un solo
-lotto Gradle i task seguenti. Su un host gestito da `gradle-slots` passare la cartella e questa
-riga a `gradle_prepare`, poi eseguire il comando restituito.
+lotto Gradle i task seguenti. In PowerShell la proprietà `-P…` va **tra virgolette**, altrimenti
+PowerShell la spezza al punto. Su un host gestito da `gradle-slots` passare la cartella e la stessa
+riga di task a `gradle_prepare`, poi eseguire il comando restituito.
 
-```text
-:wear:assembleDebug :wear-probe:assembleV1Debug :wear-probe:assembleV2Debug --max-workers=2 -Pkotlin.daemon.jvmargs=-Xmx4096m
+```powershell
+.\gradlew.bat :wear:assembleDebug :wear-probe:assembleV1Debug :wear-probe:assembleV2Debug --max-workers=2 '-Pkotlin.daemon.jvmargs=-Xmx4096m'
 ```
 
 | Artefatto | Percorso dalla radice |
@@ -59,6 +60,12 @@ di avvio e riferimenti per riprendere la prova. I rapporti hanno data e ora nel 
 caricamento ad esempio `. ./docs/orologio/o1.ps1 -Stato "$HOME/Pampa-O1/seconda.json"`.
 Non cancellare lo stato prima della pulizia. Tenere rapporti, seriale e indirizzi fuori dal repository.
 
+**Messaggi d'errore.** Ogni errore dello script comincia con `RIPETERE` (ripetere solo quel passo,
+dopo aver sistemato ciò che dice) oppure con `FERMARSI` (eseguire `Stop-O1`). Un errore di `adb`
+riporta anche il suo testo. **Tempi:** `Install-O1Store` manda via Wi-Fi uno Store di prova di circa
+70 MB. Dare al comando un timeout di almeno 10 minuti. Lo stato è salvato prima dell'installazione,
+quindi la pulizia regge anche se il comando scade.
+
 **Se si interrompe un caso, eseguire subito `Stop-O1`**, anche da una shell nuova. Se c’è uno
 stallo, salvare prima `Save-WatchCase stallo`. Per sbloccare la prova Alessio può toccare
 «Annulla sessione» nello Store, anche durante «In attesa di Android». Salvare
@@ -75,11 +82,17 @@ tocchi ripetuti su «Versione software». Attivare debug ADB e debug senza fili,
 corrente e aprire «Accoppia dispositivo con codice». Le diciture possono variare.
 
 Chiedere ad Alessio l’IPv4 e la porta di **abbinamento**. Sostituire tutti gli indirizzi di esempio
-con quelli letti sul Watch. Solo Alessio vede il codice a sei cifre. Usare `request_secret` con
+con quelli letti sul Watch. **Prima di chiedere il codice** lanciare
+`Test-O1Pair -Indirizzo 192.0.2.1:37123`: controlla indirizzo, file di stato e server `adb`, così il
+codice non si spreca. Solo Alessio vede il codice a sei cifre. Usare `request_secret` con
 consegna `file` sul PC. Mai in chat, cronologia, argomenti di processo, screenshot, trascrizioni
 o verbale. Nell’esempio sostituire solo il percorso con quello temporaneo restituito.
 Lo script invia il codice ad ADB sullo standard input con un solo LF e cancella il file in
-`finally`, anche su errore. Se il codice scade, chiedere un nuovo file e la nuova porta.
+`finally`, anche su errore. `adb pair` esce con 0 anche quando fallisce: lo script considera
+riuscito l'abbinamento solo se `adb` stampa `Successfully paired to`, e altrimenti non crea lo stato.
+Un nuovo `Pair-O1` è quindi permesso finché il Watch non è stato verificato con `Connect-O1`.
+Se il codice scade o è sbagliato, chiedere un nuovo file e la nuova porta. Anche `adb connect`
+esce con 0 quando fallisce: `Connect-O1` accetta solo `connected to` o `already connected`.
 
 ```powershell
 Pair-O1 -Indirizzo 192.0.2.1:37123 -File 'C:\percorso\temporaneo'
@@ -96,7 +109,12 @@ Controllare modello e build con Alessio **prima di scrivere**. Annotare versione
 SDK e `boot_count`. Il copione richiede la feature watch e SDK ≥ 33. Fissa `ro.serialno`
 (o `ro.boot.serialno`) e ricontrolla il seriale anche prima delle scritture. Se l’identità è
 incerta, fermarsi e far spegnere il debug ad Alessio sul polso. Se il contatore non è leggibile
-la prova di riavvio non è dimostrabile.
+lo script avvisa: i casi 1–3 restano possibili, il caso 4 (riavvio) no e va annotato come
+«non dimostrabile».
+
+**Codici utili nel rapporto.** `sessionInfo.requireUserAction`: 0 non specificato, 1 richiesta,
+2 non richiesta. `packageSource`: 0 non specificato, 1 altro, 2 Store, 3 file locale, 4 file scaricato.
+`status` dell'esito: 0 riuscito, −1 serve il consenso dell'utente, 3 annullato o rifiutato.
 
 ## Preparare la prova
 
@@ -138,6 +156,9 @@ Eseguire `Invoke-O1Caso3 -Passo Inizio` con v1 presente. Toccare «Aggiorna a v2
 l’ora del tocco. Se appare «Conferma», salvare subito `Invoke-O1Caso3 -Passo Consenso`,
 poi completare con il tocco se possibile. Rilevare chi mostra eventuali dialoghi.
 Aprire la sonda e leggere la versione. Eseguire **`Invoke-O1Caso3`** e controllare la provenienza.
+Il comando valuta solo la prima sessione v2 creata **dopo** `Inizio` sopra v1 con
+`userActionNotRequired=true`. Stampa `RIUSCITO` (esito 0, versione 2, nessun −1) oppure un avviso
+`NON riuscito` con il numero della sessione.
 
 Valutare **solo il primo tentativo**. Il comando mostra tutti gli eventi del primo ID v2.
 Servono versione 2, esito positivo, nessun −1 e nessun consenso di sistema. Un −1 resta
