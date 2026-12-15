@@ -2,6 +2,7 @@ package com.pampa.store
 
 import android.content.Intent
 import android.net.Uri
+import com.pampa.store.data.currentWatchTrust
 import com.pampa.store.platform.StoreNotifications
 import dev.antigravity.fluidengine.account.AccountSections
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
@@ -31,7 +32,7 @@ internal sealed interface StoreDestination {
     /** F7 Mail · Dettaglio contatto da `section = people` + extra `pid` (`pampastore://account/people/pid/<pid>`). */
     data class PeopleContact(val pid: String) : StoreDestination
 
-    data class App(val packageName: String) : StoreDestination
+    data class App(val packageName: String, val watchPackageName: String? = null) : StoreDestination
 }
 
 /** Le sezioni dello Store che `engine-account` non nomina ancora: persone, aggiunta persona e Chat. */
@@ -49,6 +50,9 @@ internal object StoreDeepLinks {
         val uri = intent.data
         if (intent.action == Intent.ACTION_VIEW && uri?.scheme == Scheme) {
             return when {
+                uri.encodedAuthority == "watch" -> uri.pathSegments.singleOrNull()?.let { variant ->
+                    currentWatchTrust.catalogPackageName(variant)?.let { StoreDestination.App(it, variant) }
+                }
                 uri.host == AiAssistClientConfig.StoreSectionApp -> app(uri.pathSegments.singleOrNull())
                 uri.host == AccountSections.ACCOUNT && uri.pathSegments.size == 1 -> section(uri.pathSegments.single())
                 uri.host == AccountSections.ACCOUNT &&
@@ -95,7 +99,11 @@ internal object StoreDeepLinks {
                 .appendPath(SECTION_PEOPLE)
                 .appendPath(SegmentPid)
                 .appendPath(destination.pid)
-            is StoreDestination.App -> authority(AiAssistClientConfig.StoreSectionApp).appendPath(destination.packageName)
+            is StoreDestination.App -> if (destination.watchPackageName != null) {
+                authority("watch").appendPath(destination.watchPackageName)
+            } else {
+                authority(AiAssistClientConfig.StoreSectionApp).appendPath(destination.packageName)
+            }
         }
     }.build()
 
@@ -107,7 +115,7 @@ internal object StoreDeepLinks {
     private val accountAliases = setOf("more", "signin", "google", "devices", "appearance", "places", SECTION_PEOPLE, SECTION_PEOPLE_ADD, SECTION_CHAT)
 
     private fun app(packageName: String?): StoreDestination.App? =
-        packageName?.takeIf { it.length <= 255 && packagePattern.matches(it) }?.let(StoreDestination::App)
+        packageName?.takeIf { it.length <= 255 && packagePattern.matches(it) }?.let { StoreDestination.App(it) }
 
     private val packagePattern = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
     private val pidPattern = Regex("[A-Za-z0-9_\\-]+")

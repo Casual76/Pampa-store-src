@@ -73,7 +73,12 @@ class StoreSecurityHardeningTest {
         )
 
         val exportedActivities = pkg.activities.orEmpty().filter { it.exported }.associate { it.name to it.permission }
-        assertEquals(expectedDebugExportedActivities, exportedActivities)
+        val expectedActivities = when (BuildConfig.BUILD_TYPE) {
+            "debug" -> expectedDebugExportedActivities
+            "release" -> expectedReleaseExportedActivities
+            else -> error("Variante inattesa: ${BuildConfig.BUILD_TYPE}")
+        }
+        assertEquals(expectedActivities, exportedActivities)
 
         val exportedProviders = pkg.providers.orEmpty().filter { it.exported }
             .associate { it.name to Pair(it.readPermission, it.writePermission) }

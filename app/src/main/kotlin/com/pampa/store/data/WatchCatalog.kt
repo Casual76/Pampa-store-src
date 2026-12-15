@@ -1,9 +1,10 @@
 package com.pampa.store.data
 
-import com.pampa.store.BuildConfig
+import com.pampa.store.wear.protocol.WatchTrust
 import com.pampa.store.wear.protocol.MAX_APK_BYTES
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonObject
@@ -18,7 +19,8 @@ data class WearInfo(
     val stable: WearRelease? = null,
     @Serializable(with = WearReleaseSerializer::class)
     val beta: WearRelease? = null,
-    val history: List<WearRelease> = emptyList(),
+    val history: List<@Serializable(with = WearReleaseSerializer::class) WearRelease> = emptyList(),
+    @Transient internal val duplicatePackage: Boolean = false,
 )
 
 @Serializable
@@ -71,12 +73,16 @@ private object WearReleaseSerializer : KSerializer<WearRelease> by WearRelease.s
 
 sealed interface WatchReleaseResult {
     data class Valid(val release: WearRelease) : WatchReleaseResult
+    data class DisplayOnly(val release: WearRelease) : WatchReleaseResult {
+        val reason = WatchProblem.VARIANT
+    }
     data object NotPublished : WatchReleaseResult
     data class Invalid(val reason: WatchProblem) : WatchReleaseResult
 }
 
 enum class WatchProblem {
-    STRUCTURE, PACKAGE, SIGNERS, VERSION, VERSION_CODE, MIN_SDK, TARGET_SDK, TAG, ASSET, SIZE, SHA256, CONFLICT,
+    STRUCTURE, PACKAGE, REPOSITORY, DUPLICATE, SIGNERS, VARIANT, VERSION, VERSION_CODE,
+    MIN_SDK, TARGET_SDK, ABI, TAG, ASSET, SIZE, SHA256, CONFLICT,
 }
 
 enum class WatchVerdict { UNKNOWN, WATCH_AHEAD, UP_TO_DATE, UPDATE_AVAILABLE }
@@ -91,20 +97,57 @@ object WatchVersions {
     }
 }
 
-fun AppEntry.watchRelease(channel: Channel): WatchReleaseResult = wear.select(packageName, channel)
+/** Si ricalcola anche sulle vecchie cache. Il manifest non può impostare o rimuovere il rifiuto. */
+internal fun CachedCatalog.checkWatchPackages(): CachedCatalog {
+    val counts = apps.groupingBy { it.packageName }.eachCount().toMutableMap()
+    if (storeReleases.wear != null) {
+        counts[WatchTrust.STORE_PACKAGE] = counts.getOrDefault(WatchTrust.STORE_PACKAGE, 0) + 1
+    }
+    val duplicates = counts.filter { (pkg, count) ->
+        count > 1 && WatchTrust.published.catalogPackageName(pkg) != null
+    }.keys
+    if (duplicates.isEmpty()) return this
+    return copy(
+        apps = apps.map { app ->
+            if (app.packageName in duplicates) app.copy(wear = app.wear?.copy(duplicatePackage = true)) else app
+        },
+        storeReleases = if (WatchTrust.STORE_PACKAGE in duplicates) {
+            storeReleases.copy(wear = storeReleases.wear?.copy(duplicatePackage = true))
+        } else storeReleases,
+    )
+}
 
-fun StoreReleaseChannels.watchRelease(channel: Channel): WatchReleaseResult =
-    wear.select(BuildConfig.APPLICATION_ID, channel)
+fun AppEntry.watchRelease(channel: Channel, trust: WatchTrust = currentWatchTrust): WatchReleaseResult =
+    wear.publishedRelease(packageName, repository, channel, trust)
 
+fun StoreReleaseChannels.watchRelease(channel: Channel, trust: WatchTrust = currentWatchTrust): WatchReleaseResult =
+    wear.publishedRelease(WatchTrust.STORE_PACKAGE, repository, channel, trust)
+
+/** Nessuna variante locale è installabile da un manifest remoto, neppure con la firma di prova giusta. */
+private fun WearInfo?.publishedRelease(
+    expectedPackage: String,
+    repository: RepositoryRef,
+    channel: Channel,
+    trust: WatchTrust,
+): WatchReleaseResult {
+    val result = select(expectedPackage, repository, channel, WatchTrust.published)
+    return if (result is WatchReleaseResult.Valid && trust !== WatchTrust.published) {
+        WatchReleaseResult.DisplayOnly(result.release)
+    } else result
+}
+
+private val native64 = setOf("arm64-v8a", "x86_64")
+private val supportedAbis = native64 + setOf("armeabi-v7a", "x86")
 private val digest = Regex("[0-9a-fA-F]{64}")
 private val safeSegment = Regex("[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}")
 
-private fun WearRelease.problem(): WatchProblem? = when {
+internal fun WearRelease.problem(): WatchProblem? = when {
     this == WearRelease() -> WatchProblem.STRUCTURE
     version.isBlank() -> WatchProblem.VERSION
     versionCode <= 0 -> WatchProblem.VERSION_CODE
     minSdk < 33 -> WatchProblem.MIN_SDK
     targetSdk < 35 -> WatchProblem.TARGET_SDK
+    abis.isNotEmpty() && (abis.any { it !in supportedAbis } || abis.none { it in native64 }) -> WatchProblem.ABI
     !safeSegment.matches(releaseTag) || ".." in releaseTag -> WatchProblem.TAG
     !safeSegment.matches(apkAsset) || ".." in apkAsset || !apkAsset.endsWith(".apk") -> WatchProblem.ASSET
     sizeBytes !in 1..MAX_APK_BYTES -> WatchProblem.SIZE
@@ -112,15 +155,24 @@ private fun WearRelease.problem(): WatchProblem? = when {
     else -> null
 }
 
-private fun WearInfo?.select(expectedPackage: String, channel: Channel): WatchReleaseResult {
+internal fun WearInfo?.select(
+    expectedPackage: String,
+    repository: RepositoryRef,
+    channel: Channel,
+    trust: WatchTrust,
+): WatchReleaseResult {
     if (this == null) return WatchReleaseResult.NotPublished
     if (this == WearInfo()) return WatchReleaseResult.Invalid(WatchProblem.STRUCTURE)
     if (packageName.isBlank() || packageName != expectedPackage) return WatchReleaseResult.Invalid(WatchProblem.PACKAGE)
-    if (!WatchTrust.current.matches(packageName, signers)) return WatchReleaseResult.Invalid(WatchProblem.SIGNERS)
+    if (duplicatePackage) return WatchReleaseResult.Invalid(WatchProblem.DUPLICATE)
+    if (!trust.matchesRepository(packageName, repository.repoOwner, repository.repoName)) {
+        return WatchReleaseResult.Invalid(WatchProblem.REPOSITORY)
+    }
+    if (!trust.matches(packageName, signers)) return WatchReleaseResult.Invalid(WatchProblem.SIGNERS)
 
     // L'identità dei byte per uno stesso codice vale anche fra canali e nello storico.
     val seen = mutableMapOf<Long, String>()
-    for (release in sequenceOf(stable, beta).filterNotNull() + history.asSequence()) {
+    for (release in sequenceOf(stable, beta).filterNotNull() + history.asSequence().filter { it.problem() == null }) {
         if (release.versionCode <= 0 || !digest.matches(release.sha256)) continue
         val previous = seen.put(release.versionCode, release.sha256)
         if (previous != null && !previous.equals(release.sha256, ignoreCase = true)) {

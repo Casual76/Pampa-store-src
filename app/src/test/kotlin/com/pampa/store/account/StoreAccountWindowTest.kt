@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.pampa.store.ComposeHostRule
 import com.pampa.store.StoreOpenActivity
 import com.pampa.store.data.StorePreferences
 import com.pampa.store.ui.HubPage
@@ -57,7 +58,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "it-w400dp-h900dp-mdpi", application = AccountTestApplication::class)
 class StoreAccountWindowTest {
     @get:Rule val folder = TemporaryFolder()
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule(order = 0) val composeHost = ComposeHostRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
     private lateinit var scope: CoroutineScope
     private lateinit var phone: TestPhone
     private val app get() = ApplicationProvider.getApplicationContext<AccountTestApplication>()

@@ -630,4 +630,28 @@ class StorePhase1IntegrationTest {
             }
         }
     }
+
+    @Test
+    @Config(sdk = [32])
+    fun ilRifiutoPrimaDellaSessioneConservaIlCodiceWatchApk() = runBlocking<Unit> {
+        allowApkInstallation()
+        val entry = fixtureApp()
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("abc"))
+            server.start()
+            StoreEngineFixture(app, listOf(entry), server.url("/apk").toString()).use { fixture ->
+                fixture.catalogReady()
+                fixture.engine.installApp(entry.id, Channel.STABLE)
+                val file = fixture.waitForDownload(entry.id).request.file
+                shadowOf(app.packageManager).setPackageArchiveInfo(file.absolutePath, android.content.pm.PackageInfo().apply {
+                    packageName = entry.packageName
+                    reqFeatures = arrayOf(android.content.pm.FeatureInfo().apply { name = PackageManager.FEATURE_WATCH })
+                })
+                fixture.transfers.runQueue()
+                val status = fixture.waitForState(entry.id) { it is DownloadState.Error } as DownloadState.Error
+                assertEquals("watch_apk", status.code)
+                assertFalse(file.exists())
+            }
+        }
+    }
 }

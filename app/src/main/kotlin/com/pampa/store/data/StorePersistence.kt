@@ -72,7 +72,7 @@ class StorePersistence(private val context: Context) {
     suspend fun readCachedCatalog(): CachedCatalog? {
         val values = context.storeDataStore.data.first()
         val encoded = values[Keys.catalogJson] ?: return null
-        return runCatching { json.decodeFromString<CachedCatalog>(encoded) }.getOrNull()
+        return runCatching { json.decodeFromString<CachedCatalog>(encoded).checkWatchPackages() }.getOrNull()
     }
 
     suspend fun writeCachedCatalog(catalog: CachedCatalog) {

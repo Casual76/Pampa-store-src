@@ -8,6 +8,42 @@
 
 ---
 
+## Orologio · regressioni O2 e O3 del 15/12/2026
+
+Il lotto `pampa-o23-fix-rosso` (`t5ak07e4`, base `a21f2e4`) ha compilato i test e riprodotto
+16 fallimenti su 32 esecuzioni. Le due esecuzioni del controllo degli APK coprono API 32 e 35.
+
+| Suite | Test falliti prima della correzione |
+|---|---|
+| `WearCodecTest` | `riconosceLaVersioneFuturaAncheDalPercorso`, `ilSalutoDichiaraLeVersioniSupportate`, `scartaSoloLeVociConIconeNonAmmesse`, `catalogoOltre64KiBNonLancia` |
+| `WatchDebugTest` | `unaVarianteDiProvaRemotaNonSiInstalla`, `ilLinkE4RaggiungeLaVocePubblicata`, `appEStorePubblicatiSonoVisibiliSoloInAnteprima` |
+| `WatchCatalogTest` | `rifiutaUnRepositoryEstraneoAncheConFirmaGiusta`, `isolaOgniElementoDelloStoricoESalvaIConflittiValidi`, `soloAbiNoteConAlmenoUnaA64Bit`, `dueVociPerLoStessoPacchettoInvalidanoEntrambeLeSezioniWear` |
+| `WatchQueueTest` | `unaVersionePiuNuovaSostituisceSoloIlLavoroInAttesa` |
+| `ApkArchiveValidationTest` | `rifiutaAncheUnSoloMarcatoreWearConHashCorretto` |
+| `StorePhase1IntegrationTest` | `ilRifiutoPrimaDellaSessioneConservaIlCodiceWatchApk` |
+| `StoreUiPhase2Test` | `dettaglioMostraSoloUnaBuildOrologioValida` |
+
+Il lotto mirato `pampa-o23-fix-verde` (`t5asf5b3`) ha superato 40 test. La prima verifica release
+`pampa-o23-fix-release` (`t5aw253f`) ha riprodotto due dipendenze del banco di prova dal manifest debug
+in `mergedManifestRequiresTlsAndPreservesOnlyTheIntendedIpcEntrypoints` e
+`dettaglioMostraSoloUnaBuildOrologioValida`. I test controllano le attività esportate per variante
+e registrano l'activity di Compose solo in Robolectric.
+
+**Verifica finale** con `pampa-o23-fix-finale` (`t5ay6f3a`) superata. Sono passati 13 test del protocollo,
+246 debug e 242 release senza esclusioni. Entrambi gli APK compilano. La release è minificata da R8 e
+non firmata sulla VM. `lintDebug` riporta 0 errori e 42 avvisi, `lintVitalRelease` è verde.
+`compileDebugAndroidTestKotlin` è passato. La prova strumentale sull'APK di test richiede un dispositivo.
+
+- Il [contratto](docs/orologio/contratto.md) specifica anteprima e fonte di prova locale, 100 MiB
+  per APK firmato, ABI, marcatori riservati al polso, repository, icone, UUID e capacità. Il controllo
+  degli URL e dei redirect al download è pianificato in O5. ClasseViva e PampAI restano senza chiavi
+  di prova finché le app non comunicano le impronte.
+- **Controllo DEX** con `dexdump` e la mappa R8 del lotto finale. In `WatchTrust` (`md.a`) resta
+  soltanto l'impronta pubblicata. L'APK release non contiene il manifest locale, le due impronte
+  di prova o `.e4`. Nel DEX complessivo restano `.debug` e `.dev` in `AppPolicy` (`td.v`),
+  oltre a `com.pampa.store.debug` in `AccountClientConfig` (`pd.c`). Queste costanti appartengono
+  ai moduli Account dell'engine, rimasti invariati.
+
 ## Avanzamento Fasi
 
 | Fase | Descrizione | Stato | Note |

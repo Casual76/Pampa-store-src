@@ -41,6 +41,7 @@ import com.pampa.store.data.retryFailed
 import com.pampa.store.data.versionFor
 import com.pampa.store.data.withState
 import com.pampa.store.platform.AndroidAppService
+import com.pampa.store.platform.WatchApkException
 import com.pampa.store.platform.AppInstaller
 import com.pampa.store.platform.StoreNotifications
 import com.pampa.store.platform.normalizeApkSha256
@@ -815,7 +816,12 @@ class StoreEngine internal constructor(
       throw cancelled
     } catch (error: Exception) {
       runCatching { persistence.removePendingApkInstall(stateId) }
-      setInstallState(stateId, DownloadState.Error(error.message ?: "Download o installazione non riusciti."))
+      val failure = if (error is WatchApkException) {
+        DownloadState.Error(error.message.orEmpty(), WatchApkException.CODE)
+      } else {
+        DownloadState.Error(error.message ?: "Download o installazione non riusciti.")
+      }
+      setInstallState(stateId, failure)
     }
   }
 

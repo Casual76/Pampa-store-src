@@ -35,6 +35,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.pampa.store.ComposeHostRule
 import com.pampa.store.StoreDeepLinks
 import com.pampa.store.StoreDestination
 import com.pampa.store.data.AppEntry
@@ -100,8 +101,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "it-w400dp-h900dp-mdpi")
 class StoreUiPhase2Test {
-    @get:Rule
-    val compose = createComposeRule()
+    @get:Rule(order = 0) val composeHost = ComposeHostRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
 
     @Before
     fun setUp() {
@@ -264,19 +265,28 @@ class StoreUiPhase2Test {
     fun dettaglioMostraSoloUnaBuildOrologioValida() {
         val valid = watchFixture()
         var entry by mutableStateOf(valid)
+        val looks = listOf(
+            Look(fontScale = 2f, rtl = false, dark = false, reducedMotion = false),
+            Look(fontScale = 2f, rtl = true, dark = true, reducedMotion = true),
+        )
+        var look by mutableStateOf(looks.first())
         compose.setContent {
-            Harness(fontScale = 2f, rtl = true, reducedMotion = true) {
-                DetailScreen(StoreApp(entry), StorePreferences(), InstallPrerequisites(), {}, {}, {}, {}, {})
+            val preferences = StorePreferences(themeMode = if (look.dark) AppThemeMode.DARK.name else AppThemeMode.LIGHT.name)
+            Harness(preferences, fontScale = look.fontScale, rtl = look.rtl, reducedMotion = look.reducedMotion) {
+                DetailScreen(StoreApp(entry), preferences, InstallPrerequisites(), {}, {}, {}, {}, {})
             }
         }
-        advance(600)
-        val label = hasText("Anche per orologio")
-        scrollIntoView(label)
-        assertTrue(count(hasText("2.1-polso")) > 0)
+        val label = hasText("Disponibile anche per orologio")
+        for (current in looks) {
+            look = current
+            advance(600)
+            scrollIntoView(label)
+            compose.onNode(label and hasText("Versione 2.1-polso")).assertExists()
+        }
         entry = valid.copy(wear = valid.wear?.copy(signers = emptyList()))
         advance(400)
         assertEquals(0, count(label))
-        assertEquals(0, count(hasText("2.1-polso")))
+        assertEquals(0, count(hasText("Versione 2.1-polso")))
     }
 
     @Test

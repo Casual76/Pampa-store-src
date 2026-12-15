@@ -22,19 +22,44 @@ try {
   `com.pampa.store`; **tutte** le build di prova aprono `com.pampa.store.debug`.
 - Lo Store di prova riconosce un elenco chiuso di suffissi di prova, scritto nel suo codice e non nel catalogo:
   **`.debug`, `.dev`, `.e4`**. Un suffisso nuovo si chiede allo Store.
-- Lo Store di prova:
-  - riconduce `<pacchetto><suffisso>` alla voce del catalogo `<pacchetto>`;
-  - accetta i certificati di prova solo se elencati nei suoi dati di prova locali. Ogni app manda l'impronta
-    SHA-256 del certificato delle sue build di prova.
-- Lo Store release non accetta mai pacchetti con suffisso.
+- Il link `pampastore://watch/dev.pampa.fluidify.e4` apre la scheda di `dev.pampa.fluidify`. La ricerca
+  usa il nome senza suffisso. Per verificare la firma e scegliere l'APK vale sempre il nome completo.
+- Lo Store di prova **mostra** le voci pubblicate delle app e dello Store senza suffisso. Verifica le
+  impronte pubblicate. Una voce autentica è solo consultabile (`VARIANT`), una firma errata dà `SIGNERS`.
+- Sul polso lo Store di prova **installa o aggiorna solo** APK da una fonte locale di prova, con suffisso
+  ammesso e certificato di prova già autorizzato nel codice per quel pacchetto completo. Non deve mai
+  diventare installer o proprietario degli aggiornamenti di un pacchetto release. Lo stesso vale per
+  l'aggiornamento dello Store. La release QA minificata con ID di prova consente solo la consultazione.
+- Lo Store release accetta solo nomi e firme pubblicati. Nessun manifest può autorizzare una chiave nuova.
+  Ogni app comunica allo Store l'impronta SHA-256 del certificato delle proprie build di prova.
 - La pagina di download apre l'ultima release stabile dello Store. Le beta restano escluse.
 - Uno Store vecchio, che non conosce il link, apre la Home.
+
+### Dati di prova locali sul telefono
+
+La build debug contiene `app/src/debug/assets/watch-catalog.json`, un array di sezioni `wear` (§3)
+con i nomi completi di prova. Una voce senza canali è in attesa di un APK. Le impronte assenti
+restano disabilitate finché l'app non le conferma. Un file omonimo in `getExternalFilesDir(null)`
+sostituisce **tutto** l'array. Se il file è illeggibile o il pacchetto è duplicato, non si offre l'APK.
+Per provare una build si inseriscono nel manifest i dati dell'APK firmato e si copiano entrambi i file
+sul telefono. Il nome del file deve coincidere con `apkAsset`.
+
+```sh
+dir=/sdcard/Android/data/com.pampa.store.debug/files
+adb push fluidify-wear.apk "$dir/fluidify-wear.apk"
+adb push watch-catalog.json "$dir/watch-catalog.json"
+```
+
+Per ripristinare il manifest incluso basta togliere la copia esterna. Il file locale non autorizza
+download da URL né sostituisce le verifiche sui byte a destinazione.
 
 ## 2. L'APK per orologio
 
 **Deve:**
 - avere lo stesso `applicationId` e la stessa chiave di firma dell'app del telefono (le varianti `.debug` fra loro);
-- essere un APK unico, senza split. Le librerie native, se ci sono, anche a 64 bit e allineate a 16 KB;
+- essere un APK unico, senza split, da **1 byte a 100 MiB inclusi** (104.857.600 byte dopo la firma).
+  Il limite vale per manifest, offerta e trasferimento. Le librerie native, se ci sono, devono essere
+  disponibili anche a 64 bit e allineate a 16 KB.
 - dichiarare `<uses-feature android:name="android.hardware.type.watch"/>`;
 - avere `<meta-data android:name="com.pampa.store.WEAR_APK" android:value="true"/>` dentro `<application>`;
 - avere `targetSdk` ≥ 35 (serve per gli aggiornamenti senza conferma) e `minSdk` ≥ 33;
@@ -43,6 +68,11 @@ try {
 Lo schema del `versionCode` è libero. Va bene lo stesso numero del telefono (Fluidify) e va bene «telefono + 50»
 (ClasseViva, FluidWeather). Lo Store confronta i numeri delle build per orologio solo fra loro. Distingue un APK per
 orologio da uno per telefono con la feature e il meta-data, non col numero.
+
+Per precauzione il telefono rifiuta l'APK appena trova **uno solo** dei segni riservati al polso,
+anche la feature watch con `required="false"` o una chiave `com.pampa.store.WEAR_APK` o
+`com.google.android.wearable.standalone` con valore `false`. Le app Pampa devono quindi distribuire
+due APK distinti. Un APK universale con uno di questi segni viene bloccato.
 
 **Non deve:**
 - contenere codice di consegna o di aggiornamento da sé: worker, ricevitori, ADB, `PackageInstaller`;
@@ -84,7 +114,15 @@ la scrive il publisher leggendo l'APK firmato.** Le versioni vecchie dello Store
   `https://github.com/{repoOwner}/{repoName}/releases/download/{releaseTag}/{apkAsset}`.
 - **Le versioni:** «più nuovo» è il `versionCode` più alto. Il canale stabile legge solo `stable`. La beta prende il
   `versionCode` più alto fra `beta` e `stable`. Lo stesso `versionCode` con SHA-256 diversi è un errore.
-- **`abis`:** vuoto significa nessuna libreria nativa. `minSdk` e `targetSdk` sono livelli API Android.
+- **`abis`** vuoto indica che non ci sono librerie native. Altrimenti si ammettono solo `armeabi-v7a`,
+  `arm64-v8a`, `x86` e `x86_64`, con almeno una tra `arm64-v8a` e `x86_64`. Gli SDK sono livelli API Android.
+- Ogni pacchetto può comparire una volta sola. Il repository di distribuzione deve corrispondere a quello
+  registrato in `WatchTrust.published`. Per gli APK valgono HTTPS e le origini GitHub ammesse anche
+  dopo ogni redirect. Per le icone del catalogo sul polso si ammettono `github.com` e `raw.githubusercontent.com`
+  su HTTPS, senza credenziali e sulla porta standard.
+- Gli identificatori di installazione e operazione sono UUID v4 minuscoli. Le estensioni richiedono
+  una capacità comune ai due Store. Per i limiti dei messaggi e la compatibilità v1 vale il
+  [protocollo](protocollo.md).
 - **La fiducia:** i certificati ammessi per ogni pacchetto sono scritti anche nello Store (`WatchTrust`). Se
   `signers` non coincide, la release viene rifiutata. Per questo un'app per orologio in più richiede una release
   dello Store.

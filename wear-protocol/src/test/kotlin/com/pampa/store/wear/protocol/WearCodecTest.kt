@@ -19,7 +19,7 @@ class WearCodecTest {
     private val offer = Offer(watch, operation, pkg, 5_000_000_001, hash, 42, 1_800_000_000_000,
         channel = ReleaseChannel.BETA, manual = true, notes = "Novità", catalogRevision = "r12")
     private val entry = CatalogEntry("fluidify", pkg, "Fluidify", "2.3", 42, 123,
-        description = "Musica", iconUrl = "https://example.org/icona.png")
+        description = "Musica", iconUrl = "https://github.com/icona.png")
     private val installed = InventoryEntry(pkg, 41, "2.2", listOf(hash), "com.pampa.store", "com.pampa.store")
 
     @Test
@@ -49,7 +49,7 @@ class WearCodecTest {
     }
 
     private fun roundTrip(path: String, message: WearMessage): String {
-        val bytes = WearCodec.encode(message)
+        val bytes = requireNotNull(WearCodec.encode(message))
         val wire = bytes.decodeToString()
         assertTrue(wire, wire.contains(""""protocolVersion":1"""))
         assertEquals("/pampa-store/v1/$path", message.endpoint.path)
@@ -83,7 +83,7 @@ class WearCodecTest {
             assertEquals(Decoded.FutureVersion(2), read(endpoint, padded))
             assertEquals(Decoded.Unreadable, read(endpoint, padded + " "))
         }
-        val bytes = WearCodec.encode(offer)
+        val bytes = requireNotNull(WearCodec.encode(offer))
         assertEquals(Decoded.Unreadable, WearCodec.decode(Endpoint.CANCEL.path, bytes))
         assertEquals(Decoded.Unreadable, WearCodec.decode("/altro", bytes))
         val badUtf8 = bytes.copyOf().apply { this[bytes.decodeToString().indexOf("Novit")] = 0xff.toByte() }
@@ -97,8 +97,15 @@ class WearCodecTest {
         assertEquals(first, WearIds.watchInstallId(dir))
         assertNotEquals(first, WearIds.watchInstallId(folder.newFolder()))
         assertNotEquals(WearIds.newOperationId(), WearIds.newOperationId())
-        assertEquals(first, WearPaths.apkOperationId(WearPaths.apk(first)))
-        val wire = WearCodec.encode(offer).decodeToString()
+        assertEquals(first.id, WearPaths.apkOperationId(WearPaths.apk(first.id)))
+        assertEquals(false, first.regenerated)
+        dir.resolve("watch-install-id").writeText("")
+        val replacement = WearIds.watchInstallId(dir)
+        assertTrue(replacement.regenerated)
+        assertNotEquals(first.id, replacement.id)
+        assertEquals(replacement.id, WearIds.watchInstallId(dir).id)
+        roundTrip("hello", Hello(replacement.id, "1", 1, 35, listOf("arm64-v8a"), identityRegenerated = true))
+        val wire = requireNotNull(WearCodec.encode(offer)).decodeToString()
         for (bad in listOf("", " ", "..", "../$operation", "$operation/", "abc", operation + "0", "é".repeat(36))) {
             assertNull(WearPaths.apkOperationId("/pampa-store/v1/apk/$bad"))
             assertThrows(IllegalArgumentException::class.java) { WearPaths.apk(bad) }
@@ -111,7 +118,7 @@ class WearCodecTest {
     @Test
     fun noteCorteSenzaSpezzareLeEmoji() {
         val text = "a".repeat(598) + "🎶🎶"
-        val bytes = WearCodec.encode(offer.copy(notes = text))
+        val bytes = requireNotNull(WearCodec.encode(offer.copy(notes = text)))
         assertEquals(Decoded.Valid(offer.copy(notes = "a".repeat(598) + "…")), WearCodec.decode(Endpoint.OFFER.path, bytes))
     }
 
@@ -125,12 +132,81 @@ class WearCodecTest {
             Status(watch, operation, Phase.FAILED), Status(watch, operation, Phase.RECEIVING, progress = 1.5f),
             Inventory(watch, listOf(installed.copy(signers = listOf("x")))),
             Inventory(watch, listOf(installed, installed)),
-            Catalog(listOf(entry.copy(iconUrl = "file:///icona"))), Catalog(listOf(entry, entry)),
+            Catalog(listOf(entry, entry)),
             Catalog(listOf(entry.copy(description = "x".repeat(100_000)))),
         )
-        bad.forEach { assertThrows(IllegalArgumentException::class.java) { WearCodec.encode(it) } }
-        val wire = WearCodec.encode(offer).decodeToString()
+        bad.forEach { assertNull(WearCodec.encode(it)) }
+        val wire = requireNotNull(WearCodec.encode(offer)).decodeToString()
         assertEquals(Decoded.Unreadable, read(Endpoint.OFFER, wire.replace(hash, "abc")))
         assertEquals(Decoded.Unreadable, read(Endpoint.OFFER, wire.replace("5000000001", "0")))
+    }
+
+    @Test
+    fun riconosceLaVersioneFuturaAncheDalPercorso() {
+        for (suffix in listOf("hello", "nuovo", "apk/$operation")) {
+            assertEquals(Decoded.FutureVersion(23), WearCodec.decode("/pampa-store/v23/$suffix", byteArrayOf()))
+        }
+        for (v in listOf("0", "02", "-1", "x", "99999999999")) {
+            assertEquals(Decoded.Unreadable, WearCodec.decode("/pampa-store/v$v/hello", byteArrayOf()))
+        }
+    }
+
+    @Test
+    fun ilSalutoDichiaraLeVersioniSupportate() {
+        val raw = roundTrip("hello", Hello(watch, "1", 1, 35, listOf("x86")))
+        assertTrue(raw.contains(""""minProtocolVersion":1"""))
+        assertTrue(raw.contains(""""maxProtocolVersion":1"""))
+        for (invalid in listOf("0", "2", "-1")) {
+            assertEquals(Decoded.Unreadable, read(Endpoint.HELLO,
+                raw.replace("minProtocolVersion\":1", "minProtocolVersion\":$invalid")))
+        }
+        val newer = Hello(watch, "2", 2, 36, listOf("arm64-v8a"), maxProtocolVersion = 2)
+        roundTrip("hello", newer)
+        assertNull(WearCodec.encode(newer.copy(maxProtocolVersion = 0)))
+        assertEquals("hello-request", Endpoint.HELLO_REQUEST.segment)
+        assertEquals(setOf(Capabilities.CATALOG), Capabilities.negotiate(
+            listOf(Capabilities.INVENTORY, Capabilities.CATALOG),
+            listOf(Capabilities.CATALOG, Capabilities.INSTALL_REQUEST),
+        ))
+        assertTrue(Capabilities.negotiate(emptyList(), listOf(Capabilities.CATALOG)).isEmpty())
+    }
+
+    @Test
+    fun unNuovoMotivoRichiedeLaCapacitaSuEntrambiILati() {
+        val thermal = "reason-thermal"
+        val phone = HelloRequest(listOf(Capabilities.CATALOG))
+        val watchHello = Hello(watch, "2", 2, 36, listOf("arm64-v8a"), capabilities = listOf(thermal))
+        val common = Capabilities.negotiate(phone.capabilities, watchHello.capabilities)
+        assertTrue(thermal !in common)
+        val fallback = roundTrip("status", Status(watch, operation, Phase.DECLINE, Reason.UNAVAILABLE))
+        assertEquals(Decoded.Unreadable, read(Endpoint.STATUS, fallback.replace("unavailable", "thermal")))
+        assertEquals(setOf(thermal), Capabilities.negotiate(phone.capabilities + thermal, watchHello.capabilities))
+    }
+
+    @Test
+    fun catalogoOltre64KiBNonLancia() {
+        val entries = (1..64).map {
+            entry.copy(id = "app$it", packageName = "dev.app$it", description = "界".repeat(512),
+                iconUrl = "https://github.com/icona")
+        }
+        val smaller = Catalog(entries.take(32))
+        val bytes = requireNotNull(WearCodec.encode(smaller))
+        assertTrue(bytes.size <= 64 * 1024)
+        assertEquals(Decoded.Valid(smaller), WearCodec.decode(Endpoint.CATALOG.path, bytes))
+        assertNull(WearCodec.encode(Catalog(entries)))
+    }
+
+    @Test
+    fun scartaSoloLeVociConIconeNonAmmesse() {
+        val valid = entry.copy(iconUrl = "https://raw.githubusercontent.com/pampa/icona")
+        val wire = roundTrip("catalog", Catalog(listOf(valid)))
+        assertEquals(Decoded.Unreadable, read(Endpoint.CATALOG, wire.replace("raw.githubusercontent.com", "example.org")))
+        for (bad in listOf("https://example.org/i", "https://github.com/a b", "https://github.com:8000/i",
+            "https://github.com.evil.test/i", "https://user@github.com/i", "file:///icona")) {
+            val bytes = requireNotNull(WearCodec.encode(
+                Catalog(listOf(valid, entry.copy(id = "altra", packageName = "a.b", iconUrl = bad))),
+            ))
+            assertEquals(Decoded.Valid(Catalog(listOf(valid))), WearCodec.decode(Endpoint.CATALOG.path, bytes))
+        }
     }
 }
