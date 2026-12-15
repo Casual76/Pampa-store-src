@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -14,13 +15,14 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import android_apk
 import wear_manifest
-from android_apk import SkillError, inspect_apk
+from android_apk import SkillError, sha256_file
 
 DEFAULT_STORE_OWNER = "Casual76"
 DEFAULT_STORE_REPO = "Pampa-store"
@@ -32,14 +34,23 @@ PUBLISH_TOOL_INPUT_SCHEMA: dict[str, Any] = {
     "properties": {
         "channel": {"type": "string", "enum": ["stable", "beta"]},
         "dryRun": {
-            "type": "boolean",
-            "description": "Simula senza scritture remote. Senza flag: simulazione se c'è wearApk, altrimenti pubblicazione come prima.",
+            "type": ["boolean", "number", "string"],
+            "description": "Usare true per simulare. Senza flag il solo telefono pubblica e con wearApk si simula.",
         },
-        "publish": {"type": "boolean", "default": False, "description": "Abilita esplicitamente le scritture remote."},
-        "repoRoot": {"type": "string"},
+        "publish": {
+            "type": ["boolean", "number", "string"],
+            "description": "Con wearApk serve true per pubblicare. Il solo telefono pubblica anche senza flag.",
+        },
+        **{key: {"type": "string"} for key in (
+            "repoRoot", "module", "repoOwner", "repoName", "version", "appId", "appName", "packageName",
+            "description", "developer", "category", "changelogFile", "manifestPath", "storeOwner",
+            "storeRepo", "storeManifestPath", "task",
+        )},
+        "skipBuild": {"type": "boolean"},
+        "force": {"type": "boolean", "description": "Salta solo il confronto di versione del telefono."},
         "apkPath": {"type": "string", "description": "APK firmato del telefono, obbligatorio con wearApk."},
-        "wearApk": {"type": "string", "description": "APK firmato dell'orologio nella stessa release."},
-        "buildTools": {"type": "string", "description": "Cartella della versione dei Build Tools da usare."},
+        "wearApk": {"type": "string", "description": "APK firmato dell'orologio. Vuoto equivale a omesso e attiva il flusso del solo telefono."},
+        "buildTools": {"type": "string", "description": "Con wearApk, cartella build-tools/<versione> nell'SDK del server."},
         "changelog": {"type": "string"},
         "releaseOwner": {"type": "string", "description": "Release asset owner override."},
         "releaseRepo": {"type": "string", "description": "Release asset repository override."},
@@ -92,7 +103,9 @@ def build_parser() -> argparse.ArgumentParser:
     probe_parser.add_argument("--repo-owner", default="", help="Override the GitHub repository owner.")
     probe_parser.add_argument("--repo-name", default="", help="Override the GitHub repository name.")
 
-    publish_parser = subparsers.add_parser("publish", help="Prepara la release e i manifest.", allow_abbrev=False)
+    modes = ("Il solo telefono pubblica senza flag. Usare --dry-run per simulare. "
+             "Con --wear-apk si simula salvo --publish esplicito.")
+    publish_parser = subparsers.add_parser("publish", help=modes, description=modes)
     add_common_arguments(publish_parser)
     publish_parser.add_argument("--channel", choices=("stable", "beta"), required=True)
     publish_parser.add_argument("--repo-owner", default="", help="Override the GitHub repository owner.")
@@ -100,7 +113,8 @@ def build_parser() -> argparse.ArgumentParser:
     publish_parser.add_argument("--version", default="", help="Explicit app version.")
     publish_parser.add_argument("--app-id", default="", help="Stable slug used in tags and asset names.")
     publish_parser.add_argument("--app-name", default="", help="Human-facing app name for release titles.")
-    publish_parser.add_argument("--package-name", default="", help="Android package/application id.")
+    # Prima di --publish, --p era un'abbreviazione univoca di --package-name.
+    publish_parser.add_argument("--package-name", "--p", default="", help="Android package/application id.")
     publish_parser.add_argument("--description", default="", help="App description for manifest bootstrap.")
     publish_parser.add_argument("--developer", default="", help="Developer label for the app manifest.")
     publish_parser.add_argument("--category", default="", help="Category label for the app manifest.")
@@ -121,8 +135,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override the GitHub repository used only for the release tag and APK asset.",
     )
     publish_parser.add_argument("--apk-path", default="", help="Use an existing APK instead of discovering one.")
-    publish_parser.add_argument("--wear-apk", default="", help="APK firmato per orologio da affiancare a --apk-path.")
-    publish_parser.add_argument("--build-tools", default="", help="Cartella con aapt2, apksigner e zipalign.")
+    publish_parser.add_argument("--wear-apk", default="", help="APK per orologio da affiancare a --apk-path. Vuoto equivale a omesso.")
+    publish_parser.add_argument("--build-tools", default="", help="Solo con --wear-apk, cartella della versione dei Build Tools.")
     publish_parser.add_argument("--task", default="", help="Explicit Gradle release task.")
     publish_parser.add_argument("--skip-build", action="store_true", help="Skip the Gradle build step.")
     publish_parser.add_argument("--force", action="store_true", help="Salta solo il confronto di versione del telefono.")
@@ -186,14 +200,19 @@ def build_publish_namespace(params: dict[str, Any] | None) -> argparse.Namespace
     if channel not in {"stable", "beta"}:
         raise SkillError("Field 'channel' must be either 'stable' or 'beta'.")
 
-    live = source.get("publish")
-    dry = source.get("dryRun")
-    if any(value is not None and type(value) is not bool for value in (live, dry)):
-        raise SkillError("Flag incoerenti: publish e dryRun devono essere booleani.")
+    unknown = source.keys() - PUBLISH_TOOL_INPUT_SCHEMA["properties"].keys()
+    if any(key.lower().startswith("wear") for key in unknown):
+        raise SkillError("Parametro per orologio sconosciuto. Usare wearApk per indicare il percorso.")
+    if unknown:
+        warnings.warn(f"Parametri MCP ignorati: {', '.join(sorted(unknown))}", stacklevel=2)
+
+    wear_apk = coerce_string(source.get("wearApk"))
+    live = coerce_bool(source["publish"]) if source.get("publish") is not None else None
+    dry = coerce_bool(source["dryRun"]) if source.get("dryRun") is not None else None
     if live is not None and dry is not None and live == dry:
         raise SkillError("Flag incoerenti. Per pubblicare impostare publish a true e omettere dryRun.")
     dry_run = dry if dry is not None else (None if live is None else not live)
-    if coerce_string(source.get("wearApk")) and dry_run is False and live is not True:
+    if wear_apk and dry_run is False and live is not True:
         raise SkillError("Con wearApk la pubblicazione richiede publish: true esplicito.")
 
     repo_root = coerce_string(source.get("repoRoot")) or str(default_repo_root())
@@ -220,7 +239,8 @@ def build_publish_namespace(params: dict[str, Any] | None) -> argparse.Namespace
         release_owner=coerce_string(source.get("releaseOwner")),
         release_repo=coerce_string(source.get("releaseRepo")),
         apk_path=coerce_string(source.get("apkPath")),
-        wear_apk=coerce_string(source.get("wearApk")),
+        wear_apk=wear_apk,
+        from_mcp=True,
         build_tools=coerce_string(source.get("buildTools")),
         task=coerce_string(source.get("task")),
         skip_build=coerce_bool(source.get("skipBuild")),
@@ -277,14 +297,15 @@ def probe(args: argparse.Namespace) -> dict[str, Any]:
 def resolve_dry_run(args: argparse.Namespace) -> bool:
     """Senza scelta esplicita: simulazione con l'APK dell'orologio, pubblicazione per il solo telefono."""
     if args.dry_run is None:
-        return bool(getattr(args, "wear_apk", ""))
+        return bool(coerce_string(getattr(args, "wear_apk", "")))
     return bool(args.dry_run)
 
 
 def publish(args: argparse.Namespace) -> dict[str, Any]:
     args.dry_run = resolve_dry_run(args)
-    wear_path = Path(args.wear_apk).expanduser().resolve() if args.wear_apk else None
-    if wear_path and not args.apk_path:
+    wear_apk = coerce_string(getattr(args, "wear_apk", ""))
+    wear_path = Path(wear_apk).expanduser().resolve() if wear_apk else None
+    if wear_path and not args.apk_path.strip():
         raise SkillError("Con --wear-apk serve anche l'APK firmato del telefono (--apk-path / apkPath).")
     repo_root = Path(args.repo_root).resolve()
     ensure_repo_root(repo_root)
@@ -324,28 +345,35 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         ):
             raise SkillError("app.id incoerente con il manifest o con il pacchetto dello Store.")
         wear_manifest.check_repository(package_name, app_manifest["app"].get("repository"))
-    else:
-        # Per il solo telefono si può scartare una versione vecchia prima della build.
-        version = resolve_version(args, app_manifest, selected_module)
-        if not args.force:
-            ensure_version_is_newer(app_manifest, channel, version)
-
-    tools = android_apk.build_tools_dir(args.build_tools)
-    apk_path = resolve_apk_path(args, repo_root, selected_module)
-    apk_stats = inspect_apk(apk_path, tools)
-    if wear_path:
+        tools = android_apk.build_tools_dir(
+            getattr(args, "build_tools", ""), from_mcp=getattr(args, "from_mcp", False),
+        )
+        apk_path = resolve_apk_path(args, repo_root, selected_module)
+        apk_stats = android_apk.inspect_apk(apk_path, tools)
         version = apk_stats["versionName"]
         if args.version and args.version != version:
             raise SkillError(f"versionName del telefono ({version}) diverso da --version.")
-        if not args.force:
-            ensure_version_is_newer(app_manifest, channel, version)
+    else:
+        version = resolve_version(args, app_manifest, selected_module)
+    release_tag = f"{channel}-{app_id}-v{version}"
+    if wear_path and app_manifest_get(app_manifest, channel, "releaseTag") == release_tag:
+        raise SkillError(
+            f"Il manifest dell'app indica già il tag {release_tag}. Recupero dopo un'interruzione: "
+            "verificare gli SHA-256 di entrambi gli APK nella release e completare solo le modifiche "
+            "eventualmente mancanti nell'indice Store. Non ripubblicare lo stesso tag."
+        )
+    if not args.force:
+        ensure_version_is_newer(app_manifest, channel, version)
     changelog = resolve_changelog(args, version)
     description = resolve_description(args, app_manifest, app_name)
     developer = resolve_field(args.developer, app_manifest_get(app_manifest, "developer"), "Pampa")
     category = resolve_field(args.category, app_manifest_get(app_manifest, "category"), "General")
 
+    if not wear_path:
+        # Come in 1296869, risolvere anche il changelog prima dell'eventuale build.
+        apk_path = resolve_apk_path(args, repo_root, selected_module)
+        apk_stats = inspect_apk(apk_path)
     asset_name = f"{app_id}-{version}.apk"
-    release_tag = f"{channel}-{app_id}-v{version}"
     release_name = f"{app_name} {version}" if channel == "stable" else f"{app_name} Beta {version}"
 
     store_owner = args.store_owner.strip() or os.getenv("PAMPA_REPO_OWNER", "").strip() or DEFAULT_STORE_OWNER
@@ -363,6 +391,8 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
     if wear_path:
         wear_manifest.check_repository(package_name, release_repository)
         wear_manifest.check_repository(android_apk.STORE_PACKAGE, {"repoOwner": store_owner, "repoName": store_repo})
+    else:
+        protect_wear_repository((app_manifest or {}).get("app"), release_repository)
     release_target_commitish = resolve_release_target_commitish(
         source_repository=repository,
         release_repository=release_repository,
@@ -382,6 +412,9 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         token,
         allow_missing=not wear_path,
     )
+
+    if not wear_path and app_id == "pampa-store":
+        protect_wear_repository((store_manifest or {}).get("storeReleases"), release_repository)
 
     version_info = build_version_info(
         version=version,
@@ -436,10 +469,6 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         release_repo=release_repository["repoName"],
     )
 
-    checks = [
-        "Telefono: ZIP, firma verificata con apksigner, dimensione e SHA-256.",
-        "Telefono: assenti feature watch, WEAR_APK e wearable.standalone, anche se false.",
-    ]
     wear_asset = None
     if wear_path:
         if app_id == "pampa-store":
@@ -449,28 +478,35 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
             destination = updated_store_manifest["storeReleases"]
         else:
             destination = updated_app_manifest["app"]
-        wear_stats = inspect_apk(wear_path, tools, wear=True)
+        wear_stats = android_apk.inspect_apk(wear_path, tools, wear=True)
         wear_version = wear_manifest.add_release(
             destination, package_name, channel, apk_stats, wear_stats, version_info, app_id,
         )
         wear_asset = {"path": str(wear_path), "assetName": wear_version["apkAsset"], **wear_stats}
-        checks.extend([
-            "WatchTrust: pacchetto, repository e firmatari completi di entrambi gli APK.",
+        check_watch_package_unique(updated_store_manifest, app_id, package_name, token)
+        checks = [
+            "Telefono: ZIP, firma verificata con apksigner, dimensione e SHA-256.",
+            "Telefono: assenti feature watch, WEAR_APK e wearable.standalone, anche se false.",
+            "WatchTrust: pacchetto unico nel catalogo, repository e firmatari attuali di entrambi gli APK.",
             "Orologio: feature watch e WEAR_APK=true in application, APK unico senza split.",
             "Orologio: firma verificata, SHA-256, 1 byte–100 MiB, minSdk ≥ 33 e targetSdk ≥ 35.",
             "Orologio: ABI ammesse, almeno una a 64 bit e allineamento a 16 KB se ci sono librerie native.",
             "Canali e storico: versionCode crescente per il canale, un solo SHA-256 per codice.",
             "Stesso releaseTag del telefono, tag libero e nessuna sostituzione di asset.",
-        ])
+        ]
 
     if (wear_path or not args.dry_run) and version_exists(
         owner=release_repository["repoOwner"], repo=release_repository["repoName"], tag=release_tag, token=token,
     ):
-        raise SkillError(f"Il tag {release_tag} esiste già. Nessun asset verrà sostituito.")
+        if wear_path:
+            raise SkillError(f"Il tag {release_tag} esiste già. " + recovery_notes(release_repository, release_tag))
+        raise SkillError(
+            f"Release tag '{release_tag}' already exists in "
+            f"{release_repository['repoOwner']}/{release_repository['repoName']}."
+        )
 
     summary: dict[str, Any] = {
         "mode": "dry-run" if args.dry_run else "publish",
-        "checks": checks,
         "repoRoot": str(repo_root),
         "repository": repository,
         "releaseRepository": release_repository,
@@ -502,10 +538,8 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
             "assetName": asset_name,
             **apk_stats,
         },
-        "wearApk": wear_asset,
         "selectedModule": serialize_module(selected_module),
         "appManifestPreview": updated_app_manifest,
-        "storeManifestPreview": updated_store_manifest if wear_path else None,
         "storeEntryPreview": find_store_entry(updated_store_manifest, app_id),
         "storeReleasePreview": (
             deep_copy(updated_store_manifest.get("storeReleases") or {})
@@ -514,11 +548,23 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         ),
     }
 
+    if wear_path:
+        summary.update(checks=checks, wearApk=wear_asset, storeManifestPreview=updated_store_manifest)
+
     if args.dry_run:
-        dry_run_notes = [
-            "Simulazione completata senza scritture su GitHub.",
-            "La pubblicazione richiede --publish o il parametro MCP publish impostato a true.",
-        ]
+        if wear_path:
+            dry_run_notes = [
+                "Simulazione completata senza scritture su GitHub.",
+                "Per pubblicare usare --publish o il parametro MCP publish impostato a true.",
+                recovery_notes(release_repository, release_tag),
+            ]
+        else:
+            dry_run_notes = [
+                "Dry-run completed. No GitHub release or manifest update was pushed.",
+                "Review the previews, then rerun without dryRun.",
+            ]
+            if not token:
+                dry_run_notes.append("No GitHub token was available, so remote manifests were not fetched during the dry-run.")
         if not source_preflight["ready"]:
             dry_run_notes.append(
                 "Live publish preflight is not ready: " + "; ".join(source_preflight["issues"])
@@ -531,46 +577,57 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
     if wear_asset and wear_path:
         assets.append((wear_asset["assetName"], read_inspected_apk(wear_path, wear_asset)))
 
-    release_payload = create_release(
-        owner=release_repository["repoOwner"],
-        repo=release_repository["repoName"],
-        token=token,
-        tag=release_tag,
-        name=release_name,
-        body=release_body,
-        prerelease=(channel == "beta"),
-        target_commitish=release_target_commitish,
-    )
-
-    for name, payload in assets:
-        upload_asset(
-            upload_url=release_payload["upload_url"],
+    stage = "creazione della release"
+    try:
+        release_payload = create_release(
+            owner=release_repository["repoOwner"],
+            repo=release_repository["repoName"],
             token=token,
-            asset_name=name,
-            content_type="application/vnd.android.package-archive",
-            payload=payload,
+            tag=release_tag,
+            name=release_name,
+            body=release_body,
+            prerelease=(channel == "beta"),
+            target_commitish=release_target_commitish,
         )
 
-    upsert_remote_file(
-        owner=repository["repoOwner"],
-        repo=repository["repoName"],
-        manifest_path=app_manifest_path,
-        token=token,
-        content=updated_app_manifest,
-        existing_sha=app_manifest_sha,
-        create_message=f"Inizializza manifest app {app_id}",
-        update_message=f"Aggiorna manifest app {app_id}",
-    )
-    upsert_remote_file(
-        owner=store_owner,
-        repo=store_repo,
-        manifest_path=store_manifest_path,
-        token=token,
-        content=updated_store_manifest,
-        existing_sha=store_manifest_sha,
-        create_message="Inizializza indice store",
-        update_message="Aggiorna indice store",
-    )
+        for name, payload in assets:
+            stage = f"caricamento di {name}"
+            upload_asset(
+                upload_url=release_payload["upload_url"],
+                token=token,
+                asset_name=name,
+                content_type="application/vnd.android.package-archive",
+                payload=payload,
+            )
+
+        stage = "aggiornamento del manifest app"
+        upsert_remote_file(
+            owner=repository["repoOwner"],
+            repo=repository["repoName"],
+            manifest_path=app_manifest_path,
+            token=token,
+            content=updated_app_manifest,
+            existing_sha=app_manifest_sha,
+            create_message=f"Inizializza manifest app {app_id}",
+            update_message=f"Aggiorna manifest app {app_id}",
+        )
+        stage = "aggiornamento dell’indice Store"
+        upsert_remote_file(
+            owner=store_owner,
+            repo=store_repo,
+            manifest_path=store_manifest_path,
+            token=token,
+            content=updated_store_manifest,
+            existing_sha=store_manifest_sha,
+            create_message="Inizializza indice store",
+            update_message="Aggiorna indice store",
+        )
+    except (SkillError, OSError, http.client.HTTPException, KeyError) as exc:
+        if not wear_path:
+            raise
+        raise SkillError(
+            f"Release interrotta durante {stage}: {exc}. " + recovery_notes(release_repository, release_tag)
+        ) from exc
 
     summary["release"] = {
         "id": release_payload.get("id"),
@@ -583,6 +640,46 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         "App manifest and store index updated.",
     ]
     return summary
+
+
+def recovery_notes(repository: dict[str, str], tag: str) -> str:
+    repo = f"{repository['repoOwner']}/{repository['repoName']}"
+    return (
+        f"Recupero in caso di interruzione: controllare la release con gh release view {tag} --repo {repo}. "
+        "Verificare entrambi gli APK, i loro SHA-256 e i due manifest. Se manca un asset, completare "
+        "la release con il file originale. Aggiornare solo i manifest rimasti indietro dopo la verifica. "
+        "Il publisher non sostituisce asset e non riprende un tag esistente."
+    )
+
+
+def protect_wear_repository(previous: dict[str, Any] | None, repository: dict[str, str]) -> None:
+    """Il solo telefono deve conservare l'origine degli asset Wear e lasciare intatto lo storico."""
+    if not previous or previous.get("wear") is None:
+        return
+    before = previous.get("repository")
+    if not isinstance(before, dict) or any(before.get(k) != repository[k] for k in ("repoOwner", "repoName")):
+        raise SkillError("Impossibile cambiare repository con una sezione wear già pubblicata. "
+                         "Mantenere releaseOwner e releaseRepo degli APK esistenti.")
+
+
+def check_watch_package_unique(index: dict[str, Any], app_id: str, package: str, token: str | None) -> None:
+    """Come checkWatchPackages, contare anche le app del solo telefono."""
+    found = False
+    for entry in index["apps"]:
+        if entry["id"] == app_id:
+            if found:
+                raise SkillError(f"Voce duplicata nell'indice: {app_id}.")
+            found = True
+            continue
+        manifest, _ = load_app_manifest(
+            entry["repoOwner"], entry["repoName"], entry["manifestPath"], token,
+            allow_missing=False, ref=entry["ref"] or "main",
+        )
+        other = app_manifest_get(manifest, "packageName")
+        if not other:
+            raise SkillError(f"packageName mancante nel manifest di {entry['id']}.")
+        if other == package:
+            raise SkillError(f"Pacchetto duplicato nel catalogo: {package} è già in {entry['id']}.")
 
 
 def ensure_repo_root(repo_root: Path) -> None:
@@ -1150,6 +1247,63 @@ def is_unwanted_apk(path: Path) -> bool:
     return False
 
 
+def inspect_apk(apk_path: Path) -> dict[str, Any]:
+    """Solo telefono. Mantiene i controlli ZIP e META-INF di 1296869 senza dipendenze Android."""
+    validate_apk_is_valid_zip(apk_path)
+    validate_apk_is_signed(apk_path)
+
+    return {
+        "sizeBytes": apk_path.stat().st_size,
+        "sha256": sha256_file(apk_path),
+    }
+
+
+def validate_apk_is_valid_zip(apk_path: Path) -> None:
+    """Verifica l'integrità dello ZIP."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(apk_path, 'r') as zip_ref:
+            bad_file = zip_ref.testzip()
+            if bad_file is not None:
+                raise SkillError(f"APK is corrupted: bad file in archive: {bad_file}")
+    except zipfile.BadZipFile as e:
+        raise SkillError(f"APK file is not a valid ZIP archive: {e}")
+    except Exception as e:
+        raise SkillError(f"Failed to validate APK file: {e}")
+
+
+def validate_apk_is_signed(apk_path: Path) -> None:
+    """Verifica la presenza dei file della firma v1, senza verifica crittografica."""
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(apk_path, 'r') as zip_ref:
+            has_manifest = 'META-INF/MANIFEST.MF' in zip_ref.namelist()
+            has_cert = any(
+                name.startswith("META-INF/") and name.upper().endswith((".RSA", ".EC", ".DSA"))
+                for name in zip_ref.namelist()
+            )
+
+            if not has_manifest:
+                raise SkillError(
+                    "APK is not signed: missing META-INF/MANIFEST.MF. "
+                    "Build a signed release APK using 'assembleRelease' or 'bundleRelease'."
+                )
+
+            if not has_cert:
+                raise SkillError(
+                    "APK is not signed: missing signature certificate in META-INF. "
+                    "The APK must be signed with a release keystore. "
+                    "Ensure your keystore is configured in build.gradle."
+                )
+    except SkillError:
+        raise
+    except zipfile.BadZipFile:
+        raise SkillError("APK file is not a valid ZIP archive (cannot check signature)")
+    except Exception as e:
+        raise SkillError(f"Failed to validate APK signature: {e}")
+
+
 def read_inspected_apk(apk_path: Path, apk_stats: dict[str, Any]) -> bytes:
     payload = apk_path.read_bytes()
     if len(payload) != apk_stats["sizeBytes"] or hashlib.sha256(payload).hexdigest() != apk_stats["sha256"]:
@@ -1360,8 +1514,9 @@ def load_app_manifest(
     manifest_path: str,
     token: str | None,
     allow_missing: bool,
+    ref: str = "",
 ) -> tuple[dict[str, Any] | None, str | None]:
-    remote_file = get_remote_file(owner, repo, manifest_path, token, allow_missing=allow_missing)
+    remote_file = get_remote_file(owner, repo, manifest_path, token, allow_missing=allow_missing, ref=ref)
     if remote_file is None:
         return None, None
     try:

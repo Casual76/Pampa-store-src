@@ -281,7 +281,38 @@ class McpPublishSchemaTests(unittest.TestCase):
         schema = publisher.PUBLISH_TOOL_INPUT_SCHEMA
 
         self.assertFalse(schema["additionalProperties"])
-        self.assertEqual("boolean", schema["properties"]["dryRun"]["type"])
+        for flag in ("dryRun", "publish"):
+            self.assertIn("boolean", schema["properties"][flag]["type"])
+            self.assertNotIn("default", schema["properties"][flag])
+        self.assertEqual(set(schema["properties"]), {
+            "channel", "dryRun", "publish", "repoRoot", "module", "repoOwner", "repoName", "version",
+            "appId", "appName", "packageName", "description", "developer", "category", "changelog",
+            "changelogFile", "manifestPath", "storeOwner", "storeRepo", "storeManifestPath", "releaseOwner",
+            "releaseRepo", "apkPath", "wearApk", "buildTools", "task", "skipBuild", "force",
+        })
+
+    def test_errore_di_battitura_wear_non_pubblica_e_parametri_ignoti_segnalati(self):
+        with self.assertRaisesRegex(publisher.SkillError, "wearApk"):
+            publisher.build_publish_namespace({"channel": "stable", "wearAPK": "wear.apk"})
+        with self.assertWarnsRegex(UserWarning, "altro"):
+            publisher.build_publish_namespace({"channel": "stable", "altro": 1})
+
+    def test_descrizioni_cli_e_mcp_dichiarano_i_due_predefiniti(self):
+        import io
+        import json
+        import subprocess
+        from contextlib import redirect_stdout
+        request = b'{"jsonrpc":"2.0","method":"tools/list","id":1}'
+        frame = f"Content-Length: {len(request)}\r\n\r\n".encode() + request
+        response = subprocess.run([sys.executable, str(Path(publisher.__file__).with_name("server.py"))],
+                                  input=frame, capture_output=True, check=True, timeout=10)
+        tools = json.loads(response.stdout.split(b"\r\n\r\n", 1)[1])["result"]["tools"]
+        desc = next(t["description"] for t in tools if t["name"] == "publish_pampa_store_android_release")
+        self.assertRegex(desc, "telefono.*pubblica.*dryRun.*wearApk.*simula.*publish")
+        with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as status:
+            publisher.build_parser().parse_args(["publish", "--help"])
+        self.assertEqual(0, status.exception.code)
+        self.assertRegex(" ".join(out.getvalue().split()), "telefono.*pubblica.*--dry-run.*--wear-apk.*simula.*--publish")
 
     def test_publish_handler_propagates_dry_run(self) -> None:
         with patch.object(

@@ -55,7 +55,8 @@ TOOLS = [
     build_tool(
         "publish_pampa_store_android_release",
         "Prepara o pubblica una release Android",
-        "Verifica l'APK del telefono e l'eventuale APK per orologio. Simula salvo publish esplicito.",
+        "Il solo telefono pubblica senza flag. Usare dryRun: true per simulare. "
+        "Con wearApk non vuoto si simula salvo publish: true.",
         publisher.PUBLISH_TOOL_INPUT_SCHEMA,
     ),
 ]
