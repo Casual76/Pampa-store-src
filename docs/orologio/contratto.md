@@ -18,10 +18,15 @@ try {
 }
 ```
 
-- Il pacchetto dell'app va nel link così com'è, suffisso `.debug` compreso.
-- Lo Store di prova (`com.pampa.store.debug`) fa due cose:
-  - riconduce `<pacchetto>.debug` alla voce del catalogo `<pacchetto>`;
-  - lavora solo con le varianti `.debug`.
+- Il pacchetto dell'app va nel link così com'è, suffisso di prova compreso. Le build release aprono
+  `com.pampa.store`; **tutte** le build di prova aprono `com.pampa.store.debug`.
+- Lo Store di prova riconosce un elenco chiuso di suffissi di prova, scritto nel suo codice e non nel catalogo:
+  **`.debug`, `.dev`, `.e4`**. Un suffisso nuovo si chiede allo Store.
+- Lo Store di prova:
+  - riconduce `<pacchetto><suffisso>` alla voce del catalogo `<pacchetto>`;
+  - accetta i certificati di prova solo se elencati nei suoi dati di prova locali. Ogni app manda l'impronta
+    SHA-256 del certificato delle sue build di prova.
+- Lo Store release non accetta mai pacchetti con suffisso.
 - La pagina di download apre l'ultima release stabile dello Store. Le beta restano escluse.
 - Uno Store vecchio, che non conosce il link, apre la Home.
 
