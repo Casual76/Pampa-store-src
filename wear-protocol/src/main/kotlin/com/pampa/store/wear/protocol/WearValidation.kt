@@ -1,6 +1,7 @@
 package com.pampa.store.wear.protocol
 
 import java.net.URI
+import java.net.URISyntaxException
 
 const val MAX_APK_BYTES = 100L * 1024 * 1024
 internal const val MAX_NOTES = 600
@@ -16,11 +17,16 @@ private fun String.isLabel(): Boolean = length <= 128 && isNotBlank()
 
 private fun List<String>.areTokens(): Boolean = size <= 32 && all(identifier::matches)
 
-private fun String.isIconUrl(): Boolean {
+internal fun String.isIconUrl(): Boolean {
     if (isEmpty()) return true
     if (length > 2048) return false
-    val uri = URI.create(this)
-    return uri.scheme == "https" && uri.host != null && uri.userInfo == null
+    val uri = try {
+        URI(this)
+    } catch (_: URISyntaxException) {
+        return false
+    }
+    return uri.scheme == "https" && uri.host in setOf("github.com", "raw.githubusercontent.com") &&
+        uri.userInfo == null && (uri.port == -1 || uri.port == 443)
 }
 
 private fun InventoryEntry.isValid(): Boolean =
@@ -34,6 +40,7 @@ private fun CatalogEntry.isValid(): Boolean =
 
 internal fun WearMessage.isValid(): Boolean = when (this) {
     is Hello -> WearIds.isValid(watchInstallId) && versionName.isLabel() && versionCode > 0 && sdkInt > 0 &&
+        minProtocolVersion in 1..protocolVersion && maxProtocolVersion >= protocolVersion &&
         abis.isNotEmpty() && abis.areTokens() && capabilities.areTokens()
     is HelloRequest -> capabilities.areTokens()
     is Inventory -> WearIds.isValid(watchInstallId) && apps.size <= MAX_APPS &&

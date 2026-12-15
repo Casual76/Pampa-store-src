@@ -126,7 +126,7 @@ class AndroidAppService(private val context: Context) {
         val verifiedSha256 = verifyApkFileMetadata(file, expectedSizeBytes, expectedSha256)
         val info = context.packageManager.archivePackageInfo(file.absolutePath)
             ?: error("Android non riesce a leggere l’APK scaricato.")
-        require(!info.isWatchApk()) { WATCH_APK_ERROR }
+        if (info.isWatchApk()) throw WatchApkException()
         if (expectedPackageName.isNotBlank()) {
             require(info.packageName == expectedPackageName) {
                 "Il pacchetto ${info.packageName} non corrisponde a $expectedPackageName."
@@ -186,16 +186,16 @@ class AppInstaller(private val context: Context) {
             emit(InstallEvent.Failure("missing_file", "APK non trovato."))
             return@flow
         }
+        val packageInfo = context.packageManager.archivePackageInfo(file.absolutePath)
+        if (packageInfo?.isWatchApk() == true) {
+            emit(InstallEvent.Failure(WatchApkException.CODE, WATCH_APK_ERROR))
+            return@flow
+        }
         if (!context.packageManager.canRequestPackageInstalls()) {
             emit(InstallEvent.Failure("permission", "Autorizza Pampa Store a installare app e riprova."))
             return@flow
         }
 
-        val packageInfo = context.packageManager.archivePackageInfo(file.absolutePath)
-        if (packageInfo?.isWatchApk() == true) {
-            emit(InstallEvent.Failure("watch_apk", WATCH_APK_ERROR))
-            return@flow
-        }
         if (packageInfo == null ||
             (expectedPackageName.isNotBlank() && packageInfo.packageName != expectedPackageName)
         ) {
@@ -265,13 +265,24 @@ private fun PackageManager.installedPackageInfo(packageName: String): PackageInf
 
 private const val WATCH_APK_ERROR = "Questo APK è per orologio e non si può installare sul telefono."
 
+internal class WatchApkException : IllegalArgumentException(WATCH_APK_ERROR) {
+    companion object {
+        const val CODE = "watch_apk"
+    }
+}
+
 private fun PackageInfo.isWatchApk(): Boolean =
     reqFeatures.orEmpty().any { it.name == PackageManager.FEATURE_WATCH } ||
-        applicationInfo?.metaData?.containsKey("com.pampa.store.WEAR_APK") == true
+        applicationInfo?.metaData?.let {
+            it.containsKey("com.pampa.store.WEAR_APK") || it.containsKey("com.google.android.wearable.standalone")
+        } == true
 
 @Suppress("DEPRECATION")
-private fun PackageManager.archivePackageInfo(path: String): PackageInfo? =
-    getPackageArchiveInfo(path, PackageManager.GET_CONFIGURATIONS or PackageManager.GET_META_DATA)
+internal fun PackageManager.archivePackageInfo(
+    path: String,
+    extraFlags: Int = 0,
+    read: (String, Int) -> PackageInfo? = this::getPackageArchiveInfo,
+): PackageInfo? = read(path, PackageManager.GET_CONFIGURATIONS or PackageManager.GET_META_DATA or extraFlags)
 
 private fun PackageInfo.longVersionCodeCompat(): Long =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) longVersionCode else {

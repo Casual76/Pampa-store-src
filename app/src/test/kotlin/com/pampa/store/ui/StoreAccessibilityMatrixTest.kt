@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.pampa.store.ComposeHostRule
 import com.pampa.store.R
 import com.pampa.store.account.AccountTestApplication
 import com.pampa.store.account.Friend
@@ -110,7 +111,8 @@ import dev.antigravity.fluidengine.ui.R as FluidR
 @Config(sdk = [35], qualifiers = "it-rIT-w360dp-h800dp-mdpi", application = AccountTestApplication::class)
 class StoreAccessibilityMatrixTest {
     @get:Rule val folder = TemporaryFolder()
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule(order = 0) val composeHost = ComposeHostRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val transfers = MutableStateFlow(FluidTransferOverview())

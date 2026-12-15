@@ -113,7 +113,7 @@
     <string name="detail_available_version">Versione disponibile</string>
     <string name="detail_not_available">Non disponibile</string>
     <string name="detail_installed_version">Versione installata</string>
-    <string name="detail_watch_available">Anche per orologio</string>
+    <string name="detail_watch_available">Disponibile anche per orologio</string>
     <string name="detail_not_installed">Non installata</string>
     <string name="detail_package">Pacchetto Android</string>
     <string name="detail_package_missing">Non dichiarato</string>

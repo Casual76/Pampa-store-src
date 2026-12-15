@@ -19,15 +19,19 @@ object WearCodec {
     }
 
     /** Rifiuta anche in uscita dati che il destinatario non potrebbe usare. */
-    fun encode(message: WearMessage): ByteArray {
-        val outgoing = if (message is Offer) message.copy(notes = shortNotes(message.notes)) else message
-        require(outgoing.isValid()) { "Messaggio Wear non valido" }
+    fun encode(message: WearMessage): ByteArray? {
+        val outgoing = when (message) {
+            is Offer -> message.copy(notes = shortNotes(message.notes))
+            is Catalog -> message.copy(apps = message.apps.filter { it.iconUrl.isIconUrl() })
+            else -> message
+        }
+        if (!outgoing.isValid()) return null
         val bytes = json.encodeToString(WearMessage.serializer(), outgoing).encodeToByteArray()
-        require(bytes.size <= outgoing.endpoint.maxBytes) { "Messaggio Wear troppo grande" }
-        return bytes
+        return bytes.takeIf { it.size <= outgoing.endpoint.maxBytes }
     }
 
     fun decode(path: String, bytes: ByteArray): Decoded {
+        WearPaths.futureVersion(path)?.let { return Decoded.FutureVersion(it) }
         val endpoint = Endpoint.entries.firstOrNull { it.path == path } ?: return Decoded.Unreadable
         if (bytes.size !in 1..endpoint.maxBytes) return Decoded.Unreadable
         return try {

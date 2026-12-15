@@ -163,7 +163,11 @@ fun DetailScreen(
     }
     val selectedVersion = app.entry.versionFor(selectedChannel)
     val watchVersion = remember(app.entry, selectedChannel) {
-        (app.entry.watchRelease(selectedChannel) as? WatchReleaseResult.Valid)?.release?.version
+        when (val result = app.entry.watchRelease(selectedChannel)) {
+            is WatchReleaseResult.Valid -> result.release.version
+            is WatchReleaseResult.DisplayOnly -> result.release.version
+            else -> null
+        }
     }
     val targetInstalled = selectedVersion?.version == app.installedVersion
     val action = detailAction(app, selectedVersion)
@@ -334,7 +338,7 @@ fun DetailScreen(
                         FluidListDivider()
                         FluidListRow(
                             title = stringResource(R.string.detail_watch_available),
-                            subtitle = watchVersion,
+                            subtitle = stringResource(R.string.version_title, watchVersion),
                             tone = FluidTone.Primary,
                         )
                     }

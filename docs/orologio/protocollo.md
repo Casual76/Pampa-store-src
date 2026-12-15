@@ -1,12 +1,12 @@
 # Pampa Store · Protocollo per orologio v1
 
 Il modulo JVM `:wear-protocol` definisce i messaggi per le due app Store. La capability del Data Layer
-è `pampa_store_wear`. Tutti i percorsi partono da `/pampa-store/v1/`.
+è `pampa_store_wear`. La v1 usa la radice `/pampa-store/v1/`.
 
 | Percorso | Verso | Limite | Contenuto |
 |---|---|---:|---|
 | `hello-request` | telefono → polso | 1 KiB | Chiede un saluto e dichiara le capacità del telefono |
-| `hello` | polso → telefono | 4 KiB | ID installazione, versione dello Store, SDK, ABI, permesso di installazione, aggiornamenti automatici e capacità |
+| `hello` | polso → telefono | 4 KiB | ID installazione, intervallo di versioni del protocollo, versione dello Store, SDK, ABI, permesso di installazione, aggiornamenti automatici e capacità |
 | `inventory` | polso → telefono | 32 KiB | Solo app Pampa, con pacchetto, codice e nome versione, impronte, installer e proprietario degli aggiornamenti se noti |
 | `catalog` | telefono → polso | 64 KiB | DataItem persistente con revisione, ID, pacchetto, nome, descrizione breve, versione, dimensione e URL HTTPS dell’icona |
 | `install-request` | polso → telefono | 2 KiB | Richiesta manuale per ID app, canale e revisione del catalogo |
@@ -17,17 +17,41 @@ Il modulo JVM `:wear-protocol` definisce i messaggi per le due app Store. La cap
 
 ## Lettura e compatibilità
 
-`WearCodec.encode` genera JSON UTF-8. Ad esempio il saluto si richiede con
-`{"type":"hello-request","protocolVersion":1,"capabilities":[]}`. Il tipo deve coincidere con il percorso.
+La radice **`/pampa-store/v1/` resta valida per sempre** per `hello-request` e `hello` e almeno per
+`offer`, `status`, `cancel` e `apk/<operationId>` quando si aggiorna lo Store stesso. Il telefono conserva
+gli encoder v1 per poter aggiornare uno Store vecchio senza passare di nuovo da ADB. Il listener usa
+il prefisso `/pampa-store/` per poter riconoscere anche le versioni future.
+
+Il primo scambio avviene in v1. Il saluto `Hello` dichiara `minProtocolVersion` e `maxProtocolVersion`
+inclusi. Se assenti valgono entrambi 1. L'intervallo deve comprendere la versione del messaggio.
+Per le altre operazioni si usa la versione comune più alta. Una radice `/pampa-store/vN/` con N > 1
+dà `FutureVersion(N)` in questo decoder prima di leggere il corpo. Sui percorsi v1 vale il controllo
+di `protocolVersion` nel corpo. Il tipo deve coincidere con il percorso.
+
+`WearCodec.encode` genera JSON UTF-8 o restituisce `null` per dati incoerenti o troppi byte. Il limite
+del catalogo è **64 KiB dopo la codifica**, anche con meno di 64 voci. Il telefono omette solo le voci
+con URL icona non valido. Sono ammessi un URL vuoto o HTTPS sulla porta standard verso `github.com`
+e `raw.githubusercontent.com` senza credenziali. Il ricevente ricontrolla questi vincoli e deve
+applicarli anche ai redirect. Il catalogo serve solo alla consultazione.
+
+Il saluto si richiede con `{"type":"hello-request","protocolVersion":1,"capabilities":[]}`.
 `WearCodec.decode(path, bytes)` controlla il limite prima della lettura e restituisce `Valid`, `Unreadable`
-oppure `FutureVersion`. I campi aggiuntivi si ignorano. Le estensioni facoltative si usano solo se presenti
-nelle capacità di entrambi i saluti. Il catalogo serve alla consultazione. Non autorizza un APK.
+oppure `FutureVersion`. I campi aggiuntivi si ignorano. Le estensioni si usano solo se presenti
+nell'intersezione calcolata da `Capabilities.negotiate` sui due saluti. Le capacità v1 sono `inventory`,
+`catalog` e `install-request`. Anche **ogni nuovo valore di enum** (`phase`, `reason`, `channel`)
+richiede una capacità specifica negoziata prima dell'invio. Senza di essa si invia un valore v1
+compatibile oppure si rinuncia all'estensione. Un enum sconosciuto resta illeggibile.
 
 ## Identità e consegna
 
-Gli ID sono UUID v4 minuscoli. Sul polso si ottiene `watchInstallId` con `WearIds.watchInstallId(noBackupFilesDir)`
-e si associa al nodo corrente. Ogni operazione porta questo ID e un nuovo `operationId` generato dal lato che
-la inizia. La risposta a `install-request` riusa entrambi. Il destinatario verifica nodo, identità, scadenza e
+Gli ID sono UUID v4 minuscoli. Sul polso `WearIds.watchInstallId(noBackupFilesDir)` restituisce
+`id` e `regenerated`. La scrittura sincronizza il file prima della sostituzione atomica. Se il file era
+corrotto, si segnala la rigenerazione nel saluto (`identityRegenerated`). Il telefono chiede conferma
+prima di associare il nuovo ID al nodo, anche quando il nodo già noto presenta un ID diverso senza
+questo segnale. Non si trasferiscono automaticamente operazioni tra identità.
+
+Ogni operazione porta questo ID e un nuovo `operationId` generato dal lato che la inizia.
+La risposta a `install-request` riusa entrambi. Il destinatario verifica nodo, identità, scadenza e
 release prima di accettare. Il canale si collega solo all’offerta accettata, sullo stesso nodo.
 
 Una sola operazione alla volta per orologio. Le fasi sono `accept`, `decline`, `receiving`, `verifying`,
@@ -35,3 +59,13 @@ Una sola operazione alla volta per orologio. Le fasi sono `accept`, `decline`, `
 (`Reason`). Solo `network` e `stalled` ammettono un nuovo tentativo automatico. Un trasferimento interrotto
 riparte da zero. Si conserva solo l’APK completo e verificato. `cancel` è una richiesta, l’esito arriva con
 `status`. Dopo il commit prevale lo stato osservato su Android.
+
+## Fiducia condivisa
+
+`WatchTrust` vive in `:wear-protocol` perché sia il telefono sia il polso dipendono da questo modulo
+Kotlin puro. La tabella pubblicata rimane unica e non introduce dipendenze Android. Il telefono controlla
+il repository con `WatchTrust.published.matchesRepository`. Sul polso si usa `matches(packageName, signers)`
+sui firmatari **letti dai byte della sessione**. In release si usa `WatchTrust.published`. Per una build
+di prova ciascuna app inietta soltanto dal proprio `src/debug` i suffissi e le impronte locali con
+`WatchTrust.testing`. La verifica usa il pacchetto completo. `catalogPackageName` serve alla ricerca
+della scheda. Nessuna chiave ricevuta dal catalogo o dal telefono può ampliare la tabella.

@@ -5,6 +5,14 @@ import kotlinx.serialization.Serializable
 
 const val PROTOCOL_VERSION = 1
 
+object Capabilities {
+    const val INVENTORY = "inventory"
+    const val CATALOG = "catalog"
+    const val INSTALL_REQUEST = "install-request"
+
+    fun negotiate(local: Collection<String>, remote: Collection<String>): Set<String> = local.intersect(remote.toSet())
+}
+
 @Serializable
 sealed class WearMessage {
     val protocolVersion: Int = PROTOCOL_VERSION
@@ -21,6 +29,9 @@ data class Hello(
     val canRequestPackageInstalls: Boolean = false,
     val autoUpdate: Boolean = false,
     val capabilities: List<String> = emptyList(),
+    val minProtocolVersion: Int = 1,
+    val maxProtocolVersion: Int = PROTOCOL_VERSION,
+    val identityRegenerated: Boolean = false,
 ) : WearMessage()
 
 @Serializable

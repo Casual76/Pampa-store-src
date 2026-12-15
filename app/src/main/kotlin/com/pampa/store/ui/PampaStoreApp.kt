@@ -41,6 +41,7 @@ import dev.antigravity.fluidengine.security.FluidAppLockHost
 import com.pampa.store.data.StoreEvent
 import com.pampa.store.data.StoreEventTone
 import com.pampa.store.data.StoreUiState
+import com.pampa.store.data.currentWatchTrust
 import com.pampa.store.viewmodel.StoreViewModel
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferControls
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferOverview
@@ -174,11 +175,19 @@ internal fun storeTabItems(pendingUpdates: Int): List<FluidTabItem> {
 /** Gli aggiornamenti in attesa, il segno sulla scheda: le app più lo Store stesso. */
 internal val StoreUiState.pendingUpdates: Int get() = updateCount + if (storeUpdate != null) 1 else 0
 
-internal suspend fun Flow<StoreUiState>.awaitCatalogAppId(packageName: String): String? {
+internal suspend fun Flow<StoreUiState>.awaitCatalogAppId(
+    packageName: String,
+    watchPackageName: String? = null,
+): String? {
     val state = first { state ->
         state.apps.any { it.entry.packageName == packageName } || (!state.isLoading && !state.isRefreshing)
     }
-    return state.apps.firstOrNull { it.entry.packageName == packageName }?.entry?.id
+    if (watchPackageName == null) return state.apps.firstOrNull { it.entry.packageName == packageName }?.entry?.id
+    val entry = state.apps.singleOrNull { it.entry.packageName == packageName }?.entry ?: return null
+    val repository = entry.repository
+    return entry.id.takeIf {
+        currentWatchTrust.matchesRepository(watchPackageName, repository.repoOwner, repository.repoName)
+    }
 }
 
 /**
@@ -262,7 +271,7 @@ internal fun PampaStoreApp(
                                 }
                             }
                             is StoreDestination.App -> {
-                                val appId = viewModel.uiState.awaitCatalogAppId(target.packageName)
+                                val appId = viewModel.uiState.awaitCatalogAppId(target.packageName, target.watchPackageName)
                                 navController.selectTab(Routes.Catalog)
                                 if (appId != null) navController.push(Routes.detail(appId))
                             }

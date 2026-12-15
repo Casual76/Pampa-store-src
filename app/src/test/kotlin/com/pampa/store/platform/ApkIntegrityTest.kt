@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.FeatureInfo
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import com.pampa.store.data.InstallEvent
@@ -63,6 +64,22 @@ class ApkArchiveValidationTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    @Config(sdk = [26, 32, 35])
+    fun laLetturaChiedeAdAndroidFeatureEMetadati() {
+        val pm = ApplicationProvider.getApplicationContext<Context>().packageManager
+        var flags = 0
+        val expected = PackageInfo()
+        val actual = pm.archivePackageInfo("esempio.apk") { path, requested ->
+            assertEquals("esempio.apk", path)
+            flags = requested
+            expected
+        }
+        assertEquals(expected, actual)
+        assertTrue(flags and PackageManager.GET_META_DATA != 0)
+        assertTrue(flags and PackageManager.GET_CONFIGURATIONS != 0)
+    }
+
+    @Test
     @Config(sdk = [32, 35])
     fun rifiutaAncheUnSoloMarcatoreWearConHashCorretto() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -70,13 +87,18 @@ class ApkArchiveValidationTest {
         val manager = shadowOf(context.packageManager)
         val service = AndroidAppService(context)
         val pkg = "dev.pampa.fluidify"
-        val feature = FeatureInfo().apply { name = "android.hardware.type.watch" }
+        val feature = FeatureInfo().apply { name = PackageManager.FEATURE_WATCH; flags = 0 }
         val marker = ApplicationInfo().apply {
             metaData = Bundle().apply { putBoolean("com.pampa.store.WEAR_APK", true) }
         }
         for (apk in listOf(
             PackageInfo().apply { reqFeatures = arrayOf(feature) },
             PackageInfo().apply { applicationInfo = marker },
+            PackageInfo().apply {
+                applicationInfo = ApplicationInfo().apply {
+                    metaData = Bundle().apply { putBoolean("com.google.android.wearable.standalone", false) }
+                }
+            },
         )) {
             apk.packageName = pkg
             manager.setPackageArchiveInfo(file.absolutePath, apk)
@@ -99,7 +121,7 @@ class ApkArchiveValidationTest {
             }
         })
         val event = AppInstaller(context).install(file, pkg).first { it !is InstallEvent.Preparing }
-        assertTrue(event is InstallEvent.Failure && event.message.contains("orologio"))
+        assertTrue(event is InstallEvent.Failure && event.code == "watch_apk" && event.message.contains("orologio"))
         assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
     }
 

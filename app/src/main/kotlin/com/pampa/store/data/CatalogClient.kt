@@ -44,7 +44,9 @@ class CatalogClient(
             ?.let { it as? JsonObject }
             ?.containsKey("repoOwner") == true || root.containsKey("storeReleases")
 
-        return if (isIndex) fetchIndexedCatalog(root) else fetchLegacyCatalog(rootText)
+        val result = if (isIndex) fetchIndexedCatalog(root) else fetchLegacyCatalog(rootText)
+        val checked = CachedCatalog(result.apps, result.storeReleases).checkWatchPackages()
+        return result.copy(apps = checked.apps, storeReleases = checked.storeReleases)
     }
 
     private suspend fun fetchIndexedCatalog(root: JsonObject): CatalogFetchResult = coroutineScope {
