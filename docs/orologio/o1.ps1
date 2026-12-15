@@ -1,27 +1,64 @@
-#requires -Version 7.0
-# Caricare con . ./docs/orologio/o1.ps1 in ogni processo del runner.
-param([string]$Stato = (Join-Path $HOME 'Pampa-O1/o1-stato.json'))
+﻿#requires -Version 5.1
+# Caricare con . .\o1.ps1 in ogni processo, anche dalla sola cartella di consegna.
+param(
+    [string]$Stato = (Join-Path $HOME 'Pampa-O1/o1-stato.json'),
+    [string]$Adb = 'C:\Users\casua\AppData\Local\Android\Sdk\platform-tools\adb.exe',
+    [string]$Java = 'java',
+    [string]$ApksignerJar = 'C:\Users\casua\AppData\Local\Android\Sdk\build-tools\37.0.0\lib\apksigner.jar',
+    [string]$ApkDir = $PSScriptRoot
+)
 
 $ErrorActionPreference = 'Stop'
 $script:o1Stato = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Stato)
-$script:o1Root = (Resolve-Path "$PSScriptRoot/../..").Path
+$script:o1Adb = $Adb
+$script:o1Java = $Java
+$script:o1Jar = $ApksignerJar
 $script:o1Store = 'com.pampa.store.debug'
 $script:o1Sonda = 'com.pampa.store.wearprobe'
 $script:o1Dir = "/sdcard/Android/data/$o1Store/files/prova"
 $script:o1Apk = @(
-    "$o1Root/wear/build/outputs/apk/debug/wear-debug.apk"
-    "$o1Root/wear-probe/build/outputs/apk/v1/debug/wear-probe-v1-debug.apk"
-    "$o1Root/wear-probe/build/outputs/apk/v2/debug/wear-probe-v2-debug.apk"
+    Join-Path $ApkDir 'wear-debug.apk'
+    Join-Path $ApkDir 'wear-probe-v1-debug.apk'
+    Join-Path $ApkDir 'wear-probe-v2-debug.apk'
 )
 
+# In 5.1 ConvertFrom-Json restituisce oggetti anche ai livelli interni.
+function ConvertTo-O1Hashtable($Valore) {
+    if ($Valore -is [array]) {
+        $elementi = [object[]]::new($Valore.Length)
+        for ($i = 0; $i -lt $Valore.Length; $i++) {
+            $elementi[$i] = ConvertTo-O1Hashtable $Valore[$i]
+        }
+        return ,$elementi
+    }
+    if ($Valore -is [System.Management.Automation.PSCustomObject]) {
+        $tabella = @{}
+        foreach ($campo in $Valore.PSObject.Properties) {
+            $tabella[$campo.Name] = ConvertTo-O1Hashtable $campo.Value
+        }
+        return $tabella
+    }
+    return $Valore
+}
+
+function Read-O1Json([string]$Percorso) {
+    ConvertTo-O1Hashtable (Get-Content -LiteralPath $Percorso -Raw -Encoding UTF8 | ConvertFrom-Json)
+}
+
 function Get-O1State {
-    Get-Content -LiteralPath $o1Stato -Raw | ConvertFrom-Json -AsHashtable
+    Read-O1Json $o1Stato
 }
 
 function Save-O1State($s) {
     $json = ConvertTo-Json -InputObject $s -Depth 5
-    [IO.File]::WriteAllText("$o1Stato.tmp", $json)
-    [IO.File]::Move("$o1Stato.tmp", $o1Stato, $true)
+    $temp = "$o1Stato.tmp"
+    [IO.File]::WriteAllText($temp, $json)
+    if ([IO.File]::Exists($o1Stato)) {
+        # Senza backup. PowerShell convertirebbe $null in un nome di file vuoto.
+        [IO.File]::Replace($temp, $o1Stato, [NullString]::Value)
+    } else {
+        [IO.File]::Move($temp, $o1Stato)
+    }
 }
 
 function Assert-O1Address([string]$Indirizzo) {
@@ -32,33 +69,67 @@ function Assert-O1Address([string]$Indirizzo) {
     }
 }
 
-# Catturare il codice subito, nello stesso ambito del processo nativo.
-function Invoke-O1Native([string]$Programma, [string[]]$Argomenti, [switch]$Ultimo) {
-    $PSNativeCommandUseErrorActionPreference = $false
-    $err = [IO.Path]::GetTempFileName()
-    try {
-        $output = & $Programma @Argomenti 2> $err
-        $code = $LASTEXITCODE
-        $stderr = (Get-Content -LiteralPath $err -Raw)
-    } finally {
-        Remove-Item -LiteralPath $err -Force -ErrorAction SilentlyContinue
+# Leggere entrambe le pipe in parallelo. In Windows PowerShell 5.1 la redirezione
+# nativa di stderr con Stop può interrompere anche un comando riuscito.
+function Invoke-O1Process([string]$Programma, [string[]]$Argomenti, [string]$Codice) {
+    if ($Programma -match '[\\/]') {
+        $Programma = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Programma)
     }
+    $info = [Diagnostics.ProcessStartInfo]::new($Programma)
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $PWD.ProviderPath
+    # Regole Windows per Arguments. Raddoppiare le barre inverse prima di ogni
+    # virgoletta, inclusa quella di chiusura. Proteggere anche le virgolette interne.
+    $info.Arguments = ($Argomenti | ForEach-Object {
+        '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)\z', '$1$1') + '"'
+    }) -join ' '
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $info.RedirectStandardInput = [bool]$Codice
+    $proc = [Diagnostics.Process]::Start($info)
+    try {
+        $out = $proc.StandardOutput.ReadToEndAsync()
+        $err = $proc.StandardError.ReadToEndAsync()
+        if ($Codice) {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($Codice + [char]10)
+            $stdin = $proc.StandardInput.BaseStream
+            $stdin.Write($bytes, 0, $bytes.Length)
+            $stdin.Close()
+            if (!$proc.WaitForExit(60000)) {
+                $proc.Kill()
+                throw 'RIPETERE: adb pair non ha risposto in 60 s. Controllare rete e porta di abbinamento.'
+            }
+        } else {
+            $proc.WaitForExit()
+        }
+        @{ ExitCode = $proc.ExitCode; Stdout = $out.Result; Stderr = $err.Result }
+    } finally { $proc.Dispose() }
+}
+
+function Invoke-O1Native([string]$Programma, [string[]]$Argomenti, [switch]$Ultimo) {
+    $risultato = Invoke-O1Process $Programma $Argomenti
+    $code = $risultato.ExitCode
+    $output = $risultato.Stdout
+    $stderr = $risultato.Stderr
     if ($Ultimo) {
         Write-Host "Spegnimento ADB senza fili, exit $code. Verificare dal polso anche se cade il collegamento."
     } elseif ($code -ne 0) {
         throw "RIPETERE il passo se è un errore di rete, altrimenti FERMARSI (Stop-O1): $Programma $($Argomenti[0]) ha restituito $code. $output $stderr"
     }
-    $output
+    if ($output) { $output.TrimEnd([char[]]"`r`n") -split '\r?\n' }
 }
 
-function Test-O1Apk([string]$Firmatario) {
+function Test-O1Apk([string]$Firmatario = 'f95bf6c3858e4730f4fe9d46a0958a4c3083d568ab67bc5c649d5336277ed1fe') {
     foreach ($apk in $o1Apk) {
-        $lines = Invoke-O1Native apksigner @('verify', '--print-certs', $apk)
-        $certs = @($lines | Where-Object { $_ -match '^Signer #\d+ certificate SHA-256 digest:' })
-        if ($certs.Count -ne 1 -or $certs[0] -notmatch 'digest:\s*([0-9a-f]{64})\s*$') {
+        $lines = Invoke-O1Native $o1Java @('-jar', $o1Jar, 'verify', '--print-certs', $apk)
+        # Build Tools 37 scrive «V2 Signer:» per gli APK della VM, le versioni precedenti «Signer #1».
+        $certs = @($lines | Where-Object { $_ -match ' certificate SHA-256 digest:' })
+        if ($certs.Count -ne 1 -or
+            $certs[0] -notmatch '^(?:Signer #\d+|V\d+(?:\.\d+)? Signer:) certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$') {
             throw "Firmatario assente o multiplo per $apk"
         }
-        if (!$Firmatario) { $Firmatario = $Matches[1] }
         if ($Matches[1] -ne $Firmatario) { throw "Firma diversa per $apk" }
         $item = Get-Item -LiteralPath $apk
         [pscustomobject]@{
@@ -84,41 +155,26 @@ function Assert-O1PairAllowed {
 function Test-O1Pair([string]$Indirizzo) {
     Assert-O1Address $Indirizzo
     Assert-O1PairAllowed
-    Invoke-O1Native adb @('start-server') | Out-Null
+    Invoke-O1Native $o1Adb @('start-server') | Out-Null
     "Pronto per l'abbinamento con $Indirizzo. Ora chiedere il codice con request_secret."
 }
 
 # Il codice passa solo dallo stdin. adb pair esce con 0 anche quando fallisce: conta il testo.
 function Invoke-O1Pair([string]$Indirizzo, [string]$Codice) {
-    $info = [Diagnostics.ProcessStartInfo]::new((Get-Command adb -CommandType Application | Select-Object -First 1).Source)
-    $info.UseShellExecute = $false
-    $info.RedirectStandardInput = $true
-    $info.RedirectStandardOutput = $true
-    $info.RedirectStandardError = $true
-    $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
-    $info.ArgumentList.Add('pair')
-    $info.ArgumentList.Add($Indirizzo)
-    $proc = [Diagnostics.Process]::Start($info)
-    try {
-        $out = $proc.StandardOutput.ReadToEndAsync()
-        $err = $proc.StandardError.ReadToEndAsync()
-        $proc.StandardInput.Write($Codice + [char]10)
-        $proc.StandardInput.Close()
-        if (!$proc.WaitForExit(60000)) {
-            $proc.Kill($true)
-            throw 'RIPETERE: adb pair non ha risposto in 60 s. Controllare rete e porta di abbinamento.'
-        }
-        "$($out.Result)$($err.Result)"
-    } finally { $proc.Dispose() }
+    Assert-O1Address $Indirizzo
+    $esito = Invoke-O1Process $o1Adb @('pair', $Indirizzo) -Codice $Codice
+    $testo = "$($esito.Stdout)$($esito.Stderr)".Replace($Codice, '******')
+    if ($esito.ExitCode -ne 0) { throw "RIPETERE: adb pair ha restituito $($esito.ExitCode). $testo" }
+    $testo
 }
 
 function Pair-O1([string]$Indirizzo, [string]$File) {
     try {
         Assert-O1Address $Indirizzo
         Assert-O1PairAllowed
-        $codice = (Get-Content -LiteralPath $File -Raw).Trim()
+        $codice = (Get-Content -LiteralPath $File -Raw -Encoding UTF8).Trim()
         if ($codice -cnotmatch '\A[0-9]{6}\z') { throw 'RIPETERE con un nuovo codice: codice di abbinamento non valido' }
-        Invoke-O1Native adb @('start-server') | Out-Null
+        Invoke-O1Native $o1Adb @('start-server') | Out-Null
         $esito = [string](Invoke-O1Pair $Indirizzo $codice)
         $codice = $null
         Write-Host ($esito.Trim())
@@ -136,7 +192,7 @@ function Pair-O1([string]$Indirizzo, [string]$File) {
 function Get-O1Serial([string]$Indirizzo) {
     Assert-O1Address $Indirizzo
     foreach ($prop in 'ro.serialno', 'ro.boot.serialno') {
-        $serial = [string](Invoke-O1Native adb @('-s', $Indirizzo, 'shell', 'getprop', $prop))
+        $serial = [string](Invoke-O1Native $o1Adb @('-s', $Indirizzo, 'shell', 'getprop', $prop))
         if ($serial.Trim() -notmatch '^(|unknown|null|0+)$') { return $serial.Trim() }
     }
     throw 'Seriale del Watch non leggibile'
@@ -150,7 +206,7 @@ function Test-WatchIdentity($s) {
 
 function Invoke-WatchAdb($s, [string[]]$Comando) {
     Test-WatchIdentity $s
-    Invoke-O1Native adb (@('-s', $s.indirizzo) + $Comando)
+    Invoke-O1Native $o1Adb (@('-s', $s.indirizzo) + $Comando)
 }
 
 function Get-O1Boot($s) {
@@ -165,7 +221,7 @@ function Connect-O1([string]$Indirizzo) {
     $s = Get-O1State
     Assert-O1Address $Indirizzo
     if (!$s.seriale -and ($s.indirizzo -or $s.prova)) { throw 'Stato incompleto. Manca il seriale salvato.' }
-    $connesso = [string](Invoke-O1Native adb @('connect', $Indirizzo))
+    $connesso = [string](Invoke-O1Native $o1Adb @('connect', $Indirizzo))
     if ($connesso -notmatch '(?i)\b(connected to|already connected)\b' -or $connesso -match '(?i)fail|cannot|unable') {
         throw "RIPETERE con la porta di CONNESSIONE letta ora sul Watch: $connesso"
     }
@@ -235,11 +291,11 @@ function Save-WatchCase([ValidatePattern('^[a-z0-9-]+$')][string]$Nome) {
     $s = Get-O1Trial
     $base = Join-Path $s.esiti ("$Nome-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
     Invoke-WatchAdb $s @('pull', "$o1Dir/esito.json", "$base.json") | Out-Host
-    $events = (Get-Content -LiteralPath "$base.json" -Raw | ConvertFrom-Json -AsHashtable).events
+    $events = (Read-O1Json "$base.json").events
     Invoke-WatchAdb $s @('logcat', '-d', '-v', 'threadtime', '-s', 'PampaStoreWearO1:I') |
-        Set-Content -LiteralPath "$base.log"
-    Invoke-WatchAdb $s @('shell', 'dumpsys', 'package', $o1Sonda) | Set-Content -LiteralPath "$base-package.txt"
-    Select-String -LiteralPath "$base-package.txt" -Pattern 'versionCode=|initiatingPackageName|installingPackageName|installerPackageName|updateOwnerPackageName|packageSource' | Out-Host
+        Set-Content -LiteralPath "$base.log" -Encoding UTF8
+    Invoke-WatchAdb $s @('shell', 'dumpsys', 'package', $o1Sonda) | Set-Content -LiteralPath "$base-package.txt" -Encoding UTF8
+    Select-String -LiteralPath "$base-package.txt" -Encoding UTF8 -Pattern 'versionCode=|initiatingPackageName|installingPackageName|installerPackageName|updateOwnerPackageName|packageSource' | Out-Host
     Write-Host "Rapporto in $base.json"
     if (!$events) { throw 'Rapporto senza eventi' }
     $events
@@ -247,7 +303,7 @@ function Save-WatchCase([ValidatePattern('^[a-z0-9-]+$')][string]$Nome) {
 
 function Disable-WatchWifiAdb($s) {
     Test-WatchIdentity $s
-    Invoke-O1Native adb @('-s', $s.indirizzo, 'shell', 'settings', 'put', 'global', 'adb_wifi_enabled', '0') -Ultimo
+    Invoke-O1Native $o1Adb @('-s', $s.indirizzo, 'shell', 'settings', 'put', 'global', 'adb_wifi_enabled', '0') -Ultimo
 }
 
 function Remove-WatchTestPackages {
@@ -294,8 +350,10 @@ function Invoke-O1Caso2 {
 function Save-O1Dialogo {
     $s = Get-O1Trial
     $path = Join-Path $s.esiti (Get-Date -Format "'dialogo-'yyyyMMdd-HHmmss-fff'.txt'")
-    Invoke-WatchAdb $s @('shell', 'dumpsys', 'activity', 'activities') |
-        Select-String 'mResumedActivity|topResumedActivity' | Tee-Object -FilePath $path
+    $righe = Invoke-WatchAdb $s @('shell', 'dumpsys', 'activity', 'activities') |
+        Select-String 'mResumedActivity|topResumedActivity'
+    $righe | Set-Content -LiteralPath $path -Encoding UTF8
+    $righe
 }
 
 function Invoke-O1Caso3([ValidateSet('Inizio', 'Consenso', 'Esito', 'Ripeti')][string]$Passo = 'Esito') {
@@ -310,7 +368,7 @@ function Invoke-O1Caso3([ValidateSet('Inizio', 'Consenso', 'Esito', 'Ripeti')][s
         $s.inizioEventi = @(Save-WatchCase "v2-$($Passo.ToLower())").Count
         Open-O1Store
         $s.inizioV2 = (Get-Date).ToString('o')
-        Add-Content -LiteralPath (Join-Path $s.esiti 'tentativi-v2.txt') -Value "$Passo $($s.inizioV2)"
+        Add-Content -LiteralPath (Join-Path $s.esiti 'tentativi-v2.txt') -Encoding UTF8 -Value "$Passo $($s.inizioV2)"
         Save-O1State $s
         "Ora $($s.inizioV2). Alessio può toccare Aggiorna a v2."
         return
