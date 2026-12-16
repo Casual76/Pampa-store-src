@@ -224,8 +224,9 @@ internal class WearPackageInstaller(
         val session = records.values.singleOrNull { it.sessionId == id } ?: return
         val confirmation = IntentCompat.getParcelableExtra(result, Intent.EXTRA_INTENT, Intent::class.java)
         val phase = InstallRules.outcome(status, confirmation?.validConfirmation(context) == true)
-        // Una cancellazione può incrociare il commit già applicato da Android.
-        val applied = session.phase == Phase.ABORTED && phase == Phase.INSTALLED && observed(session) == Phase.INSTALLED
+        // Anche un errore o un annullamento possono incrociare un commit già applicato.
+        val applied = !session.phase.active && session.phase != Phase.INSTALLED &&
+            phase == Phase.INSTALLED && observed(session) == Phase.INSTALLED
         if (!session.phase.active && !(session.phase == Phase.INTERRUPTED && !phase.active) && !applied) return
         when (phase) {
             Phase.CONFIRM -> {
