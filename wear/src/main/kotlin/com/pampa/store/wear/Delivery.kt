@@ -2,8 +2,7 @@ package com.pampa.store.wear
 
 import com.pampa.store.wear.protocol.*
 
-internal val capabilities = listOf(Capabilities.CATALOG, Capabilities.INVENTORY, Capabilities.INSTALL_REQUEST,
-    WatchCatalogPath.CAPABILITY)
+internal val capabilities = listOf(Capabilities.CATALOG, Capabilities.INVENTORY, Capabilities.INSTALL_REQUEST)
 
 internal class Delivery(
     private val identity: WatchIdentity,

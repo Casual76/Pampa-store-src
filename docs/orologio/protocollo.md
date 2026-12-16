@@ -8,7 +8,7 @@ Il modulo JVM `:wear-protocol` definisce i messaggi per le due app Store. La cap
 | `hello-request` | telefono → polso | 1 KiB | Chiede un saluto e dichiara le capacità del telefono |
 | `hello` | polso → telefono | 4 KiB | ID installazione, intervallo di versioni del protocollo, versione dello Store, SDK, ABI, permesso di installazione, aggiornamenti automatici e capacità |
 | `inventory` | polso → telefono | 32 KiB | Solo app Pampa, con pacchetto, codice e nome versione, impronte, installer e proprietario degli aggiornamenti se noti |
-| `catalog` | telefono → polso | 64 KiB | DataItem persistente con revisione, ID, pacchetto, nome, descrizione breve, versione, dimensione e URL HTTPS dell’icona |
+| `catalog/<watchInstallId>` | telefono → polso | 64 KiB | DataItem persistente con revisione, ID, pacchetto, nome, descrizione breve, versione, dimensione, URL HTTPS dell’icona e canale mostrato |
 | `install-request` | polso → telefono | 2 KiB | Richiesta manuale per ID app, canale e revisione del catalogo |
 | `offer` | telefono → polso | 8 KiB | Pacchetto, versione, SHA-256, byte, canale, scadenza Unix in ms, richiesta manuale, note entro 600 caratteri e revisione |
 | `status` | polso → telefono | 2 KiB | Fase, avanzamento da 0 a 1 ed eventuale motivo tipizzato |
@@ -40,13 +40,16 @@ vuoto e l'app resta nel catalogo. Sono ammessi un URL vuoto o HTTPS sulla porta 
 e `raw.githubusercontent.com` senza credenziali. Il ricevente ricontrolla questi vincoli e deve
 applicarli anche ai redirect. Il catalogo serve solo alla consultazione.
 
+Ogni orologio ha il **proprio** catalogo (`WearPaths.catalog`), perché due DataItem sullo stesso percorso si
+sovrascrivono. Il polso legge solo il suo e lo decodifica come `catalog`. Il telefono lo pubblica **urgente** e a ogni
+giro: con gli stessi byte il Data Layer non trasmette niente. `channel` è il canale della versione mostrata. Il polso lo
+usa in `install-request` se l'utente non ne ha scelto un altro, così si installa ciò che si è visto.
+
 Il saluto si richiede con `{"type":"hello-request","protocolVersion":1,"capabilities":[]}`.
 `WearCodec.decode(path, bytes)` controlla il limite prima della lettura e restituisce `Valid`, `Unreadable`
 oppure `FutureVersion`. I campi aggiuntivi si ignorano. Le estensioni si usano solo se presenti
 nell'intersezione calcolata da `Capabilities.negotiate` sui due saluti. Le capacità v1 sono `inventory`,
-`catalog` e `install-request`. Si aggiunge `catalog-per-watch`: quando è negoziata il catalogo si pubblica e si
-legge in `catalog/<watchInstallId>` (`WatchCatalogPath`), perché due DataItem sullo stesso percorso si
-sovrascrivono. Il corpo resta lo stesso e senza la capacità vale il percorso comune. Anche **ogni nuovo valore di enum** (`phase`, `reason`, `channel`)
+`catalog` e `install-request`. Anche **ogni nuovo valore di enum** (`phase`, `reason`, `channel`)
 richiede una capacità specifica negoziata prima dell'invio. Senza di essa si invia un valore v1
 compatibile oppure si rinuncia all'estensione. Un enum sconosciuto resta illeggibile.
 
@@ -65,11 +68,20 @@ Ogni operazione porta questo ID e un nuovo `operationId` generato dal lato che l
 La risposta a `install-request` riusa entrambi. Il destinatario verifica nodo, identità, scadenza e
 release prima di accettare. Il canale si collega solo all’offerta accettata, sullo stesso nodo.
 
+**La scadenza dell'offerta vale fino all'apertura del canale.** Da lì in poi nessuno dei due lati chiude un trasferimento
+che avanza: conta lo stallo, 30 secondi senza un byte nuovo, più un limite ampio che serve solo a liberare il posto.
+
+**L'ID resta lo stesso finché il polso non ha accettato**, anche se il telefono riprova. Se l'offerta era già partita e
+serve un ID nuovo, il telefono manda prima `cancel` per il vecchio. Una richiesta del polso in attesa non occupa
+l'orologio. Un'offerta manuale con un altro ID, ma con lo stesso pacchetto, canale e revisione, la sostituisce.
+
 Una sola operazione alla volta per orologio. Le fasi sono `accept`, `decline`, `receiving`, `verifying`,
 `installing`, `awaiting-confirmation`, `installed`, `failed` e `cancelled`. Un rifiuto o errore indica il motivo
 (`Reason`). Solo `network` e `stalled` ammettono un nuovo tentativo automatico. Un trasferimento interrotto
 riparte da zero. Si conserva solo l’APK completo e verificato. `cancel` è una richiesta, l’esito arriva con
-`status`. Dopo il commit prevale lo stato osservato su Android.
+`status`. Dopo il commit prevale lo stato osservato su Android: `installed` per un ID noto vince sempre, anche dopo
+`cancelled` o un errore. `cancel` del telefono su una richiesta nata sul polso vuol dire «non ci sono riuscito»: il
+polso libera la richiesta e lo dice all'utente.
 
 ## Fiducia condivisa
 

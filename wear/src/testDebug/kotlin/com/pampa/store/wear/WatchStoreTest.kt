@@ -110,12 +110,10 @@ class WatchStoreTest {
             ready()
             val store = store()
             store.start()
-            store.send(hello.copy(capabilities = hello.capabilities + WatchCatalogPath.CAPABILITY))
-            val greeting = waitFor<Hello>()
-            assertTrue(WatchCatalogPath.CAPABILITY in greeting.capabilities)
+            store.send(hello)
             val shared = Endpoint.CATALOG.path
-            val mine = "$shared/${greeting.watchInstallId}"
-            val other = "$shared/${WearIds.newOperationId()}"
+            val mine = WearPaths.catalog(waitFor<Hello>().watchInstallId)
+            val other = WearPaths.catalog(WearIds.newOperationId())
             assertEquals(listOf(mine), link.reads)
             link.catalogs += mapOf(shared to catalog.copy(revision = "comune"),
                 other to catalog.copy(revision = "altrui"), mine to catalog)
@@ -126,26 +124,6 @@ class WatchStoreTest {
             store.catalogChanged(phone, mine)
             assertEquals(catalog, store.state.value.catalog)
             assertEquals(listOf(mine, mine), link.reads)
-        } finally {
-            scope.cancel()
-        }
-    }
-
-    @Test fun conUnTelefonoPrecedenteRestaIlCatalogoComune() = runBlocking(scope.coroutineContext.minusKey(Job)) {
-        try {
-            ready()
-            val store = store()
-            store.start()
-            link.catalogs[Endpoint.CATALOG.path] = catalog
-            store.send(hello)
-            val mine = "${Endpoint.CATALOG.path}/${waitFor<Hello>().watchInstallId}"
-            assertEquals(catalog, store.state.value.catalog)
-            store.catalogChanged(phone, mine)
-            assertEquals(listOf(Endpoint.CATALOG.path), link.reads)
-            // Il telefono si aggiorna: al saluto seguente il polso passa al proprio percorso.
-            link.catalogs[mine] = catalog.copy(revision = "nuova")
-            store.send(hello.copy(capabilities = hello.capabilities + WatchCatalogPath.CAPABILITY))
-            assertEquals("nuova", store.state.value.catalog?.revision)
         } finally {
             scope.cancel()
         }
