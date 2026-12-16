@@ -23,7 +23,7 @@ internal class PhoneWatches(private val context: Context, private val scope: Cor
     private val delivery = scope.async(start = CoroutineStart.LAZY) {
         val apks = WatchApks(context)
         WatchDelivery(context.noBackupFilesDir, PlayWatchLink(context), ::source,
-            { app, progress -> apks.prepare(source(), app, progress) }, { schedule(it) })
+            { app, progress -> apks.prepare(source(), app, progress) }, { schedule(it.watchId) })
     }
 
     init {

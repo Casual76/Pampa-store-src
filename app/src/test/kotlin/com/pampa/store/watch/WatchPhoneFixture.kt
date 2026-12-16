@@ -2,6 +2,7 @@ package com.pampa.store.watch
 
 import com.pampa.store.data.*
 import com.pampa.store.wear.protocol.*
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -88,7 +89,7 @@ internal open class WatchPhoneFixture {
             onPrepare(++prepared)
             onDownload?.invoke(report)
             PreparedApk(folder.root.resolve("test.apk").apply { writeText("apk") })
-        }, { scheduled += it }, { now })
+        }, { scheduled += it.watchId }, { now })
         phone.refresh(auto)
     }
 

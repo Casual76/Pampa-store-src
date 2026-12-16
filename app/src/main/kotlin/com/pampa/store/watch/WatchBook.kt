@@ -1,7 +1,6 @@
 package com.pampa.store.watch
 
 import com.pampa.store.data.Channel
-import com.pampa.store.data.WatchJob
 import com.pampa.store.data.WearRelease
 import com.pampa.store.wear.protocol.*
 import java.io.File
@@ -20,6 +19,7 @@ internal data class WatchDevice(
     val apps: List<WatchApp> = emptyList(),
     val inventory: List<InventoryEntry>? = null,
     val catalogError: Boolean = false,
+    val freshInventory: Boolean = inventory != null,
 )
 
 internal data class WatchState(
@@ -46,17 +46,26 @@ internal data class WatchOp(
     val retries: Int = 0,
     val fromWatch: Boolean = false,
     val awaitingReceipt: Boolean = false,
+    val previousIds: List<String> = emptyList(),
+    val deadline: Long = 0,
+    val finishedAt: Long = 0,
+    val cancelRequested: Boolean = false,
+    val timeLimit: Boolean = false,
+    val dismissed: Boolean = false,
+    val chosenRevision: String = revision,
 ) {
     val pending get() = step != Step.DONE
+    val runnable get() = pending && step != Step.CANCELLING && !committed
     val committed get() = phase == Phase.INSTALLING || phase == Phase.AWAITING_CONFIRMATION
+    val accepted get() = phase == Phase.ACCEPT || step == Step.SENDING || step == Step.WAITING
 
-    fun resume(): WatchOp = when {
-        !pending || step == Step.QUEUED || committed || step == Step.CANCELLING -> this
-        else -> copy(operationId = if (step == Step.DOWNLOAD && fromWatch) operationId else WearIds.newOperationId(),
-            step = Step.QUEUED, phase = null, progress = 0f)
-    }
+    fun ids() = (previousIds + operationId).takeLast(256)
 
-    fun job() = WatchJob.create(watchId, appId, release, channel, operationId)
+    fun restart(newId: Boolean) = copy(
+        operationId = if (newId) WearIds.newOperationId() else operationId,
+        previousIds = if (newId) ids() else previousIds, step = Step.QUEUED, phase = null, progress = 0f,
+    )
+
 }
 
 @Serializable
@@ -85,8 +94,13 @@ internal data class WatchBook(
         fun read(dir: File): WatchBook {
             val file = dir.resolve(NAME)
             if (!file.isFile) return WatchBook()
-            val book = json.decodeFromString<WatchBook>(file.readText())
-            return book.copy(operations = book.operations.filter { it.job() != null }.map { it.resume() })
+            val book = try {
+                json.decodeFromString<WatchBook>(file.readText())
+            } catch (_: IllegalArgumentException) {
+                file.renameTo(dir.resolve("$NAME.invalid"))
+                return WatchBook()
+            }
+            return book.copy(operations = book.operations.filter { it.valid() }.distinctBy { it.watchId to it.appId })
         }
     }
 }

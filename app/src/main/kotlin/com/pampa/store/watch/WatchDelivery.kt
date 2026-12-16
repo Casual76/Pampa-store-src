@@ -19,20 +19,21 @@ private val WatchDevice.ready get() = connection == Connection.READY || connecti
  * Le sezioni sincronizzate aggiornano stato e registro su IO. Nessuna aspetta il Data Layer. */
 internal class WatchDelivery(
     private val dir: File,
-    private val link: WatchLink,
+    internal val link: WatchLink,
     private val load: suspend () -> WatchReleases,
-    private val prepare: suspend (WatchApp, (Float) -> Unit) -> PreparedApk,
-    private val schedule: (String) -> Unit,
-    private val now: () -> Long = System::currentTimeMillis,
+    internal val prepare: suspend (WatchApp, (Float) -> Unit) -> PreparedApk,
+    private val schedule: (WatchOp) -> Unit,
+    internal val now: () -> Long = System::currentTimeMillis,
 ) {
-    private var book = WatchBook.read(dir)
+    internal var book = WatchBook.read(dir)
+        private set
     private val mutable = MutableStateFlow(WatchState(operations = book.operations))
     val state = mutable.asStateFlow()
-    private val discovery = Mutex()
+    internal val discovery = Mutex()
     private val publication = Mutex()
-    private lateinit var releases: WatchReleases
-    private val active = mutableMapOf<String, WatchAttempt>()
-    private val running = mutableSetOf<String>()
+    internal lateinit var releases: WatchReleases
+    internal val active = mutableMapOf<String, WatchAttempt>()
+    internal val running = mutableSetOf<String>()
     private val automatic = mutableSetOf<String>()
     private val devices = linkedMapOf<String, WatchDevice>()
 
@@ -46,7 +47,7 @@ internal class WatchDelivery(
         mutable.value = mutable.value.copy(devices = devices.values.toList(), operations = book.operations)
     }
 
-    private fun device(id: String) = devices.values.singleOrNull { it.ready && it.hello?.watchInstallId == id }
+    internal fun device(id: String) = devices.values.singleOrNull { it.ready && it.hello?.watchInstallId == id }
 
     private fun resolve(device: WatchDevice): WatchDevice {
         val hello = device.hello ?: return device
@@ -55,6 +56,7 @@ internal class WatchDelivery(
     }
 
     suspend fun refresh(auto: Boolean = false) = discovery.withLock {
+        expire()
         val source = load()
         val nodes = try {
             withTimeoutOrNull(8_000) { link.nodes() }
@@ -67,17 +69,26 @@ internal class WatchDelivery(
             releases = source
             val previous = devices.toMap()
             devices.clear()
+            automatic.clear()
             for (node in nodes.orEmpty()) {
+                if (!node.nearby && !node.capable) continue
                 val status = when {
                     !node.nearby -> Connection.FAR
                     !node.capable -> Connection.ABSENT
                     else -> Connection.CHECKING
                 }
                 if (auto && status == Connection.CHECKING) automatic += node.id
-                devices[node.id] = WatchDevice(node, status)
+                val known = previous[node.id]?.takeIf {
+                    it.hello != null && book.associations[node.id] == it.hello.watchInstallId &&
+                        node.id !in book.pendingIdentity && status != Connection.ABSENT
+                }
+                devices[node.id] = known?.copy(node = node, connection = status, freshInventory = false)
+                    ?: WatchDevice(node, status)
             }
             for ((node, saved) in previous) {
-                if (node !in devices && node in book.associations) devices[node] = saved.copy(connection = Connection.FAR)
+                if (node !in devices && saved.hello?.watchInstallId == book.associations[node] && node in book.associations) {
+                    devices[node] = saved.copy(node = saved.node.copy(nearby = false), connection = Connection.FAR)
+                }
             }
             mutable.value = WatchState(devices.values.toList(), book.operations, nodes == null, true)
         }
@@ -97,7 +108,7 @@ internal class WatchDelivery(
             withTimeoutOrNull(8_000) {
                 state.first { snapshot ->
                     snapshot.devices.none { it.connection == Connection.CHECKING ||
-                        it.connection == Connection.READY && it.inventory == null }
+                        it.connection == Connection.READY && !it.freshInventory }
                 }
             }
         } finally {
@@ -111,7 +122,8 @@ internal class WatchDelivery(
 
     @Synchronized private fun timeout(node: String) {
         val old = devices[node] ?: return
-        if (old.connection == Connection.CHECKING || old.connection == Connection.READY && old.inventory == null) {
+        if (old.connection == Connection.CHECKING || old.connection == Connection.READY && !old.freshInventory) {
+            automatic.remove(node)
             devices[node] = old.copy(connection = Connection.TIMEOUT)
             render()
         }
@@ -122,6 +134,11 @@ internal class WatchDelivery(
         val message = (decoded as? Decoded.Valid)?.message
         if (message is Status || message is Cancel) {
             onReceipt(node, message)
+            return
+        }
+        if (message is InstallRequest) {
+            val rejected = synchronized(this) { request(node, message) }
+            if (rejected) cancelRemote(node, message.watchInstallId, message.operationId)
             return
         }
         synchronized(this) {
@@ -140,20 +157,19 @@ internal class WatchDelivery(
                 }
                 message is Hello -> associate(current, message)
                 message is Inventory && current.hello?.watchInstallId == message.watchInstallId &&
+                    current.connection in setOf(Connection.READY, Connection.TIMEOUT, Connection.OLD) &&
+                    book.associations[node] == message.watchInstallId && node !in book.pendingIdentity &&
                     Capabilities.INVENTORY in current.hello.common -> {
-                    val updated = current.copy(inventory = message.apps)
+                    val updated = current.copy(inventory = message.apps, freshInventory = true)
                     devices[node] = when (current.connection) {
                         Connection.READY, Connection.TIMEOUT -> resolve(updated.copy(connection = Connection.READY))
                         else -> updated
                     }
                     val device = devices.getValue(node)
+                    reconcile(device)
                     if (device.ready && automatic.remove(node) && device.hello?.autoUpdate == true) {
                         enqueueUpdates(device, manual = false)
                     }
-                }
-                message is InstallRequest -> {
-                    request(current, message)
-                    return
                 }
                 else -> return
             }
@@ -186,8 +202,10 @@ internal class WatchDelivery(
         }
         val status = if (Capabilities.INVENTORY !in hello.common || hello.versionCode <= 1) Connection.OLD else Connection.READY
         val inventory = current.inventory.takeIf { current.hello?.watchInstallId == id }
-        val device = resolve(WatchDevice(current.node, status, hello, inventory = inventory))
+        val device = resolve(WatchDevice(current.node, status, hello, inventory = inventory,
+            freshInventory = current.freshInventory && inventory != null))
         devices[node] = device
+        reconcile(device, storeOnly = true)
         if (status == Connection.OLD && automatic.remove(node) && hello.autoUpdate) {
             enqueueUpdates(device, manual = false)
         }
@@ -204,7 +222,7 @@ internal class WatchDelivery(
         refresh()
     }
 
-    private fun path(device: WatchDevice): String? {
+    internal fun path(device: WatchDevice): String? {
         val hello = device.hello ?: return null
         if (!device.ready || Capabilities.CATALOG !in hello.common) return null
         return WearPaths.catalog(hello.watchInstallId)
@@ -215,13 +233,25 @@ internal class WatchDelivery(
     }
 
     private suspend fun publish() = publication.withLock {
+        val obsolete = synchronized(this) {
+            book.revisions.keys - book.associations.values.filter(WearIds::isValid).map(WearPaths::catalog).toSet()
+        }
+        for (path in obsolete) {
+            try {
+                withTimeoutOrNull(6_000) { link.delete(path) } ?: continue
+                synchronized(this) { save(book.copy(revisions = book.revisions - path)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Il percorso resta nel registro per il prossimo giro.
+            }
+        }
         for ((path, bytes) in synchronized(this) { catalogs() }) {
             val revision = bytes?.let {
                 ((WearCodec.decode(Endpoint.CATALOG.path, it) as Decoded.Valid).message as Catalog).revision
             }
             val success = try {
-                bytes != null && (synchronized(this) { book.revisions[path] } == revision ||
-                    withTimeoutOrNull(6_000) { link.publish(path, bytes) } != null)
+                bytes != null && withTimeoutOrNull(6_000) { link.publish(path, bytes) } != null
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -236,18 +266,34 @@ internal class WatchDelivery(
         }
     }
 
-    private fun request(device: WatchDevice, request: InstallRequest) {
-        val hello = device.hello ?: return
-        val path = path(device) ?: return
-        if (request.watchInstallId != hello.watchInstallId || request.operationId in book.seenIds ||
-            Capabilities.INSTALL_REQUEST !in hello.common || device.catalogError ||
-            request.catalogRevision != book.revisions[path]) return
-        val bytes = catalogs().toMap()[path] ?: return
-        val current = (WearCodec.decode(Endpoint.CATALOG.path, bytes) as Decoded.Valid).message as Catalog
-        if (request.catalogRevision != current.revision || current.apps.none { it.id == request.appId }) return
-        val choices = book.channels[hello.watchInstallId].orEmpty() + (request.appId to Channel.valueOf(request.channel.name))
-        val app = releases.apps(hello, device.inventory.orEmpty(), choices).singleOrNull { it.id == request.appId } ?: return
-        enqueue(device, app, manual = true, request)
+    // Restituisce true solo quando dobbiamo liberare la richiesta su un nodo già identificato.
+    private fun request(node: String, request: InstallRequest): Boolean {
+        val id = request.watchInstallId
+        if (book.associations[node] != id || node in book.pendingIdentity || request.operationId in book.seenIds) return false
+        val device = devices[node]
+        val hello = device?.hello
+        val path = device?.let(::path)
+        if (hello?.watchInstallId == id && path != null && Capabilities.INSTALL_REQUEST in hello.common &&
+            !device.catalogError && request.catalogRevision == book.revisions[path]) {
+            val current = device.apps.catalog()
+            if (request.catalogRevision == current?.revision && current.apps.any { it.id == request.appId }) {
+                val choices = book.channels[id].orEmpty() + (request.appId to Channel.valueOf(request.channel.name))
+                val apps = releases.apps(hello, device.inventory.orEmpty(), choices)
+                val app = apps.singleOrNull { it.id == request.appId }
+                if (app != null && enqueue(device, app, manual = true, request, choices, apps.catalog()?.revision)) {
+                    devices[node] = resolve(device)
+                    render()
+                    return false
+                }
+            }
+        }
+        save(book.copy(seenIds = (book.seenIds + request.operationId).takeLast(256)))
+        return true
+    }
+
+    private fun List<WatchApp>.catalog(): Catalog? {
+        val bytes = compactCatalog(mapNotNull(WatchApp::entry)) ?: return null
+        return (WearCodec.decode(Endpoint.CATALOG.path, bytes) as Decoded.Valid).message as Catalog
     }
 
     suspend fun channel(id: String, appId: String, channel: Channel) {
@@ -275,28 +321,26 @@ internal class WatchDelivery(
         for (app in device.apps.filter { it.update }) enqueue(device, app, manual)
     }
 
-    private fun queue() = book.operations.filter { it.pending }.fold(WatchQueue()) { queue, op ->
-        queue.enqueue(checkNotNull(op.job())).queue
-    }
-
-    private fun enqueue(device: WatchDevice, app: WatchApp, manual: Boolean, request: InstallRequest? = null) {
-        val hello = device.hello ?: return
-        if (!app.actionable || !hello.canRequestPackageInstalls || device.connection == Connection.READY && device.inventory == null) return
+    private fun enqueue(
+        device: WatchDevice,
+        app: WatchApp,
+        manual: Boolean,
+        request: InstallRequest? = null,
+        choices: Map<String, Channel>? = null,
+        chosenRevision: String? = null,
+    ): Boolean {
+        val hello = device.hello ?: return false
+        if (!app.actionable || !hello.canRequestPackageInstalls ||
+            device.connection == Connection.READY && !device.freshInventory) return false
         val id = hello.watchInstallId
-        val release = app.available?.release ?: return
-        val old = book.operations.singleOrNull { it.watchId == id && it.appId == app.id }
-        if (!manual && old?.release?.versionCode == release.versionCode) return
+        val release = app.available?.release ?: return false
+        val revision = request?.catalogRevision ?: book.revisions[path(device)].orEmpty()
         val op = WatchOp(id, app.id, app.packageName, request?.operationId ?: WearIds.newOperationId(), app.channel,
-            release, manual, request?.catalogRevision ?: book.revisions[path(device)].orEmpty(), fromWatch = request != null)
-        val result = queue().enqueue(op.job() ?: return)
-        if (result.outcome != EnqueueOutcome.ADDED && result.outcome != EnqueueOutcome.REPLACED) return
-        val ops = book.operations.filterNot { it == old }.toMutableList()
-        val position = if (app.id == STORE_APP_ID) ops.indexOfFirst {
-            it.watchId == id && it.step == Step.QUEUED && it.operationId != active[id]?.op?.operationId
-        } else -1
-        ops.add(if (position < 0) ops.size else position, op)
-        save(book.copy(operations = ops, seenIds = (book.seenIds + op.operationId).takeLast(256)))
-        schedule(id)
+            release, manual, revision, fromWatch = request != null, chosenRevision = chosenRevision ?: revision)
+        val next = book.enqueue(op, active[id]?.op?.operationId, now()) ?: return false
+        save(if (choices == null) next else next.copy(channels = next.channels + (id to choices)))
+        schedule(op)
+        return true
     }
 
     @Synchronized private fun onReceipt(node: String, message: WearMessage) {
@@ -305,50 +349,104 @@ internal class WatchDelivery(
             is Cancel -> message.watchInstallId to message.operationId
             else -> return
         }
-        if (book.associations[node] != id || devices[node]?.connection == Connection.CONFIRM) return
-        val attempt = active[id]
-        if (attempt != null && attempt.node == node && attempt.op.operationId == operation) {
+        if (book.associations[node] != id || node in book.pendingIdentity) return
+        val op = book.operations.singleOrNull { it.watchId == id && it.operationId == operation }
+        if (op == null) {
+            if (message is Cancel && operation !in book.seenIds) {
+                save(book.copy(seenIds = (book.seenIds + operation).takeLast(256)))
+            } else if (message is Status && message.phase == Phase.INSTALLED) {
+                val previous = book.operations.singleOrNull { it.watchId == id && operation in it.previousIds } ?: return
+                active[id]?.takeIf { it.op.operationId == previous.operationId }?.cancel(false)
+                finish(previous, message)
+            }
+            return
+        }
+        val attempt = active[id]?.takeIf { it.node == node && it.op.operationId == operation }
+        if (message is Status && message.phase == Phase.INSTALLED && (op.accepted || op.step == Step.DONE ||
+                op.step == Step.CANCELLING)) {
+            attempt?.status(message)
+            finish(op, message)
+            return
+        }
+        if (attempt != null) {
             if (message is Status) attempt.status(message) else attempt.cancel(false)
             return
         }
-        val waiting = book.operations.singleOrNull { it.operationId == operation && it.watchId == id } ?: return
-        if (message is Cancel && waiting.pending && waiting.fromWatch) {
-            replace(waiting.copy(step = Step.CANCELLING, awaitingReceipt = true))
-        } else if (message is Status && message.phase in setOf(Phase.INSTALLED, Phase.CANCELLED, Phase.FAILED)) {
-            if (waiting.awaitingReceipt || waiting.pending && (waiting.committed ||
-                    waiting.fromWatch && message.phase == Phase.CANCELLED)) {
-                finish(waiting, message)
+        if (message is Cancel && op.pending) {
+            cancelling(op)
+        } else if (message is Status && message.phase in setOf(Phase.CANCELLED, Phase.FAILED)) {
+            if (op.awaitingReceipt || op.pending && (op.committed || op.fromWatch && message.phase == Phase.CANCELLED)) {
+                finish(op, message)
             }
         }
+    }
+
+    private fun cancelling(op: WatchOp) {
+        replace(op.copy(step = Step.CANCELLING, awaitingReceipt = true,
+            cancelRequested = true, deadline = now() + 15_000))
     }
 
     suspend fun cancel(id: String, appId: String) {
-        val (node, current) = synchronized(this) {
-            val op = book.operations.singleOrNull { it.watchId == id && it.appId == appId && it.pending } ?: return
+        val op = synchronized(this) {
+            val current = book.operations.singleOrNull { it.watchId == id && it.appId == appId && it.pending } ?: return
+            if (current.step == Step.CANCELLING) return
             val attempt = active[id]
-            if (attempt != null && attempt.op.operationId == op.operationId) {
+            if (attempt != null && attempt.op.operationId == current.operationId) {
+                cancelling(current)
                 attempt.cancel(true)
                 return
             }
-            if (op.step == Step.CANCELLING) return
-            if (!op.committed && !op.fromWatch) {
-                replace(op.copy(step = Step.DONE, phase = Phase.CANCELLED))
+            if (!current.committed && !current.fromWatch && current.step in setOf(Step.QUEUED, Step.DOWNLOAD)) {
+                finish(current, Status(id, current.operationId, Phase.CANCELLED))
                 return
             }
-            val watch = device(id) ?: return
-            replace(op.copy(step = Step.CANCELLING, awaitingReceipt = true))
-            watch.node.id to op
+            cancelling(current)
+            current
         }
+        cancelRemote(op)
+    }
+
+    internal suspend fun cancelRemote(op: WatchOp) {
+        val node = synchronized(this) { book.associations.entries.singleOrNull { it.value == op.watchId }?.key } ?: return
+        cancelRemote(node, op.watchId, op.operationId)
+    }
+
+    private suspend fun cancelRemote(node: String, id: String, operation: String) {
+        if (synchronized(this) { book.associations[node] != id || node in book.pendingIdentity }) return
         try {
-            link.message(node, Cancel(id, current.operationId))
+            link.message(node, Cancel(id, operation))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Anche se il messaggio non arriva, l'esito del commit può ancora tornare dal polso.
+            // Se la richiesta si perde, resta possibile una ricevuta tardiva.
         }
     }
 
-    private fun replace(op: WatchOp, persist: Boolean = true) {
+    @Synchronized fun expire() {
+        for (op in book.operations) {
+            if (op.pending && op.deadline > 0 && now() >= op.deadline) {
+                finish(op, Status(op.watchId, op.operationId, Phase.FAILED, Reason.EXPIRED), awaitingReceipt = true)
+            }
+        }
+    }
+
+    @Synchronized fun dismiss(watch: String, app: String) {
+        val op = book.operations.singleOrNull { it.watchId == watch && it.appId == app && !it.pending } ?: return
+        replace(op.copy(dismissed = true))
+    }
+
+    private fun reconcile(device: WatchDevice, storeOnly: Boolean = false) {
+        for (op in book.operations) {
+            if (op.watchId != device.hello?.watchInstallId || op.phase == Phase.INSTALLED ||
+                storeOnly && op.appId != STORE_APP_ID) continue
+            val app = device.apps.singleOrNull { it.packageName == op.pkg && it.problem != Reason.SIGNERS } ?: continue
+            if ((app.installed ?: 0L) < op.release.versionCode) continue
+            active[op.watchId]?.takeIf { it.op.operationId == op.operationId }?.cancel(false)
+            finish(op, Status(op.watchId, op.operationId, Phase.INSTALLED))
+        }
+    }
+
+    internal fun replace(op: WatchOp, persist: Boolean = true) {
         val next = book.copy(
             operations = book.operations.map { if (it.watchId == op.watchId && it.appId == op.appId) op else it },
             seenIds = if (op.operationId in book.seenIds) book.seenIds else (book.seenIds + op.operationId).takeLast(256),
@@ -359,17 +457,24 @@ internal class WatchDelivery(
         }
     }
 
-    @Synchronized private fun progress(op: WatchOp, step: Step, phase: Phase?, fraction: Float) {
+    @Synchronized internal fun progress(op: WatchOp, step: Step, phase: Phase?, fraction: Float) {
         val old = book.operations.firstOrNull { it.watchId == op.watchId && it.operationId == op.operationId } ?: return
-        if (!old.pending) return
+        if (!old.pending || old.step == Step.CANCELLING) return
         val changed = step != old.step || phase != old.phase
         val value = if (old.step == step) maxOf(old.progress, fraction) else fraction
         if (changed || (value * 100).toInt() > (old.progress * 100).toInt()) {
-            replace(old.copy(step = step, phase = phase, progress = value), persist = changed)
+            val deadline = when {
+                phase == Phase.AWAITING_CONFIRMATION && old.phase != phase -> now() + 86_400_000
+                phase == Phase.INSTALLING && old.phase != phase -> now() + 180_000
+                step == Step.CANCELLING -> now() + 15_000
+                else -> old.deadline
+            }
+            replace(old.copy(step = step, phase = phase, progress = value, deadline = deadline,
+                cancelRequested = step == Step.CANCELLING), persist = changed)
         }
     }
 
-    private fun finish(op: WatchOp, status: Status, awaitingReceipt: Boolean = false) {
+    internal fun finish(op: WatchOp, status: Status, awaitingReceipt: Boolean = false) {
         if (status.phase == Phase.INSTALLED) {
             device(op.watchId)?.let { watch ->
                 devices[watch.node.id] = watch.copy(apps = watch.apps.map {
@@ -378,84 +483,7 @@ internal class WatchDelivery(
             }
         }
         replace(op.copy(step = Step.DONE, phase = status.phase, reason = status.reason, awaitingReceipt = awaitingReceipt,
-            progress = if (status.phase == Phase.INSTALLED) 1f else 0f))
-    }
-
-    suspend fun runNext(id: String) {
-        if (!synchronized(this) { running.add(id) }) return
-        try {
-            val started = System.nanoTime()
-            var op = synchronized(this) {
-                val job = queue().head(id) ?: return
-                val head = book.operations.single { it.watchId == id && it.operationId == job.operationId }
-                head.resume().also { if (it != head) replace(it) }
-            }
-            if (op.committed || op.step == Step.CANCELLING) {
-                withTimeoutOrNull(if (op.step == Step.CANCELLING) 15_000 else 180_000) {
-                    state.first { s -> s.operations.none { it.operationId == op.operationId && it.pending } }
-                }
-                synchronized(this) {
-                    if (book.operations.any { it.operationId == op.operationId && it.pending }) {
-                        finish(op, Status(id, op.operationId, Phase.FAILED, Reason.EXPIRED), awaitingReceipt = true)
-                    }
-                }
-                return
-            }
-            while (true) {
-                val (attempt, app) = synchronized(this) {
-                    val current = device(id)
-                    val hello = current?.hello
-                    val item = if (hello == null) null else releases.apps(hello, current.inventory.orEmpty(),
-                        mapOf(op.appId to op.channel)).singleOrNull { it.id == op.appId && it.packageName == op.pkg }
-                    if (book.operations.none { it.watchId == id && it.operationId == op.operationId && it.pending }) return
-                    val problem = when {
-                        current == null || hello == null -> Reason.UNAVAILABLE
-                        op.fromWatch && (current.catalogError || book.revisions[path(current)] != op.revision) -> Reason.UNAVAILABLE
-                        current.connection == Connection.OLD && op.appId != STORE_APP_ID -> Reason.UNAVAILABLE
-                        !hello.canRequestPackageInstalls -> Reason.PERMISSION
-                        !op.manual && !hello.autoUpdate -> Reason.AUTO_UPDATE_OFF
-                        !op.manual && item?.installed == null -> Reason.POLICY
-                        item == null || item.available?.release != op.release -> Reason.UNAVAILABLE
-                        !item.actionable -> item.problem ?: Reason.ALREADY_INSTALLED
-                        else -> null
-                    }
-                    if (problem != null) {
-                        finish(op, Status(id, op.operationId, Phase.FAILED, problem))
-                        return
-                    }
-                    val watch = requireNotNull(current)
-                    if (!op.fromWatch) op = op.copy(revision = book.revisions[path(watch)].orEmpty())
-                    val currentOp = op
-                    val next = WatchAttempt(watch.node.id, op, link, now) { step, phase, fraction ->
-                        progress(currentOp, step, phase, fraction)
-                    }
-                    active[id] = next
-                    next to requireNotNull(item)
-                }
-                val remaining = 480_000L - (System.nanoTime() - started) / 1_000_000L
-                val result = withTimeoutOrNull(remaining) { attempt.run { progress -> prepare(app, progress) } }
-                synchronized(this) {
-                    active.remove(id)
-                    if (result == null) {
-                        finish(op, Status(id, op.operationId, Phase.FAILED, Reason.STALLED), awaitingReceipt = true)
-                        return
-                    }
-                    if (attempt.cancelled || attempt.committed || op.retries >= 1 ||
-                        result.reason != Reason.NETWORK && result.reason != Reason.STALLED) {
-                        finish(op, result, awaitingReceipt = !attempt.received && (attempt.committed || attempt.cancelled))
-                        return
-                    }
-                    op = op.copy(operationId = WearIds.newOperationId(), retries = op.retries + 1,
-                        phase = null, step = Step.QUEUED, progress = 0f)
-                    replace(op)
-                }
-                delay(1_500)
-            }
-        } finally {
-            synchronized(this) {
-                active.remove(id)
-                running.remove(id)
-            }
-        }
+            progress = if (status.phase == Phase.INSTALLED) 1f else 0f, finishedAt = now(), deadline = 0,
+            timeLimit = op.timeLimit && status.phase == Phase.FAILED, dismissed = false))
     }
 }

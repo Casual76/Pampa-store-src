@@ -2,6 +2,7 @@ package com.pampa.store.watch
 
 import com.pampa.store.data.*
 import com.pampa.store.wear.protocol.*
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
@@ -455,5 +456,38 @@ internal class WatchDeliveryTest : WatchPhoneFixture() {
         start()
         assertEquals(listOf(Connection.READY, Connection.CONFIRM), phone.state.value.devices.map { it.connection })
         assertEquals(1, catalogs.size)
+    }
+
+    @Test fun `elimina il catalogo precedente solo dopo conferma del nuovo orologio`() = runTest {
+        start()
+        watches = mapOf("a" to hello.copy(watchInstallId = other))
+        phone.refresh()
+        assertTrue(deleted.isEmpty())
+        phone.confirm("a", other)
+        assertEquals(listOf(WearPaths.catalog(id)), deleted)
+        assertEquals(setOf(WearPaths.catalog(other)), catalogs.keys)
+    }
+
+    @Test fun `il tempo complessivo ha un motivo distinto dallo stallo`() = runTest {
+        onSend = { repeat(60) { delay(10_000); report((it + 1) / 60f) } }
+        runOne()
+        assertEquals(WORK_LIMIT_MS, currentTime)
+        assertTrue(last().timeLimit)
+        assertEquals(1, offers.size)
+    }
+
+    @Test fun `un annullamento dopo il riavvio non si perde nel secondo tentativo`() = runTest {
+        start()
+        val request = wish()
+        receive(request)
+        onPrepare = { throw IOException() }
+        val run = launch { phone.runNext(id) }
+        runCurrent()
+        run.cancelAndJoin()
+        start()
+        receive(Cancel(id, request.operationId))
+        phone.runNext(id)
+        assertEquals(1, prepared)
+        assertTrue(offers.isEmpty())
     }
 }
