@@ -415,4 +415,64 @@ class WatchDeliveryTest {
         answer(offers.single(), Phase.INSTALLED)
         assertEquals(Phase.INSTALLED, last().phase)
     }
+
+    @Test fun `annullamento dal polso prima che il worker abbia offerto il file`() = runTest {
+        start()
+        val request = InstallRequest(id, WearIds.newOperationId(), app.id, catalogRevision = catalogs.values.single().revision)
+        receive("a", request)
+        receive("a", Cancel(id, request.operationId))
+        receive("a", Status(id, request.operationId, Phase.CANCELLED))
+        phone.runNext(id)
+        assertTrue(offers.isEmpty())
+        assertEquals(Phase.CANCELLED, last().phase)
+    }
+
+    @Test fun `una revisione pubblicata non autorizza una diversa identità sullo stesso nodo`() = runTest {
+        start()
+        val request = InstallRequest(id, WearIds.newOperationId(), app.id, catalogRevision = catalogs.values.single().revision)
+        receive("a", hello.copy(watchInstallId = other))
+        receive("a", request)
+        assertTrue(scheduled.isEmpty())
+    }
+
+    @Test fun `la nuova esecuzione del worker nello stesso processo cambia id dopo interruzione`() = runTest {
+        start()
+        phone.install(id, app.id)
+        onSend = { awaitCancellation() }
+        val worker = launch { phone.runNext(id) }
+        runCurrent()
+        worker.cancelAndJoin()
+        val first = offers.single().operationId
+        onSend = { answer(it, Phase.INSTALLED) }
+        phone.runNext(id)
+        assertNotEquals(first, offers.last().operationId)
+        assertEquals(Phase.INSTALLED, last().phase)
+    }
+
+    @Test fun `nessuna offerta automatica se manca il permesso o manca l'app`() = runTest {
+        watches = mapOf("a" to hello.copy(autoUpdate = true))
+        start(auto = true)
+        inventory = listOf(installed)
+        watches = mapOf("a" to hello.copy(autoUpdate = true, canRequestPackageInstalls = false))
+        phone.refresh(true)
+        assertTrue(scheduled.isEmpty())
+    }
+
+    @Test fun `la richiesta GitHub è vincolata al repository e a segmenti sicuri`() {
+        val release = app.wear!!.stable!!
+        assertEquals("https://github.com/Casual76/Fluidify/releases/download/stable-v2.1/app-wear.apk",
+            apkUrl(app.packageName, app.repository, release))
+        assertThrows(DeliveryFailure::class.java) {
+            apkUrl(app.packageName, app.repository.copy(repoOwner = "altro"), release)
+        }
+        assertThrows(DeliveryFailure::class.java) {
+            apkUrl(app.packageName, app.repository, release.copy(apkAsset = "../altro.apk"))
+        }
+        val seen = mutableListOf<String>()
+        followApk("https://github.com/release") { url ->
+            seen += url
+            if (seen.size == 1) "/file" else null
+        }
+        assertEquals(listOf("https://github.com/release", "https://github.com/file"), seen)
+    }
 }

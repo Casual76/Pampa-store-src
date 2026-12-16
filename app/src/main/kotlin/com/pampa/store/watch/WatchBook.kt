@@ -48,6 +48,14 @@ internal data class WatchOp(
     val awaitingReceipt: Boolean = false,
 ) {
     val pending get() = step != Step.DONE
+    val committed get() = phase == Phase.INSTALLING || phase == Phase.AWAITING_CONFIRMATION
+
+    fun resume(): WatchOp = when {
+        !pending || step == Step.QUEUED || committed || step == Step.CANCELLING -> this
+        else -> copy(operationId = if (step == Step.DOWNLOAD && fromWatch) operationId else WearIds.newOperationId(),
+            step = Step.QUEUED, phase = null, progress = 0f)
+    }
+
     fun job() = WatchJob.create(watchId, appId, release, channel, operationId)
 }
 
@@ -78,16 +86,7 @@ internal data class WatchBook(
             val file = dir.resolve(NAME)
             if (!file.isFile) return WatchBook()
             val book = json.decodeFromString<WatchBook>(file.readText())
-            return book.copy(operations = book.operations.mapNotNull { op ->
-                when {
-                    op.job() == null -> null
-                    op.step == Step.CANCELLING -> op.copy(step = Step.DONE, phase = Phase.FAILED, reason = Reason.STALLED, awaitingReceipt = true)
-                    op.step == Step.WAITING && op.phase == Phase.AWAITING_CONFIRMATION -> op
-                    op.pending && op.step != Step.QUEUED -> op.copy(operationId = WearIds.newOperationId(),
-                        step = Step.QUEUED, phase = null, progress = 0f)
-                    else -> op
-                }
-            })
+            return book.copy(operations = book.operations.filter { it.job() != null }.map { it.resume() })
         }
     }
 }

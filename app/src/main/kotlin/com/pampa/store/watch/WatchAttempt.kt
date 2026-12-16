@@ -44,7 +44,7 @@ internal class WatchAttempt(
     fun cancel(local: Boolean) { stop.complete(local) }
 
     @Synchronized fun status(status: Status) {
-        if (expires == 0L || final.isCompleted) return
+        if (final.isCompleted || expires == 0L && !(op.fromWatch && cancelled)) return
         when (val next = status.phase) {
             Phase.ACCEPT -> if (!accepted.isCompleted) {
                 phase = next
@@ -117,7 +117,7 @@ internal class WatchAttempt(
                 cancelled -> {
                     task.cancel()
                     update(Step.CANCELLING, phase, 0f)
-                    if (expires == 0L) outcome(Phase.CANCELLED) else {
+                    if (expires == 0L && !op.fromWatch) outcome(Phase.CANCELLED) else {
                         if (stop.await()) link.message(node, Cancel(op.watchId, op.operationId))
                         withTimeoutOrNull(15_000) { final.await() } ?: outcome(Phase.FAILED, Reason.STALLED)
                     }

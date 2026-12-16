@@ -307,10 +307,14 @@ internal class WatchDelivery(
             if (message is Status) attempt.status(message) else attempt.cancel(false)
             return
         }
-        if (message is Status && message.phase in setOf(Phase.INSTALLED, Phase.CANCELLED, Phase.FAILED)) {
-            val waiting = book.operations.singleOrNull { it.operationId == operation && it.watchId == id &&
-                (it.phase == Phase.AWAITING_CONFIRMATION && it.pending || it.awaitingReceipt) } ?: return
-            finish(waiting, message)
+        val waiting = book.operations.singleOrNull { it.operationId == operation && it.watchId == id } ?: return
+        if (message is Cancel && waiting.pending && waiting.fromWatch) {
+            replace(waiting.copy(step = Step.CANCELLING, awaitingReceipt = true))
+        } else if (message is Status && message.phase in setOf(Phase.INSTALLED, Phase.CANCELLED, Phase.FAILED)) {
+            if (waiting.awaitingReceipt || waiting.pending && (waiting.committed ||
+                    waiting.fromWatch && message.phase == Phase.CANCELLED)) {
+                finish(waiting, message)
+            }
         }
     }
 
@@ -322,12 +326,13 @@ internal class WatchDelivery(
                 attempt.cancel(true)
                 return
             }
-            if (op.phase != Phase.AWAITING_CONFIRMATION) {
+            if (op.step == Step.CANCELLING) return
+            if (!op.committed && !op.fromWatch) {
                 replace(op.copy(step = Step.DONE, phase = Phase.CANCELLED))
                 return
             }
             val watch = device(id) ?: return
-            replace(op.copy(step = Step.CANCELLING))
+            replace(op.copy(step = Step.CANCELLING, awaitingReceipt = true))
             watch.node.id to op
         }
         try {
@@ -378,10 +383,11 @@ internal class WatchDelivery(
             val started = System.nanoTime()
             var op = synchronized(this) {
                 val job = queue().head(id) ?: return
-                book.operations.single { it.watchId == id && it.operationId == job.operationId }
+                val head = book.operations.single { it.watchId == id && it.operationId == job.operationId }
+                head.resume().also { if (it != head) replace(it) }
             }
-            if (op.phase == Phase.AWAITING_CONFIRMATION) {
-                withTimeoutOrNull(180_000) {
+            if (op.committed || op.step == Step.CANCELLING) {
+                withTimeoutOrNull(if (op.step == Step.CANCELLING) 15_000 else 180_000) {
                     state.first { s -> s.operations.none { it.operationId == op.operationId && it.pending } }
                 }
                 synchronized(this) {
