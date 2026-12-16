@@ -348,6 +348,7 @@ class StoreSecurityHardeningTest {
             "com.pampa.store.pampai.StoreToolHostProvider" to (null to null),
         )
         val expectedExportedServices: Map<String, String?> = mapOf(
+            "com.pampa.store.watch.PhoneWatchListener" to null,
             "com.google.android.gms.auth.api.signin.RevocationBoundService" to
                 "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
             "androidx.work.impl.background.systemjob.SystemJobService" to

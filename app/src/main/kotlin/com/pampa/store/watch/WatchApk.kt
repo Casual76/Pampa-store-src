@@ -98,7 +98,7 @@ internal class WatchApks(private val context: Context) {
 
     init {
         cache.mkdirs()
-        cache.listFiles()?.filter { it.extension == "part" }?.forEach { it.delete() }
+        cache.listFiles()?.filter { it.name.startsWith("partial-") }?.forEach { it.delete() }
     }
 
     suspend fun prepare(source: WatchReleases, app: WatchApp, progress: (Float) -> Unit): File {
@@ -110,7 +110,7 @@ internal class WatchApks(private val context: Context) {
                 verify(file, app.packageName, release)
                 return@withLock file
             }
-            val temp = File.createTempFile("apk-", ".part", cache)
+            val temp = File.createTempFile("partial-", ".apk", cache)
             try {
                 if (currentWatchTrust === WatchTrust.published) {
                     downloadWatchApk(app.packageName, source.repository(app), release, temp, progress)

@@ -5,6 +5,10 @@ Identity e Credential Manager per Play services) ed `engine-push-fcm` (campanell
 attivi solo quando configurati esternamente tramite proprietà non tracciate in git (`local.properties` o variabili
 d'ambiente) e mai avviati prima dell'azione dell'utente o dell'accesso all'account.
 
+Per comunicare tra telefono e orologio lo Store usa anche
+`com.google.android.gms:play-services-wearable:20.0.1` (Google LLC, Android Software Development Kit License).
+Il Data Layer è indipendente dall’accesso all’account e rientra nelle librerie Google Play services del permesso § 7.
+
 Poiché queste librerie di Google non sono software libero e viaggiano dentro l'APK, la GNU GPL-3.0 da sola non ne
 permetterebbe la combinazione e distribuzione. Come previsto dalla sezione 7 della GNU GPL-3.0 e coerentemente con il
 permesso di Fluid Engine ([`engine/LICENSES/Permesso-librerie-Google.md`](../engine/LICENSES/Permesso-librerie-Google.md)),

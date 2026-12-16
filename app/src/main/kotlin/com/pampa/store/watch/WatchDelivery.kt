@@ -177,7 +177,11 @@ internal class WatchDelivery(
         }
         val status = if (Capabilities.INVENTORY !in hello.common || hello.versionCode <= 1) Connection.OLD else Connection.READY
         val inventory = current.inventory.takeIf { current.hello?.watchInstallId == id }
-        devices[node] = resolve(WatchDevice(current.node, status, hello, inventory = inventory))
+        val device = resolve(WatchDevice(current.node, status, hello, inventory = inventory))
+        devices[node] = device
+        if (status == Connection.OLD && automatic.remove(node) && hello.autoUpdate) {
+            enqueueUpdates(device, manual = false)
+        }
     }
 
     suspend fun confirm(node: String, id: String) {
@@ -371,6 +375,7 @@ internal class WatchDelivery(
     suspend fun runNext(id: String) {
         if (!synchronized(this) { running.add(id) }) return
         try {
+            val started = System.nanoTime()
             var op = synchronized(this) {
                 val job = queue().head(id) ?: return
                 book.operations.single { it.watchId == id && it.operationId == job.operationId }
@@ -396,6 +401,7 @@ internal class WatchDelivery(
                     val problem = when {
                         current == null || hello == null -> Reason.UNAVAILABLE
                         op.fromWatch && (current.catalogError || book.revisions[path(current)] != op.revision) -> Reason.UNAVAILABLE
+                        current.connection == Connection.OLD && op.appId != STORE_APP_ID -> Reason.UNAVAILABLE
                         !hello.canRequestPackageInstalls -> Reason.PERMISSION
                         !op.manual && !hello.autoUpdate -> Reason.AUTO_UPDATE_OFF
                         !op.manual && item?.installed == null -> Reason.POLICY
@@ -414,9 +420,14 @@ internal class WatchDelivery(
                     active[id] = next
                     next to requireNotNull(item)
                 }
-                val result = attempt.run { progress -> prepare(app, progress) }
+                val remaining = 480_000L - (System.nanoTime() - started) / 1_000_000L
+                val result = withTimeoutOrNull(remaining) { attempt.run { progress -> prepare(app, progress) } }
                 synchronized(this) {
                     active.remove(id)
+                    if (result == null) {
+                        finish(op, Status(id, op.operationId, Phase.FAILED, Reason.STALLED), awaitingReceipt = true)
+                        return
+                    }
                     if (attempt.cancelled || attempt.committed || op.retries >= 1 ||
                         result.reason != Reason.NETWORK && result.reason != Reason.STALLED) {
                         finish(op, result, awaitingReceipt = !attempt.received && (attempt.committed || attempt.cancelled))

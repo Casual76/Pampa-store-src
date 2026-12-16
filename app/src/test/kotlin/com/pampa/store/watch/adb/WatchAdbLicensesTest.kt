@@ -6,7 +6,7 @@ import org.junit.Test
 
 class WatchAdbLicensesTest {
     @Test fun `crediti comprendono le dipendenze della prima installazione`() {
-        for (name in listOf("libadb-android", "SPAKE2", "Bouncy Castle")) {
+        for (name in listOf("libadb-android", "SPAKE2", "Bouncy Castle", "play-services-wearable 20.0.1")) {
             assertTrue(name, StoreThirdPartyLicenses.any { name in it.name })
         }
         val adb = StoreThirdPartyLicenses.single { it.name.startsWith("libadb-android") }

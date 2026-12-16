@@ -57,6 +57,7 @@ open class PampaStoreApplication :
     PampaPushHost {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val watches by lazy { com.pampa.store.watch.PhoneWatches(this, appScope) }
     internal val watchInstaller by lazy {
         WatchAdbInstaller(appScope, watchDiscovery(this, appScope), factory = {
             if (Build.VERSION.SDK_INT < 31) throw WatchFailure(WatchAdbFailure.PhoneSdk)
