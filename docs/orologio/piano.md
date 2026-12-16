@@ -280,3 +280,19 @@ minori da chiudere **prima della prima pubblicazione reale di un APK per orologi
 - **N4:** nessun comando di pulizia dopo un errore fra upload e PUT;
 - **N5:** due nit.
 
+Ricontrollo O6 del 2026-12-16 (Claude Opus 5.5): **APPROVATO CON NOTE**.
+- **Stato:** R1–R15 chiusi. Prima installazione solo da Android 12+ (decisione di Alessio, 15/12), senza
+  Conscrypt. L'APK release passa da 20,1 a 9,46 MB.
+- **Note basse da chiudere in O4/O5:**
+  - **N1:** se la chiusura non parte entro 3 s, il riferimento alla chiave privata resta in memoria fino al GC;
+  - **N2:** mancano test sui socket separati per tentativo e sui controlli `PhoneSdk` interni;
+  - **N3:** le impronte Gradle non coprono sources/javadoc né bcprov;
+  - **N4:** `StoreAccessibilityMatrixTest` è instabile.
+- **Ordine obbligatorio in O8:**
+  1. il test strumentale TLS/SPAKE2 sulla release QA minificata nell'S25: l'abbinamento con il TLS della
+     piattaforma non è mai stato eseguito;
+  2. l'abbinamento con un `adbd` vero;
+  3. la verifica dell'identità: il nome mDNS coincide col GUID? `persist.adb.wifi.guid` si legge dalla
+     shell? Se nessuno dei due funziona, l'installazione si ferma su «identità»;
+  4. «Annulla» con il socket TLS della piattaforma.
+
