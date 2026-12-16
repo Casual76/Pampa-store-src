@@ -76,11 +76,9 @@ internal class Transfers(private val store: WatchStore) {
             store.send(node, Status(saved.watch, id, WirePhase.DECLINE, Reason.BUSY))
             return
         }
-        if (pending != null && (!offer.manual || pending.packageName != name ||
-                pending.message.channel != offer.channel || pending.message.catalogRevision != offer.catalogRevision)) {
-            store.send(node, Status(saved.watch, id, WirePhase.DECLINE, Reason.BUSY))
-            return
-        }
+        val matches = pending != null && offer.manual && pending.packageName == name &&
+            pending.message.channel == offer.channel && pending.message.catalogRevision == offer.catalogRevision
+        if (!matches && pending?.message?.operationId == id) return
         if (saved.transfer != null || installer.sessions[name]?.phase?.active == true)
             return store.finish(offer, WirePhase.DECLINE, Reason.BUSY)
         if (name !in installable) return store.finish(offer, WirePhase.DECLINE, Reason.PACKAGE)
@@ -89,23 +87,24 @@ internal class Transfers(private val store: WatchStore) {
             battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY), battery.isCharging,
             installer.installed(name)?.versionCode, saved.channels[name])
         policy.decline(offer)?.let {
-            store.finish(offer, WirePhase.DECLINE, it, replaceRequest = pending != null)
+            store.finish(offer, WirePhase.DECLINE, it, replaceRequest = matches)
             return
         }
         val accepted = Status(saved.watch, id, WirePhase.ACCEPT)
-        val next = store.replacingRequest(id).copy(transfer = Transfer(offer, accepted, store.now + MAX_DURATION),
-            notices = saved.notices - name)
+        val base = if (matches) store.replacingRequest(id) else saved
+        val next = base.copy(transfer = Transfer(offer, accepted, store.now + MAX_DURATION),
+            notices = base.notices - name)
         if (!store.save(next, durable = true)) {
-            store.finish(offer, WirePhase.DECLINE, Reason.SPACE, replaceRequest = pending != null)
+            store.finish(offer, WirePhase.DECLINE, Reason.SPACE, replaceRequest = matches)
             return
         }
         schedule()
         store.send(node, accepted)
     }
 
-    fun schedule() {
+    private fun schedule() {
         timer?.cancel()
-        val time = saved.request?.let { it.expires - store.now } ?: saved.transfer?.remaining(store.now) ?: return
+        val time = saved.transfer?.remaining(store.now) ?: return
         val wait = if (saved.transfer?.status?.phase == WirePhase.RECEIVING) minOf(time, 1000L) else time
         timer = store.scope.launch {
             delay(wait.coerceAtLeast(1))
@@ -115,9 +114,6 @@ internal class Transfers(private val store: WatchStore) {
     }
 
     fun checkTime() {
-        saved.request?.takeIf { it.expires <= store.now }?.let {
-            store.cancel(it.message.operationId, reason = Reason.EXPIRED)
-        }
         val current = saved.transfer ?: return
         val offer = current.offer
         if (current.remaining(store.now) <= 0) {
@@ -273,9 +269,9 @@ internal class Transfers(private val store: WatchStore) {
         worker?.cancel()
     }
 
-    fun end(offer: Offer?) {
+    fun end(offer: Offer) {
         timer?.cancel()
         close()
-        offer?.partial()?.delete()
+        offer.partial().delete()
     }
 }

@@ -88,6 +88,7 @@ internal class WatchStore(
     private val incoming = Mutex()
     private val outgoing = Dispatchers.IO.limitedParallelism(1)
     private var sent: Job? = null
+    private var requestTimer: Job? = null
     private var confirmations: Job? = null
     private var fetch = 0
     val now get() = clock()
@@ -105,7 +106,7 @@ internal class WatchStore(
             .forEach { installer.cancel(it.offer.operationId) }
         refresh()
         transfers.restore()
-        if (saved.request != null) transfers.schedule()
+        scheduleRequest()
         for (session in installer.sessions.values) {
             if (session.offer.watchInstallId == identity.id && saved.receipts[session.offer.operationId]?.status != session.status()) {
                 installedEvent(session)
@@ -120,7 +121,9 @@ internal class WatchStore(
             android.util.Log.w("PampaStore", "Registro non scrivibile (${error.javaClass.simpleName})")
             if (durable) return false
         }
+        val requestChanged = saved.request != record.request
         saved = record
+        if (requestChanged) scheduleRequest()
         state.value = state.value.copy(
             catalog = saved.catalog, updated = saved.updated, automatic = saved.automatic,
             channels = saved.channels,
@@ -137,7 +140,7 @@ internal class WatchStore(
 
     fun refresh(announcePermission: Boolean = false) {
         installer.reconcile(retry = saved.transfer?.offer)
-        transfers.checkTime()
+        checkDeadlines()
         val changed = state.value.allowed != installer.allowed
         val installed = visiblePackages.mapNotNull(installer::installed)
         val notifications = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
@@ -150,6 +153,26 @@ internal class WatchStore(
         save(saved.copy(receipts = saved.receipts.filterValues { it.expires > now }))
         if (changed && announcePermission) saved.node?.let(::greet)
         scheduleConfirmations()
+    }
+
+    private fun scheduleRequest() {
+        requestTimer?.cancel()
+        val pending = saved.request ?: return
+        requestTimer = scope.launch {
+            while (saved.request == pending) {
+                val remaining = pending.expires - now
+                if (remaining <= 0) {
+                    cancel(pending.message.operationId, reason = Reason.EXPIRED)
+                    return@launch
+                }
+                delay(remaining)
+            }
+        }
+    }
+
+    private fun checkDeadlines() {
+        saved.request?.takeIf { it.expires <= now }?.let { cancel(it.message.operationId, reason = Reason.EXPIRED) }
+        transfers.checkTime()
     }
 
     private fun scheduleConfirmations() {
@@ -194,7 +217,7 @@ internal class WatchStore(
         if (path == Endpoint.HELLO_REQUEST.path && saved.node != null && saved.node != node &&
             (saved.request != null || saved.transfer != null || nearby(checkNotNull(saved.node)))) return
         val near = nearby(node)
-        transfers.checkTime()
+        checkDeadlines()
         when (val message = saved.message(node, path, bytes, near)) {
             is HelloRequest -> {
                 val same = saved.node == node
@@ -268,7 +291,7 @@ internal class WatchStore(
         fun problem(reason: Reason) {
             save(saved.copy(notices = saved.notices + (app.packageName to reason)))
         }
-        transfers.checkTime()
+        checkDeadlines()
         val node = saved.node
         if (app !in saved.catalog?.apps.orEmpty() || app.packageName !in installable) return problem(Reason.POLICY)
         if (!installer.allowed) return problem(Reason.PERMISSION)
@@ -280,7 +303,6 @@ internal class WatchStore(
         val pending = PendingRequest(message, app.packageName, now + 15 * 60_000)
         if (!save(saved.copy(request = pending, notices = saved.notices - app.packageName), durable = true))
             return problem(Reason.SPACE)
-        transfers.schedule()
         send(node, message)
     }
 
@@ -289,7 +311,7 @@ internal class WatchStore(
             runCatching(close)
             return
         }
-        transfers.checkTime()
+        checkDeadlines()
         transfers.open(node, path, key, receive, close)
     }
 
@@ -324,7 +346,7 @@ internal class WatchStore(
         val base = if (replaceRequest) replacingRequest(id) else saved
         val request = base.request?.takeUnless { it.message.operationId == id }
         val transfer = base.transfer?.takeUnless { it.offer.operationId == id }
-        if (transfer == null && request == null) transfers.end(saved.transfer?.offer)
+        if (transfer == null) saved.transfer?.offer?.let(transfers::end)
         val receipt = Receipt(node, status, maxOf(expires, now + CONFIRM_WINDOW))
         save(base.copy(transfer = transfer, request = request, notices = notices,
             receipts = base.receipts.filterValues { it.expires > now } + (id to receipt)))
