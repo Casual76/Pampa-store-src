@@ -21,7 +21,7 @@ internal class WatchDelivery(
     private val dir: File,
     private val link: WatchLink,
     private val load: suspend () -> WatchReleases,
-    private val prepare: suspend (WatchApp, (Float) -> Unit) -> File,
+    private val prepare: suspend (WatchApp, (Float) -> Unit) -> PreparedApk,
     private val schedule: (String) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
 ) {

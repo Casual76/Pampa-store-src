@@ -82,7 +82,7 @@ internal open class WatchPhoneFixture {
         phone = WatchDelivery(folder.root, link, { data }, { _, report ->
             onPrepare(++prepared)
             onDownload?.invoke(report)
-            folder.root.resolve("test.apk").apply { writeText("apk") }
+            PreparedApk(folder.root.resolve("test.apk").apply { writeText("apk") })
         }, { scheduled += it }, { now })
         phone.refresh(auto)
     }

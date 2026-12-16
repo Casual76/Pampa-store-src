@@ -70,33 +70,33 @@ internal class WatchAttempt(
         if (found != true) throw DeliveryFailure(Reason.NETWORK)
     }
 
-    suspend fun run(prepare: suspend ((Float) -> Unit) -> File): Status = supervisorScope {
+    suspend fun run(prepare: suspend ((Float) -> Unit) -> PreparedApk): Status = supervisorScope {
         val task = async {
             nearby()
             update(Step.DOWNLOAD, null, 0f)
-            val file = withTimeoutOrNull(100_000) { prepare { update(Step.DOWNLOAD, null, it) } }
-                ?: throw DeliveryFailure(Reason.STALLED)
-            nearby()
-            currentCoroutineContext().ensureActive()
-            update(Step.OFFER, null, 0f)
-            expires = now() + 30_000
-            val release = op.release
-            link.message(node, Offer(op.watchId, op.operationId, op.pkg, release.versionCode,
-                release.sha256, release.sizeBytes, expires, ReleaseChannel.valueOf(op.channel.name),
-                op.manual, release.changelog, release.version.short(128), op.revision))
-            if (withTimeoutOrNull(25_000) { accepted.await() } == null) throw DeliveryFailure(Reason.EXPIRED)
-            nearby()
-            if (expires <= now()) throw DeliveryFailure(Reason.EXPIRED)
-            currentCoroutineContext().ensureActive()
-            if (cancelled || final.isCompleted) return@async
-            sending = true
-            update(Step.SENDING, Phase.ACCEPT, 0f)
-            withTimeoutOrNull(150_000) {
-                link.transfer(node, WearPaths.apk(op.operationId), file) {
-                    if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.SENDING, phase, it)
-                }
-            } ?: throw DeliveryFailure(Reason.STALLED)
-            if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.WAITING, phase, 1f)
+            prepare { update(Step.DOWNLOAD, null, it) }.use { apk ->
+                nearby()
+                currentCoroutineContext().ensureActive()
+                update(Step.OFFER, null, 0f)
+                expires = now() + 30_000
+                val release = op.release
+                link.message(node, Offer(op.watchId, op.operationId, op.pkg, release.versionCode,
+                    release.sha256, release.sizeBytes, expires, ReleaseChannel.valueOf(op.channel.name),
+                    op.manual, release.changelog, release.version.short(128), op.revision))
+                if (withTimeoutOrNull(25_000) { accepted.await() } == null) throw DeliveryFailure(Reason.EXPIRED)
+                nearby()
+                if (expires <= now()) throw DeliveryFailure(Reason.EXPIRED)
+                currentCoroutineContext().ensureActive()
+                if (cancelled || final.isCompleted) return@async
+                sending = true
+                update(Step.SENDING, Phase.ACCEPT, 0f)
+                withTimeoutOrNull(150_000) {
+                    link.transfer(node, WearPaths.apk(op.operationId), apk.file) {
+                        if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.SENDING, phase, it)
+                    }
+                } ?: throw DeliveryFailure(Reason.STALLED)
+                if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.WAITING, phase, 1f)
+            }
         }
         try {
             select<Unit> {
