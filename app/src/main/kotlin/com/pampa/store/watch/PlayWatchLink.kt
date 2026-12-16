@@ -1,7 +1,7 @@
 package com.pampa.store.watch
 
 import android.content.Context
-import android.os.SystemClock
+import android.net.Uri
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.tasks.Task
@@ -11,7 +11,7 @@ import com.pampa.store.wear.protocol.Reason
 import com.pampa.store.wear.protocol.WearPaths
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicLong
+import java.io.OutputStream
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.*
@@ -40,10 +40,15 @@ internal class PlayWatchLink(private val context: Context) : WatchLink {
     }
 
     override suspend fun publish(path: String, bytes: ByteArray) {
-        Wearable.getDataClient(context).putDataItem(PutDataRequest.create(path).setData(bytes)).resultOrThrow()
+        Wearable.getDataClient(context).putDataItem(PutDataRequest.create(path).setData(bytes).setUrgent()).resultOrThrow()
     }
 
-    override suspend fun transfer(node: String, path: String, file: File, progress: (Float) -> Unit) {
+    override suspend fun delete(path: String) {
+        val uri = Uri.Builder().scheme("wear").authority(nodes.localNode.resultOrThrow().id).path(path).build()
+        Wearable.getDataClient(context).deleteDataItems(uri).resultOrThrow()
+    }
+
+    override suspend fun transfer(node: String, path: String, file: File, openWithinMs: Long, progress: (Float) -> Unit) {
         val finished = CompletableDeferred<Int>()
         val callback = object : ChannelClient.ChannelCallback() {
             override fun onOutputClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) {
@@ -54,48 +59,13 @@ internal class PlayWatchLink(private val context: Context) : WatchLink {
                 finished.complete(closeReason)
             }
         }
-        val channel = channels.openChannel(node, path).resultOrThrow { channels.close(it) }
+        val channel = withTimeoutOrNull(openWithinMs) {
+            channels.openChannel(node, path).resultOrThrow { channels.close(it) }
+        } ?: throw DeliveryFailure(Reason.EXPIRED)
         try {
             channels.registerChannelCallback(channel, callback).resultOrThrow()
             val output = channels.getOutputStream(channel).resultOrThrow { it.close() }
-            val last = AtomicLong(SystemClock.elapsedRealtime())
-            coroutineScope {
-                val guard = launch {
-                    while (true) {
-                        delay(1_000)
-                        if (SystemClock.elapsedRealtime() - last.get() >= 30_000) throw DeliveryFailure(Reason.STALLED)
-                    }
-                }
-                try {
-                    // La chiusura del canale sblocca anche una write nativa fuori dal controllo delle coroutine.
-                    suspendCancellableCoroutine<Unit> { continuation ->
-                        continuation.invokeOnCancellation { runCatching { channels.close(channel) } }
-                        Dispatchers.IO.dispatch(EmptyCoroutineContext) {
-                            continuation.resumeWith(runCatching {
-                                output.use { sink ->
-                                    file.inputStream().use { input ->
-                                        val size = input.channel.size()
-                                        val buffer = ByteArray(64 * 1024)
-                                        var sent = 0L
-                                        while (continuation.isActive) {
-                                            val n = input.read(buffer)
-                                            if (n == -1) break
-                                            sink.write(buffer, 0, n)
-                                            sent += n
-                                            last.set(SystemClock.elapsedRealtime())
-                                            progress(sent.toFloat() / size)
-                                        }
-                                        if (sent != size) throw IOException()
-                                    }
-                                }
-                            })
-                        }
-                    }
-                    if (finished.await() != ChannelClient.ChannelCallback.CLOSE_REASON_NORMAL) throw IOException()
-                } finally {
-                    guard.cancel()
-                }
-            }
+            sendWatchFile(file, output, finished, progress) { channels.close(channel) }
         } finally {
             withContext(NonCancellable) {
                 val unregister = runCatching { channels.unregisterChannelCallback(channel, callback) }.getOrNull()
@@ -107,6 +77,42 @@ internal class PlayWatchLink(private val context: Context) : WatchLink {
             }
         }
     }
+}
+
+internal suspend fun sendWatchFile(
+    file: File,
+    output: OutputStream,
+    finished: Deferred<Int>,
+    progress: (Float) -> Unit,
+    close: () -> Unit,
+) {
+    // Solo la chiusura del canale può interrompere una write nativa bloccata.
+    suspendCancellableCoroutine<Unit> { continuation ->
+        continuation.invokeOnCancellation { runCatching { close() } }
+        Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+            continuation.resumeWith(runCatching {
+                try {
+                    file.inputStream().use { input ->
+                        val size = input.channel.size()
+                        val buffer = ByteArray(64 * 1024)
+                        var sent = 0L
+                        while (continuation.isActive) {
+                            val n = input.read(buffer)
+                            if (n == -1) break
+                            output.write(buffer, 0, n)
+                            sent += n
+                            progress(if (sent == size) 1f else (sent.toFloat() / size).coerceAtMost(.999999f))
+                        }
+                        if (sent != size) throw IOException()
+                    }
+                } finally {
+                    runCatching { output.close() }
+                }
+            })
+        }
+    }
+    // Dopo l'ultimo byte decide la ricevuta, anche se il polso chiude per primo.
+    withTimeoutOrNull(10_000) { finished.await() }
 }
 
 private suspend fun <T> Task<T>.resultOrThrow(discard: (T) -> Unit = {}): T =

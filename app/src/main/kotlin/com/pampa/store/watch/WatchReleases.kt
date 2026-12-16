@@ -134,3 +134,17 @@ internal fun compactCatalog(rows: List<CatalogEntry>): ByteArray? {
     }
     return encode(rows.map { it.copy(description = "", iconUrl = "") })
 }
+
+internal fun AppEntry.watchVersions(local: LocalReleases? = null): Map<Channel, String> {
+    val variant = local?.packages?.singleOrNull { currentWatchTrust.catalogPackageName(it) == packageName }
+    return Channel.entries.mapNotNull { channel ->
+        val build = if (variant == null) watchRelease(channel)
+        else local!!.select(CachedCatalog(listOf(this)), variant, channel)
+        val version = when (build) {
+            is WatchReleaseResult.Valid -> build.release.version
+            is WatchReleaseResult.DisplayOnly -> build.release.version
+            else -> return@mapNotNull null
+        }
+        channel to version
+    }.toMap()
+}

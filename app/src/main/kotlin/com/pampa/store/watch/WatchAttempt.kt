@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.channels.Channel
 
 internal data class WatchNode(val id: String, val name: String, val nearby: Boolean, val capable: Boolean)
 
@@ -13,7 +14,8 @@ internal interface WatchLink {
     suspend fun nearby(node: String): Boolean
     suspend fun send(node: String, path: String, bytes: ByteArray)
     suspend fun publish(path: String, bytes: ByteArray)
-    suspend fun transfer(node: String, path: String, file: File, progress: (Float) -> Unit)
+    suspend fun delete(path: String)
+    suspend fun transfer(node: String, path: String, file: File, openWithinMs: Long, progress: (Float) -> Unit)
 }
 
 internal suspend fun WatchLink.message(node: String, message: WearMessage) {
@@ -37,6 +39,10 @@ internal class WatchAttempt(
     @Volatile private var expires = 0L
     @Volatile private var phase: Phase? = null
     @Volatile private var sending = false
+    val hasAccepted get() = accepted.isCompleted
+    val offered get() = expires != 0L
+    @Volatile var sent = false
+        private set
     val received get() = final.isCompleted
     val cancelled get() = stop.isCompleted
     val committed get() = phase == Phase.INSTALLING || phase == Phase.AWAITING_CONFIRMATION
@@ -48,6 +54,7 @@ internal class WatchAttempt(
         when (val next = status.phase) {
             Phase.ACCEPT -> if (!accepted.isCompleted) {
                 phase = next
+                update(Step.OFFER, next, 0f)
                 accepted.complete(Unit)
             }
             Phase.DECLINE -> if (!accepted.isCompleted) final.complete(status)
@@ -70,33 +77,62 @@ internal class WatchAttempt(
         if (found != true) throw DeliveryFailure(Reason.NETWORK)
     }
 
-    suspend fun run(prepare: suspend ((Float) -> Unit) -> File): Status = supervisorScope {
+    private suspend fun <T> watchProgress(block: suspend ((Float) -> Unit) -> T): T = coroutineScope {
+        val ticks = Channel<Unit>(Channel.CONFLATED)
+        val guard = launch {
+            while (withTimeoutOrNull(30_000) { ticks.receive() } != null) Unit
+            throw DeliveryFailure(Reason.STALLED)
+        }
+        try {
+            var last = 0f
+            block { fraction ->
+                if (fraction > last) {
+                    last = fraction
+                    ticks.trySend(Unit)
+                }
+            }
+        } finally {
+            guard.cancel()
+        }
+    }
+
+    suspend fun run(prepare: suspend ((Float) -> Unit) -> PreparedApk): Status = supervisorScope {
         val task = async {
             nearby()
             update(Step.DOWNLOAD, null, 0f)
-            val file = withTimeoutOrNull(100_000) { prepare { update(Step.DOWNLOAD, null, it) } }
-                ?: throw DeliveryFailure(Reason.STALLED)
-            nearby()
-            currentCoroutineContext().ensureActive()
-            update(Step.OFFER, null, 0f)
-            expires = now() + 30_000
-            val release = op.release
-            link.message(node, Offer(op.watchId, op.operationId, op.pkg, release.versionCode,
-                release.sha256, release.sizeBytes, expires, ReleaseChannel.valueOf(op.channel.name),
-                op.manual, release.changelog, release.version.short(128), op.revision))
-            if (withTimeoutOrNull(25_000) { accepted.await() } == null) throw DeliveryFailure(Reason.EXPIRED)
-            nearby()
-            if (expires <= now()) throw DeliveryFailure(Reason.EXPIRED)
-            currentCoroutineContext().ensureActive()
-            if (cancelled || final.isCompleted) return@async
-            sending = true
-            update(Step.SENDING, Phase.ACCEPT, 0f)
-            withTimeoutOrNull(150_000) {
-                link.transfer(node, WearPaths.apk(op.operationId), file) {
-                    if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.SENDING, phase, it)
+            val apk = watchProgress { tick -> prepare { tick(it); update(Step.DOWNLOAD, null, it) } }
+            apk.use {
+                nearby()
+                currentCoroutineContext().ensureActive()
+                if (cancelled || final.isCompleted) return@async
+                update(Step.OFFER, null, 0f)
+                expires = now() + 30_000
+                val release = op.release
+                link.message(node, Offer(op.watchId, op.operationId, op.pkg, release.versionCode,
+                    release.sha256, release.sizeBytes, expires, ReleaseChannel.valueOf(op.channel.name),
+                    op.manual, release.changelog, release.version.short(128), op.revision))
+                if (withTimeoutOrNull(25_000) { accepted.await() } == null) throw DeliveryFailure(Reason.EXPIRED)
+                nearby()
+                currentCoroutineContext().ensureActive()
+                if (cancelled || final.isCompleted) return@async
+                update(Step.SENDING, Phase.ACCEPT, 0f)
+                val remaining = expires - now()
+                if (remaining <= 0) throw DeliveryFailure(Reason.EXPIRED)
+                sending = true
+                try {
+                    watchProgress { tick ->
+                        link.transfer(node, WearPaths.apk(op.operationId), apk.file, remaining) {
+                            tick(it)
+                            if (it >= 1f) sent = true
+                            if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.SENDING, phase, it)
+                        }
+                    }
+                    sent = true
+                } catch (e: IOException) {
+                    if (!sent) throw e
                 }
-            } ?: throw DeliveryFailure(Reason.STALLED)
-            if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.WAITING, phase, 1f)
+                if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.WAITING, phase, 1f)
+            }
         }
         try {
             select<Unit> {
@@ -122,6 +158,7 @@ internal class WatchAttempt(
                         withTimeoutOrNull(15_000) { final.await() } ?: outcome(Phase.FAILED, Reason.STALLED)
                     }
                 }
+                phase == Phase.AWAITING_CONFIRMATION -> outcome(Phase.AWAITING_CONFIRMATION)
                 else -> outcome(Phase.FAILED, if (committed) Reason.EXPIRED else Reason.STALLED)
             }
         } catch (e: CancellationException) {

@@ -13,12 +13,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import com.pampa.store.watch.detailWatchVersions
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -62,6 +65,8 @@ import dev.antigravity.fluidengine.ui.fluid.FluidNotification
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHealthPage
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationSettingsPage
+import dev.antigravity.fluidengine.ui.fluid.FluidNotifyPageLabels
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScrollToTopBus
 import dev.antigravity.fluidengine.ui.fluid.FluidSelectHost
@@ -444,8 +449,13 @@ internal fun PampaStoreApp(
                             ) { entry ->
                                 val appId = entry.arguments?.getString("appId").orEmpty()
                                 PushedPage(shell) {
+                                    val detail = state.apps.firstOrNull { it.entry.id == appId }
+                                    val versions by produceState<Map<Channel, String>>(emptyMap(), detail?.entry) {
+                                        value = detail?.let { detailWatchVersions(context.applicationContext, it.entry) }.orEmpty()
+                                    }
                                     DetailScreen(
-                                        app = state.apps.firstOrNull { it.entry.id == appId },
+                                        app = detail,
+                                        watchVersions = versions,
                                         preferences = state.preferences,
                                         prerequisites = state.prerequisites,
                                         onBack = { navController.popBackStack() },
@@ -477,7 +487,7 @@ internal fun PampaStoreApp(
                                     WatchScreen(snapshot, focus, name, { navController.popBackStack() },
                                         { watches.refresh() }, { navController.push(Routes.WatchInstall) },
                                         watches::associate, watches::installApp, watches::installUpdates,
-                                        watches::cancelApp, watches::choose)
+                                        watches::cancelApp, watches::choose, watches::dismissResult)
                                 }
                             }
                             composable(Routes.WatchInstall) {
@@ -516,8 +526,7 @@ internal fun PampaStoreApp(
                             }
                             composable(Routes.Notifications) {
                                 PushedPage(shell) {
-                                    FluidNotificationSettingsPage(
-                                        center = remember(context) { FluidNotify.get(context).center },
+                                    StoreNotificationSettingsPage(
                                         onBack = { navController.popBackStack() },
                                         onOpenHealth = { navController.push(Routes.NotificationHealth) },
                                     )
@@ -765,4 +774,22 @@ private fun Modifier.slideOffBottom(hidden: () -> Float): Modifier = layout { me
     layout(placeable.width, placeable.height) {
         placeable.place(0, (placeable.height * hidden().coerceIn(0f, 1f)).roundToInt())
     }
+}
+
+@Composable
+internal fun StoreNotificationSettingsPage(onBack: () -> Unit, onOpenHealth: () -> Unit) {
+    val context = LocalContext.current
+    val labels = FluidNotifyPageLabels.of(fluidLanguage())
+    // Il contrassegno laterale prende spazio prima del titolo e non va a capo.
+    val compact = LocalDensity.current.fontScale >= 1.5f
+    FluidNotificationSettingsPage(
+        center = remember(context) { FluidNotify.get(context).center },
+        onBack = onBack,
+        onOpenHealth = onOpenHealth,
+        labels = if (!compact) labels else labels.copy(
+            urgent = stringResource(R.string.notify_delivery_urgent),
+            immediate = stringResource(R.string.notify_delivery_now),
+            inDigest = stringResource(R.string.notify_delivery_later),
+        ),
+    )
 }

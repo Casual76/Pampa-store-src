@@ -30,6 +30,7 @@ internal fun WatchScreen(
     updateAll: (String) -> Unit,
     cancel: (String, String) -> Unit,
     choose: (String, String, Channel) -> Unit,
+    dismiss: (String, String) -> Unit = { _, _ -> },
 ) {
     FluidScreen(title = stringResource(R.string.wrist_title), onBack = onBack) {
         if (focus != null) item {
@@ -73,10 +74,10 @@ internal fun WatchScreen(
                     if (device.catalogError) WatchStatus(R.string.wrist_catalog_error)
                 }
             }
-            if (hello == null || device.connection !in setOf(Connection.READY, Connection.OLD, Connection.FAR)) continue
+            if (hello == null || device.connection in setOf(Connection.CONFIRM, Connection.FUTURE, Connection.ABSENT)) continue
             val id = hello.watchInstallId
-            val ready = device.connection != Connection.FAR && hello.canRequestPackageInstalls &&
-                (device.inventory != null || device.connection == Connection.OLD)
+            val ready = hello.canRequestPackageInstalls && (device.connection == Connection.OLD ||
+                device.connection == Connection.READY && device.freshInventory)
             val apps = device.apps.filter { focus == null || it.packageName == focus ||
                 WatchTrust.published.catalogPackageName(focus) != null &&
                     com.pampa.store.data.currentWatchTrust.catalogPackageName(it.packageName) == focus }
@@ -102,14 +103,25 @@ internal fun WatchScreen(
                         FluidListGroup(glass = true) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 WatchHeading(app.name)
-                                app.installed?.let { Text(stringResource(R.string.wrist_build, it)) }
+                                app.installed?.let { code ->
+                                    val version = device.inventory?.find { it.packageName == app.packageName && it.versionCode == code }
+                                        ?.versionName ?: when {
+                                            app.id == com.pampa.store.data.STORE_APP_ID && code == hello.versionCode -> hello.versionName
+                                            op?.release?.versionCode == code -> op.release.version
+                                            else -> code.toString()
+                                        }
+                                    Text(stringResource(R.string.wrist_build, version.ifBlank { code.toString() }))
+                                }
                                 app.available?.let { Text(stringResource(R.string.version_title, it.release.version)) }
-                                app.problem?.let { Text(stringResource(it.text())) }
+                                app.problem?.let { WatchStatus(it.text(), error = true) }
                                 if (app.available != null && !app.actionable && app.problem == null) {
                                     Text(stringResource(R.string.wrist_current))
                                 }
-                                if (op != null) {
-                                    WatchStatus(op.watchMessage())
+                                if (op != null && !op.dismissed) {
+                                    WatchStatus(op.watchMessage(), error = op.reason != null)
+                                    if (!op.pending && op.reason != null) {
+                                        WatchButton(R.string.wrist_dismiss, app.name, watch) { dismiss(id, app.id) }
+                                    }
                                     if (op.step == Step.SENDING || op.step == Step.DOWNLOAD) {
                                         FluidProgressBar({ op.progress }, Modifier.progressSemantics(op.progress))
                                     }
@@ -118,16 +130,18 @@ internal fun WatchScreen(
                                     if (op.step != Step.CANCELLING) {
                                         WatchButton(R.string.action_cancel, app.name, watch) { cancel(id, app.id) }
                                     }
-                                } else {
-                                    val beta = stringResource(R.string.wrist_beta)
-                                    val description = stringResource(R.string.wrist_action, beta, app.name, watch)
-                                    FluidToggleRow(title = beta, checked = app.channel == Channel.BETA,
-                                        modifier = Modifier.semantics { contentDescription = description },
-                                        onCheckedChange = { choose(id, app.id, if (it) Channel.BETA else Channel.STABLE) })
-                                    if (ready && app.actionable) {
-                                        WatchButton(if (installed) R.string.wrist_update else R.string.wrist_install,
-                                            app.name, watch) { install(id, app.id) }
-                                    }
+                                }
+                            }
+                            if (op?.pending != true) {
+                                val beta = stringResource(R.string.wrist_beta)
+                                val description = stringResource(R.string.wrist_action, beta, app.name, watch)
+                                FluidToggleRow(title = beta, checked = app.channel == Channel.BETA,
+                                    modifier = Modifier.semantics { contentDescription = description },
+                                    enabled = device.connection == Connection.READY || device.connection == Connection.OLD,
+                                    onCheckedChange = { choose(id, app.id, if (it) Channel.BETA else Channel.STABLE) })
+                                if (ready && app.actionable) Box(Modifier.padding(16.dp)) {
+                                    WatchButton(if (installed) R.string.wrist_update else R.string.wrist_install,
+                                        app.name, watch) { install(id, app.id) }
                                 }
                             }
                         }
@@ -145,8 +159,9 @@ private fun WatchHeading(text: String) {
 }
 
 @Composable
-private fun WatchStatus(message: Int) {
-    Text(stringResource(message), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+private fun WatchStatus(message: Int, error: Boolean = false) {
+    Text(stringResource(message), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = if (error) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
 }
 
 @Composable

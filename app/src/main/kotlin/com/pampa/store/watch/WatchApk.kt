@@ -7,6 +7,7 @@ import com.pampa.store.data.currentWatchTrust
 import com.pampa.store.engine.StoreInstallWork
 import com.pampa.store.platform.verifyApkFileMetadata
 import com.pampa.store.watch.adb.inspect
+import com.pampa.store.watch.adb.StoreArchive
 import com.pampa.store.wear.protocol.Reason
 import com.pampa.store.wear.protocol.WatchTrust
 import dev.antigravity.fluidengine.transfer.FluidTransferConfig
@@ -23,7 +24,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-private val config = FluidTransferConfig(maxAutoRetries = 0, connectTimeoutMillis = 10_000, readTimeoutMillis = 15_000)
+private val config = FluidTransferConfig(maxAutoRetries = 0, connectTimeoutMillis = 10_000, readTimeoutMillis = 30_000)
 
 private suspend fun InputStream.writeApk(target: File, expected: Long, progress: (Float) -> Unit) {
     val buffer = ByteArray(config.bufferBytes)
@@ -55,17 +56,19 @@ internal suspend fun downloadWatchApk(
     release: WearRelease,
     target: File,
     progress: (Float) -> Unit = {},
+    readTimeout: Int = config.readTimeoutMillis,
+    open: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection },
 ) = withContext(Dispatchers.IO) {
     val request = FluidTransferRequest.download(apkUrl(pkg, repository, release), target, pkg,
         expectedBytes = release.sizeBytes, sha256 = release.sha256, work = StoreInstallWork, maxIntegrityRetries = 0)
     try {
         followApk(request.url) { url ->
             currentCoroutineContext().ensureActive()
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            val connection = open(url).apply {
                 instanceFollowRedirects = false
                 useCaches = false
                 connectTimeout = config.connectTimeoutMillis
-                readTimeout = config.readTimeoutMillis
+                this.readTimeout = readTimeout
                 setRequestProperty("User-Agent", config.userAgent)
                 setRequestProperty("Accept-Encoding", "identity")
             }
@@ -92,7 +95,16 @@ internal suspend fun downloadWatchApk(
     }
 }
 
-internal class WatchApks(private val context: Context) {
+internal class PreparedApk(val file: File, private val release: () -> Unit = {}) : AutoCloseable {
+    override fun close() = release()
+}
+
+internal class WatchApks(
+    context: Context,
+    private val readArchive: (File) -> StoreArchive = { inspect(context, it) },
+) {
+    private val readers = mutableMapOf<File, Int>()
+    private val latest = mutableMapOf<String, File>()
     private val cache = context.cacheDir.resolve("watch-delivery")
     private val locks = mutableMapOf<String, Mutex>()
 
@@ -101,14 +113,19 @@ internal class WatchApks(private val context: Context) {
         cache.listFiles()?.filter { it.name.startsWith("partial-") }?.forEach { it.delete() }
     }
 
-    suspend fun prepare(source: WatchReleases, app: WatchApp, progress: (Float) -> Unit): File {
+    suspend fun prepare(source: WatchReleases, app: WatchApp, progress: (Float) -> Unit): PreparedApk {
         val release = app.available?.release ?: throw DeliveryFailure(Reason.POLICY)
         val lock = synchronized(locks) { locks.getOrPut(app.packageName) { Mutex() } }
         return lock.withLock {
             val file = cache.resolve("${app.packageName}-${release.sha256}.apk")
-            if (file.isFile && verifyApkFileMetadata(file, release.sizeBytes, release.sha256)) {
-                verify(file, app.packageName, release)
-                return@withLock file
+            if (file.isFile) {
+                try {
+                    checkBytes(file, release)
+                    verify(file, app.packageName, release)
+                    return@withLock acquire(app.packageName, file)
+                } catch (_: DeliveryFailure) {
+                    file.delete()
+                }
             }
             val temp = File.createTempFile("partial-", ".apk", cache)
             try {
@@ -119,18 +136,45 @@ internal class WatchApks(private val context: Context) {
                     local.inputStream().use { it.writeApk(temp, release.sizeBytes, progress) }
                 }
                 currentCoroutineContext().ensureActive()
-                if (!verifyApkFileMetadata(temp, release.sizeBytes, release.sha256)) throw DeliveryFailure(Reason.SHA256)
+                checkBytes(temp, release)
                 verify(temp, app.packageName, release)
                 Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                file
+                acquire(app.packageName, file)
             } finally {
                 temp.delete()
             }
         }
     }
 
+    // Due polsi possono usare contemporaneamente versioni diverse dello stesso pacchetto.
+    @Synchronized private fun acquire(pkg: String, file: File): PreparedApk {
+        latest[pkg] = file
+        readers[file] = readers.getOrDefault(file, 0) + 1
+        cache.listFiles()?.filter { it.name.startsWith("$pkg-") && it.name.endsWith(".apk") && it !in readers }
+            ?.forEach { it.delete() }
+        return PreparedApk(file) {
+            synchronized(this) {
+                val remaining = readers.getValue(file) - 1
+                if (remaining > 0) readers[file] = remaining else {
+                    readers.remove(file)
+                    if (latest[pkg] != file) file.delete()
+                }
+            }
+        }
+    }
+
+    private fun checkBytes(file: File, release: WearRelease) {
+        if (file.length() != release.sizeBytes) throw DeliveryFailure(Reason.SIZE)
+        val valid = try {
+            verifyApkFileMetadata(file, release.sizeBytes, release.sha256)
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+        if (!valid) throw DeliveryFailure(Reason.SHA256)
+    }
+
     private fun verify(file: File, pkg: String, release: WearRelease) {
-        val archive = runCatching { inspect(context, file) }.getOrNull() ?: throw DeliveryFailure(Reason.NOT_WEAR)
+        val archive = runCatching { readArchive(file) }.getOrNull() ?: throw DeliveryFailure(Reason.NOT_WEAR)
         archive.problem(pkg, release, currentWatchTrust)?.let { throw DeliveryFailure(it) }
     }
 }

@@ -29,7 +29,8 @@ incodificabili, la pagina segnala l’errore e il telefono rifiuta richieste rif
 Il registro privato in `noBackupFilesDir` si sostituisce atomicamente. Conserva le associazioni,
 i canali, le revisioni pubblicate, gli ultimi 256 ID per il controllo dei duplicati e l’operazione
 per coppia orologio/app. WorkManager esegue lavori ordinari in serie per orologio. I diversi orologi
-possono procedere in parallelo. L’invio ha un limite complessivo di otto minuti. Il listener e il
+possono procedere in parallelo. Un lavoro ha 570 secondi in tutto, perché WorkManager ne concede dieci
+minuti. Se scattano, il motivo mostrato lo dice. Il listener e il
 riavvio non avviano un servizio in primo piano. Senza permesso di notifica l’operazione resta
 consultabile nella pagina.
 
@@ -44,8 +45,9 @@ Dopo `accept` si ricontrollano scadenza e vicinanza e si apre il canale verso il
 Un blocco della scrittura per 30 secondi chiude il canale. L’esito viene dal messaggio `status`.
 Anche `cancel` dopo l’offerta è una richiesta. In assenza di risposta si mostra l’incertezza.
 Il tentativo automatico aggiuntivo è uno solo, per rete o stallo, mai dopo il commit o una richiesta
-di annullamento. L’invio ricomincia dal primo byte con un altro ID. Una conferma già richiesta sul polso
-conserva invece l’ID per l’esito di Android.
+di annullamento. L’invio ricomincia dal primo byte. L’ID resta lo stesso finché il polso non ha accettato;
+dopo, il telefono annulla il vecchio e ne usa uno nuovo. Trascorsi 180 secondi di attesa della conferma il
+lavoro si chiude, ma lo stato resta annullabile fino all’esito o alle 24 ore.
 
 Al rinnovo periodico o manuale del catalogo si chiedono inventari freschi. Le app nuove richiedono
 un gesto. Solo con il consenso nel saluto si accodano aggiornamenti automatici per codici superiori,

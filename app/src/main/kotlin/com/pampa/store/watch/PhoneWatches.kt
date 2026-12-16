@@ -3,13 +3,15 @@ package com.pampa.store.watch
 import android.content.Context
 import androidx.work.*
 import com.pampa.store.PampaStoreApplication
+import com.pampa.store.R
 import com.pampa.store.data.*
 import com.pampa.store.platform.AndroidAppService
-import com.pampa.store.platform.StoreNotifications
+import com.pampa.store.platform.StoreNotifyChannels
 import com.pampa.store.ui.watchMessage
 import com.pampa.store.wear.protocol.Endpoint
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.notify.FluidNotifyMessage
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel as Mailbox
 import kotlinx.coroutines.flow.*
@@ -28,20 +30,42 @@ internal class PhoneWatches(private val context: Context, private val scope: Cor
 
     init {
         dispatch {
-            for (id in state.value.operations.filter { it.pending }.map { it.watchId }.distinct()) {
-                schedule(id, ExistingWorkPolicy.KEEP)
+            val restored = state.value.operations
+            for (op in restored.filter { it.runnable }.distinctBy { it.watchId to it.manual }) {
+                schedule(op, ExistingWorkPolicy.KEEP)
             }
+            var previous = restored.filterNot { it.pending }
+            expire()
             state.collect { next ->
                 mutable.value = next
+                for (op in next.operations) {
+                    val old = previous.firstOrNull { it.operationId == op.operationId }
+                    if (op.deadline > 0 && op.deadline != old?.deadline) {
+                        val delay = (op.deadline - System.currentTimeMillis()).coerceAtLeast(0)
+                        worker.enqueueUniqueWork("watch-expire-${op.operationId}", ExistingWorkPolicy.REPLACE,
+                            OneTimeWorkRequestBuilder<WatchWorker>().setInputData(workDataOf("expire" to true))
+                                .setInitialDelay(delay, TimeUnit.MILLISECONDS).build())
+                    }
+                    if (op.step != old?.step || op.phase != old?.phase) {
+                        runCatching { FluidNotify.get(context).post(watchNotification(context, next, op)) }
+                    }
+                }
+                previous = next.operations
             }
         }
         dispatch {
             for ((node, path, bytes) in inbox) {
-                val unknown = path == Endpoint.HELLO.path && state.value.devices.none {
-                    it.node.id == node && it.node.nearby && it.node.capable
+                try {
+                    val unknown = path == Endpoint.HELLO.path && state.value.devices.none {
+                        it.node.id == node && it.node.nearby && it.node.capable
+                    }
+                    receive(node, path, bytes)
+                    if (unknown && !state.value.checking) this@PhoneWatches.refresh()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    mutable.update { it.copy(unavailable = true) }
                 }
-                receive(node, path, bytes)
-                if (unknown && !state.value.checking) this@PhoneWatches.refresh()
             }
         }
     }
@@ -73,66 +97,72 @@ internal class PhoneWatches(private val context: Context, private val scope: Cor
     fun associate(node: String, watch: String) = dispatch { confirm(node, watch) }
     fun installApp(watch: String, app: String) = dispatch { install(watch, app) }
     fun installUpdates(watch: String) = dispatch { updateAll(watch) }
+    fun dismissResult(watch: String, app: String) = dispatch { dismiss(watch, app) }
     fun cancelApp(watch: String, app: String) = dispatch { cancel(watch, app) }
     fun choose(watch: String, app: String, channel: Channel) = dispatch { channel(watch, app, channel) }
 
     fun message(node: String, path: String, bytes: ByteArray) {
         if (path == Endpoint.INSTALL_REQUEST.path) {
-            if (bytes.size > Endpoint.INSTALL_REQUEST.maxBytes) return
-            worker.enqueue(OneTimeWorkRequestBuilder<WatchWorker>()
-                .setInputData(workDataOf("node" to node, "request" to bytes)).build())
+            requestWork(node, bytes)?.let { worker.enqueue(it) }
         } else inbox.trySend(Triple(node, path, bytes))
     }
 
-    private fun schedule(watch: String, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
-        worker.enqueueUniqueWork("watch-delivery-$watch", policy,
-            OneTimeWorkRequestBuilder<WatchWorker>().setInputData(workDataOf("watch" to watch)).build())
+    private fun schedule(op: WatchOp, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
+        worker.enqueueUniqueWork("watch-delivery-${op.watchId}-${op.manual}", policy, deliveryWork(op.watchId, op.manual))
     }
 
-    suspend fun process(data: Data) {
+    suspend fun process(data: Data): Boolean {
+        val started = System.nanoTime()
         val phone = delivery.await()
+        if (data.getBoolean("expire", false)) {
+            phone.expire()
+            return true
+        }
+        phone.refresh(auto = data.getBoolean("auto", false))
         val watch = data.getString("watch")
         if (watch == null) {
-            phone.refresh(auto = data.getBoolean("auto", false))
-            val node = data.getString("node") ?: return
-            phone.receive(node, Endpoint.INSTALL_REQUEST.path, data.getByteArray("request") ?: return)
-            return
+            phone.processRequest(data)
+            return true
         }
-        phone.refresh()
-        coroutineScope {
-            val monitoring = launch {
-                phone.state.map { current ->
-                    current.operations.firstOrNull { it.watchId == watch && it.pending }
-                }.filterNotNull().distinctUntilChangedBy { it.operationId to (it.step to it.phase) }.collect {
-                    runCatching { notify(phone.state.value, it) }
-                }
-            }
-            try {
-                phone.runNext(watch)
-            } finally {
-                monitoring.cancelAndJoin()
-                runCatching { FluidNotify.get(context).cancel("watch-$watch") }
-            }
-        }
+        val remaining = WORK_LIMIT_MS - (System.nanoTime() - started) / 1_000_000L
+        return phone.runNext(watch, data.getBoolean("manual", true), remaining)
     }
+}
 
-    private fun notify(snapshot: WatchState, op: WatchOp) {
-        val device = snapshot.devices.firstOrNull { it.hello?.watchInstallId == op.watchId } ?: return
-        val name = device.apps.firstOrNull { it.id == op.appId }?.name ?: op.pkg
-        FluidNotify.get(context).post(FluidNotifyMessage(
-            id = "watch-${op.watchId}", channel = StoreNotifications.ChannelId,
-            title = "${device.node.name} · $name", text = context.getString(op.watchMessage()),
-            open = "pampastore://watch", onlyAlertOnce = true,
-        ))
-    }
+internal fun requestWork(node: String, bytes: ByteArray): OneTimeWorkRequest? {
+    if (bytes.size > Endpoint.INSTALL_REQUEST.maxBytes) return null
+    return OneTimeWorkRequestBuilder<WatchWorker>()
+        .setInputData(workDataOf("node" to node, "request" to bytes)).build()
+}
+
+internal suspend fun WatchDelivery.processRequest(data: Data) {
+    val node = data.getString("node") ?: return
+    receive(node, Endpoint.INSTALL_REQUEST.path, data.getByteArray("request") ?: return)
+}
+
+internal fun deliveryWork(watch: String, manual: Boolean): OneTimeWorkRequest {
+    val work = OneTimeWorkRequestBuilder<WatchWorker>().setInputData(workDataOf("watch" to watch, "manual" to manual))
+    if (!manual) work.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+    return work.build()
+}
+
+internal fun watchNotification(context: Context, snapshot: WatchState, op: WatchOp): FluidNotifyMessage {
+    val device = snapshot.devices.firstOrNull { it.hello?.watchInstallId == op.watchId }
+    val name = device?.apps?.firstOrNull { it.id == op.appId }?.name ?: op.pkg
+    val watch = device?.node?.name ?: context.getString(R.string.wrist_title)
+    return FluidNotifyMessage(
+        id = "watch-${op.watchId}-${op.appId}", channel = StoreNotifyChannels.WATCH,
+        title = "$watch · $name", text = context.getString(op.watchMessage()),
+        open = "pampastore://watch", onlyAlertOnce = true,
+    )
 }
 
 // Lavori ordinari e limitati nel tempo. Nessun avvio di un servizio dataSync da un listener o dal riavvio.
 class WatchWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
-            (applicationContext as PampaStoreApplication).watches.process(inputData)
-            Result.success()
+            val finished = (applicationContext as PampaStoreApplication).watches.process(inputData)
+            if (finished) Result.success() else Result.retry()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -145,5 +175,22 @@ class WatchWorker(context: Context, parameters: WorkerParameters) : CoroutineWor
             WorkManager.getInstance(context).enqueueUniqueWork("watch-refresh", ExistingWorkPolicy.KEEP,
                 OneTimeWorkRequestBuilder<WatchWorker>().setInputData(workDataOf("auto" to true)).build())
         }
+    }
+}
+
+// La scheda non inizializza il coordinatore, non chiede saluti e non pianifica lavori.
+internal suspend fun detailWatchVersions(context: Context, entry: AppEntry): Map<Channel, String> = withContext(Dispatchers.IO) {
+    if (com.pampa.store.wear.protocol.WatchTrust.published.catalogPackageName(entry.packageName) == null) {
+        return@withContext emptyMap()
+    }
+    try {
+        val builds = entry.watchVersions(localReleases(context))
+        if (builds.isEmpty() || WatchBook.read(context.noBackupFilesDir).associations.isNotEmpty()) return@withContext builds
+        val connected = withTimeoutOrNull(6_000) { PlayWatchLink(context).nodes().any { it.nearby } }
+        if (connected == true) builds else emptyMap()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        emptyMap()
     }
 }

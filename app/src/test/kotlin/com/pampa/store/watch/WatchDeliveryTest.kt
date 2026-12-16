@@ -7,91 +7,10 @@ import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class WatchDeliveryTest {
-    @get:Rule val folder = TemporaryFolder()
-    private val app = watchFixture()
-    private val id = WearIds.newOperationId()
-    private val other = WearIds.newOperationId()
-    private val caps = listOf("catalog", "inventory", "install-request")
-    private val hello = Hello(id, "2", 2, 36, listOf("arm64-v8a"), true, capabilities = caps)
-    private val installed = InventoryEntry(app.packageName, 1, "1", listOf(PUBLIC_SIGNER))
-    private val store = StoreReleaseChannels(wear = watchFixture(WatchTrust.STORE_PACKAGE).wear)
-    private var data = WatchReleases(CachedCatalog(listOf(app)), WatchTrust.published)
-    private var now = 1_000L
-    private val scheduled = mutableListOf<String>()
-    private lateinit var phone: WatchDelivery
-    private val offers = mutableListOf<Offer>()
-    private val files = mutableListOf<String>()
-    private val catalogs = mutableMapOf<String, Catalog>()
-    private var published = 0
-    private var watches = mapOf("a" to hello)
-    private var peers: List<WatchNode>? = null
-    private var noServices = false
-    private var silent = false
-    private var inventory = listOf<InventoryEntry>()
-    private var onOffer: suspend (Offer) -> Unit = { answer(it, Phase.ACCEPT) }
-    private var onSend: suspend (Offer) -> Unit = { answer(it, Phase.INSTALLED) }
-    private var onCancel: suspend (Cancel) -> Unit = { receive("a", Status(id, it.operationId, Phase.CANCELLED)) }
-    private val link = object : WatchLink {
-        override suspend fun nodes() = if (noServices) throw IOException() else peers ?: watches.keys.map { WatchNode(it, "Watch $it", true, true) }
-        override suspend fun nearby(node: String) = node in watches
-        override suspend fun send(node: String, path: String, bytes: ByteArray) {
-            when (val message = (WearCodec.decode(path, bytes) as Decoded.Valid).message) {
-                is HelloRequest -> {
-                    if (silent) return
-                    val reply = watches.getValue(node)
-                    receive(node, reply)
-                    receive(node, Inventory(reply.watchInstallId, inventory))
-                }
-                is Offer -> {
-                    assertEquals(watches.getValue(node).watchInstallId, message.watchInstallId)
-                    offers += message
-                    onOffer(message)
-                }
-                is Cancel -> onCancel(message)
-                else -> fail("Messaggio inatteso")
-            }
-        }
-        override suspend fun publish(path: String, bytes: ByteArray) {
-            catalogs[path] = (WearCodec.decode(Endpoint.CATALOG.path, bytes) as Decoded.Valid).message as Catalog
-            published++
-        }
-        override suspend fun transfer(node: String, path: String, file: File, progress: (Float) -> Unit) {
-            val offer = offers.single { it.operationId == WearPaths.apkOperationId(path) }
-            assertEquals(node, watches.entries.single { it.value.watchInstallId == offer.watchInstallId }.key)
-            assertEquals("apk", file.readText())
-            files += node
-            progress(.5f)
-            onSend(offer)
-        }
-    }
-
-    private suspend fun start(auto: Boolean = false) {
-        phone = WatchDelivery(folder.root, link, { data }, { _, _ ->
-            folder.root.resolve("test.apk").apply { writeText("apk") }
-        }, { scheduled += it }, { now })
-        phone.refresh(auto)
-    }
-
-    private suspend fun receive(node: String, message: WearMessage) =
-        phone.receive(node, message.endpoint.path, requireNotNull(WearCodec.encode(message)))
-
-    private suspend fun answer(offer: Offer, phase: Phase, reason: Reason? = null, node: String = "a") =
-        receive(node, Status(offer.watchInstallId, offer.operationId, phase, reason))
-
-    private fun last() = phone.state.value.operations.single { it.watchId == id && it.appId == app.id }
-
-    private suspend fun runOne() {
-        start()
-        phone.install(id, app.id)
-        phone.runNext(id)
-    }
-
+internal class WatchDeliveryTest : WatchPhoneFixture() {
     @Test fun `successo solo dopo accept e ricevuta con UUID e nodo esatti`() = runTest {
         onOffer = {
             answer(it, Phase.INSTALLED)
@@ -150,13 +69,14 @@ class WatchDeliveryTest {
         onSend = { awaitCancellation() }
         runOne()
         assertEquals(Reason.STALLED, last().reason)
-        assertTrue(files.size in 2..3)
+        assertEquals(2, files.size)
     }
 
     @Test fun `conferma mai data libera la coda senza un secondo invio`() = runTest {
         onSend = { answer(it, Phase.AWAITING_CONFIRMATION) }
         runOne()
-        assertEquals(Reason.EXPIRED, last().reason)
+        assertEquals(Phase.AWAITING_CONFIRMATION, last().phase)
+        assertTrue(last().pending)
         assertEquals(1, offers.size)
     }
 
@@ -213,8 +133,8 @@ class WatchDeliveryTest {
         val request = InstallRequest(id, WearIds.newOperationId(), app.id, catalogRevision = catalogs.values.single().revision)
         receive("b", request)
         receive("a", request.copy(watchInstallId = other))
-        receive("a", request.copy(appId = "altra"))
-        receive("a", request.copy(catalogRevision = "vecchia"))
+        receive("a", request.copy(appId = "altra", operationId = WearIds.newOperationId()))
+        receive("a", request.copy(catalogRevision = "vecchia", operationId = WearIds.newOperationId()))
         assertTrue(scheduled.isEmpty())
         receive("a", request)
         phone.runNext(id)
@@ -243,11 +163,11 @@ class WatchDeliveryTest {
         assertTrue(catalogs.values.single().apps.isEmpty())
     }
 
-    @Test fun `nessuna ripubblicazione identica né APK incompatibile`() = runTest {
+    @Test fun `ripubblica sempre senza APK incompatibili`() = runTest {
         watches = mapOf("a" to hello.copy(abis = listOf("x86")))
         start()
         phone.refresh(false)
-        assertEquals(1, published)
+        assertEquals(2, published)
         assertTrue(catalogs.values.single().apps.isEmpty())
     }
 
@@ -319,7 +239,7 @@ class WatchDeliveryTest {
         phone.channel(other, app.id, Channel.BETA)
         start()
         assertEquals(listOf(info.stable, beta), phone.state.value.devices.map { it.apps.last().available?.release })
-        assertEquals(3, published)
+        assertEquals(6, published)
     }
 
     @Test fun `una ricevuta di installazione impedisce nuove offerte identiche prima del prossimo inventario`() = runTest {
@@ -528,6 +448,72 @@ class WatchDeliveryTest {
         watches = mapOf("nuovo" to hello)
         phone.refresh()
         assertEquals(listOf("nuovo"), phone.state.value.devices.map { it.node.id })
-        assertEquals(1, published)
+        assertEquals(2, published)
+    }
+
+    @Test fun `stessa identità su due nodi chiede conferma`() = runTest {
+        watches = mapOf("a" to hello, "b" to hello)
+        start()
+        assertEquals(listOf(Connection.READY, Connection.CONFIRM), phone.state.value.devices.map { it.connection })
+        assertEquals(1, catalogs.size)
+    }
+
+    @Test fun `elimina il catalogo precedente solo dopo conferma del nuovo orologio`() = runTest {
+        start()
+        watches = mapOf("a" to hello.copy(watchInstallId = other))
+        phone.refresh()
+        assertTrue(deleted.isEmpty())
+        phone.confirm("a", other)
+        assertEquals(listOf(WearPaths.catalog(id)), deleted)
+        assertEquals(setOf(WearPaths.catalog(other)), catalogs.keys)
+    }
+
+    @Test fun `il tempo complessivo ha un motivo distinto dallo stallo`() = runTest {
+        onSend = { repeat(60) { delay(10_000); report((it + 1) / 60f) } }
+        runOne()
+        assertEquals(WORK_LIMIT_MS, currentTime)
+        assertTrue(last().timeLimit)
+        assertEquals(1, offers.size)
+    }
+
+    @Test fun `un annullamento dopo il riavvio non si perde nel secondo tentativo`() = runTest {
+        start()
+        val request = wish()
+        receive(request)
+        onPrepare = { throw IOException() }
+        val run = launch { phone.runNext(id) }
+        runCurrent()
+        run.cancelAndJoin()
+        start()
+        receive(Cancel(id, request.operationId))
+        phone.runNext(id)
+        assertEquals(1, prepared)
+        assertTrue(offers.isEmpty())
+    }
+
+    @Test fun `dopo l'ultimo byte un errore di rete esplicito del polso ammette un solo nuovo invio`() = runTest {
+        onSend = {
+            report(1f)
+            if (files.size == 1) answer(it, Phase.FAILED, Reason.NETWORK) else answer(it, Phase.INSTALLED)
+        }
+        runOne()
+        assertEquals(2, files.size)
+        assertEquals(Phase.INSTALLED, last().phase)
+    }
+
+    @Test fun `la sola chiusura dopo l'ultimo byte attende lo stato e non riprova`() = runTest {
+        onSend = {
+            report(1f)
+            throw IOException()
+        }
+        start()
+        phone.install(id, app.id)
+        val worker = launch { phone.runNext(id) }
+        runCurrent()
+        assertTrue(last().pending)
+        answer(offers.single(), Phase.INSTALLED)
+        worker.join()
+        assertEquals(1, files.size)
+        assertEquals(Phase.INSTALLED, last().phase)
     }
 }
