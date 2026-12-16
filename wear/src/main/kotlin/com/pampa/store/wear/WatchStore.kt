@@ -39,6 +39,8 @@ private data class StoreRecord(
     val transfer: Transfer? = null,
     val receipts: Map<String, Receipt> = emptyMap(),
     val news: Map<String, Offer> = emptyMap(),
+    val notices: Map<String, Reason?> = emptyMap(),
+    val dismissed: Map<String, String> = emptyMap(),
     val schema: Int = 1,
 )
 
@@ -55,7 +57,7 @@ internal data class StoreState(
     val transfer: Transfer? = null,
     val sessions: List<InstallSession> = emptyList(),
     val news: List<Offer> = emptyList(),
-    val reason: Reason? = null,
+    val notices: Map<String, Reason?> = emptyMap(),
 )
 
 internal fun InstallSession.status(): Status {
@@ -132,7 +134,7 @@ internal class WatchStore(
         state.value = state.value.copy(
             catalog = saved.catalog, updated = saved.updated, automatic = saved.automatic,
             channels = saved.channels, inherited = saved.inherited,
-            request = saved.request, transfer = state.value.transfer?.takeIf {
+            notices = saved.notices, request = saved.request, transfer = state.value.transfer?.takeIf {
                 it.offer == saved.transfer?.offer && saved.transfer?.status?.phase == WirePhase.ACCEPT
             } ?: saved.transfer,
             news = saved.news.values.filter { offer ->
@@ -269,12 +271,17 @@ internal class WatchStore(
         save(saved.copy(channels = channels))
     }
 
-    private fun problem(reason: Reason?) {
-        state.value = state.value.copy(reason = reason)
+    fun dismiss(name: String) {
+        val completed = installer.sessions[name]?.takeUnless { it.phase.active }
+        val dismissed = if (completed == null) saved.dismissed else saved.dismissed + (name to completed.offer.operationId)
+        save(saved.copy(notices = saved.notices - name, dismissed = dismissed))
     }
 
     /** Punto di scelta della fonte. O7 potrà offrire qui il download autonomo. */
     suspend fun request(app: CatalogEntry) {
+        fun problem(reason: Reason) {
+            save(saved.copy(notices = saved.notices + (app.packageName to reason)))
+        }
         val node = saved.node
         if (app !in saved.catalog?.apps.orEmpty() || app.packageName !in installable) return problem(Reason.POLICY)
         if (!installer.allowed) return problem(Reason.PERMISSION)
@@ -284,8 +291,7 @@ internal class WatchStore(
         val channel = saved.channels[app.packageName] ?: saved.inherited[app.packageName] ?: ReleaseChannel.STABLE
         val message = InstallRequest(identity.id, WearIds.newOperationId(), app.id, channel, saved.catalog?.revision.orEmpty())
         val pending = PendingRequest(message, app.packageName, now + 15 * 60_000)
-        save(saved.copy(request = pending))
-        problem(null)
+        save(saved.copy(request = pending, notices = saved.notices - app.packageName))
         schedule(pending.expires)
         send(node, message)
     }
@@ -321,7 +327,7 @@ internal class WatchStore(
         val accepted = Status(identity.id, id, WirePhase.ACCEPT)
         save(saved.copy(transfer = Transfer(offer, accepted), request = null,
             inherited = saved.inherited + (name to offer.channel)))
-        problem(null)
+        dismiss(name)
         delivery.offer = offer
         schedule(offer.expiresAtEpochMs)
         send(node, accepted)
@@ -385,19 +391,20 @@ internal class WatchStore(
     private fun finish(offer: Offer, phase: WirePhase, reason: Reason? = null) {
         val node = saved.node ?: return
         val status = Status(identity.id, offer.operationId, phase, reason)
-        remember(node, status, offer.expiresAtEpochMs)
-        problem(reason)
+        val show = offer.packageName in installable && (offer.manual || phase != WirePhase.DECLINE)
+        val notices = if (show) saved.notices + (offer.packageName to reason) else saved.notices
+        remember(node, status, offer.expiresAtEpochMs, notices)
         send(node, status)
     }
 
-    private fun remember(node: String, status: Status, expires: Long) {
+    private fun remember(node: String, status: Status, expires: Long, notices: Map<String, Reason?>) {
         val id = status.operationId
         val request = saved.request?.takeUnless { it.message.operationId == id }
         val transfer = saved.transfer?.takeUnless { it.offer.operationId == id }
         if (request == null && transfer == null) timeout?.cancel()
         if (delivery.offer?.operationId == id) delivery.offer = null
         val receipt = Receipt(node, status, maxOf(expires, now + CONFIRM_WINDOW))
-        save(saved.copy(transfer = transfer, request = request,
+        save(saved.copy(transfer = transfer, request = request, notices = notices,
             receipts = saved.receipts.filterValues { it.expires > now } + (id to receipt)))
     }
 
@@ -421,7 +428,12 @@ internal class WatchStore(
         val old = saved.receipts[status.operationId]?.status
         if (status != old) {
             val announced = saved.transfer?.status == status
-            remember(session.node, status, offer.expiresAtEpochMs)
+            val notices = when {
+                session.phase.active || session.phase == Phase.INSTALLED -> saved.notices - offer.packageName
+                saved.dismissed[offer.packageName] == offer.operationId -> saved.notices
+                else -> saved.notices + (offer.packageName to session.reason)
+            }
+            remember(session.node, status, offer.expiresAtEpochMs, notices)
             if (!announced) send(session.node, status)
             if (session.phase == Phase.INSTALLED) inventory(session.node)
         }
@@ -449,8 +461,9 @@ internal class WatchStore(
             }
             request != null -> {
                 val status = Status(identity.id, id, WirePhase.CANCELLED)
-                remember(node, status, request.expires)
-                problem(reason)
+                val cause = reason ?: if (from != null) Reason.UNAVAILABLE else null
+                val notices = if (cause == null) saved.notices else saved.notices + (request.packageName to cause)
+                remember(node, status, request.expires, notices)
                 send(node, status)
             }
         }

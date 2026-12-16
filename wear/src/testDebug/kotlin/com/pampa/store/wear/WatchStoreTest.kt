@@ -140,13 +140,13 @@ class WatchStoreTest {
         val request = waitFor<InstallRequest>()
         send(Cancel(offer.watchInstallId, request.operationId))
         assertNull(state.value.request)
-        assertEquals(Reason.UNAVAILABLE, state.value.reason)
+        assertEquals(Reason.UNAVAILABLE, state.value.notices[entry.packageName])
     }
 
     @Test fun unRifiutoAutomaticoNonDiventaUnAvviso() = scenario { offer ->
         send(offer.copy(manual = false))
         assertEquals(Reason.AUTO_UPDATE_OFF, waitFor<Status>().reason)
-        assertNull(state.value.reason)
+        assertNull(state.value.notices[entry.packageName])
     }
 
     @Test fun salutoRecuperaLaRicevutaNonConsegnata() = scenario { offer ->
@@ -222,7 +222,7 @@ class WatchStoreTest {
         next.start()
         next.refresh()
         assertNull(next.state.value.request)
-        assertEquals(Reason.EXPIRED, next.state.value.reason)
+        assertEquals(Reason.EXPIRED, next.state.value.notices[entry.packageName])
         assertEquals(pending.operationId, waitFor<Cancel>().operationId)
         next.send(offer)
         assertEquals(offer, next.state.value.transfer?.offer)

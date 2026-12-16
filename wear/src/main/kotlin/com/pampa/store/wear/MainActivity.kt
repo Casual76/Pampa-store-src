@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
                                             InstallConfirmationActivity.open(this@MainActivity, session.sessionId)
                                         else app.enqueue { app.store.refresh() }
                                     },
+                                    dismiss = { name -> app.enqueue { app.store.dismiss(name) } },
                                     permission = ::allowInstalls,
                                     notifications = { notify.launch(Manifest.permission.POST_NOTIFICATIONS) },
                                 )

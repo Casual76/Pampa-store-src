@@ -91,7 +91,8 @@ class StoreUiTest {
 
     @Test fun lavvisoRestaAccantoAlToccoEdEAnnunciatoConIlNome() {
         val state = mutableStateOf(StoreState(allowed = true, catalog = Catalog(listOf(weather), "r")))
-        home(state.value, { state.value = state.value.copy(reason = Reason.NETWORK) }, {}, current = { state.value })
+        home(state.value, { state.value = state.value.copy(notices = mapOf(weather.packageName to Reason.NETWORK)) },
+            {}, current = { state.value }, dismiss = { state.value = state.value.copy(notices = state.value.notices - it) })
         tap(hasText("Catalogo"))
         tap(hasText(weather.name))
         tap(hasContentDescription("Installa FluidWeather 2.0"))
@@ -99,10 +100,12 @@ class StoreUiTest {
             SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
         compose.onNode(alert).assertIsDisplayed()
         tap(hasContentDescription("Nascondi avviso per FluidWeather"))
+        compose.onNode(alert).assertDoesNotExist()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Installa FluidWeather 2.0"))
     }
 
     @Test fun esitoRimovibileAncheConTestoGrande() {
-        home(StoreState(allowed = true, sessions = listOf(session.copy(phase = Phase.ABORTED))), {}, {})
+        home(StoreState(allowed = true, notices = mapOf(weather.packageName to null)), {}, {})
         tap(hasContentDescription("Nascondi avviso per FluidWeather"))
     }
 
@@ -132,14 +135,14 @@ class StoreUiTest {
     }
 
     private fun home(state: StoreState, request: (CatalogEntry) -> Unit, automatic: (Boolean) -> Unit,
-        current: () -> StoreState = { state }, notifications: () -> Unit = {}) {
+        current: () -> StoreState = { state }, notifications: () -> Unit = {}, dismiss: (String) -> Unit = {}) {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
                 Box(Modifier.size(192.dp)) {
                     FluidWearTheme {
                         FluidMotionPolicyProvider {
                             AppScaffold {
-                                StoreContent(current(), null, {}, request, {}, automatic, { _, _ -> }, {}, {}, notifications)
+                                StoreContent(current(), null, {}, request, {}, automatic, { _, _ -> }, {}, {}, notifications, dismiss)
                             }
                         }
                     }
