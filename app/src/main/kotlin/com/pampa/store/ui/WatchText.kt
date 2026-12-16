@@ -43,7 +43,7 @@ internal fun Phase.text() = when (this) {
     Phase.CANCELLED -> R.string.wrist_cancelled
 }
 
-internal fun WatchOp.watchMessage(): Int = reason?.text() ?: when (step) {
+internal fun WatchOp.watchMessage(): Int = if (timeLimit) R.string.wrist_time_limit else reason?.text() ?: when (step) {
     Step.QUEUED -> R.string.wrist_queued
     Step.DOWNLOAD -> R.string.wrist_download
     Step.OFFER -> R.string.wrist_offer

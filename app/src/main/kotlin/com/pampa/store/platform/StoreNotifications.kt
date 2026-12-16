@@ -14,6 +14,8 @@ import dev.antigravity.fluidengine.notify.FluidNotifyImportance
 import dev.antigravity.fluidengine.notify.FluidNotifyMessage
 
 internal object StoreNotifyChannels {
+    const val WATCH = "watch_delivery"
+
     /** Richieste di contatto, cose condivise, «I tuoi dispositivi». */
     const val PEOPLE = "people"
 
@@ -33,6 +35,13 @@ internal object StoreNotifyChannels {
     )
 
     fun all(context: Context): List<FluidNotifyChannel> = listOf(
+        FluidNotifyChannel(
+            id = WATCH,
+            name = context.getString(R.string.wrist_title),
+            description = context.getString(R.string.wrist_notifications),
+            importance = FluidNotifyImportance.Normal,
+            digestible = false,
+        ),
         FluidNotifyChannel(
             id = StoreNotifications.ChannelId,
             name = context.getString(R.string.notify_channel_updates_name),
