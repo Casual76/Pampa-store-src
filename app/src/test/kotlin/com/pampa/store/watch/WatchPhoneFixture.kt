@@ -67,7 +67,12 @@ internal open class WatchPhoneFixture {
             catalogs[path] = (WearCodec.decode(Endpoint.CATALOG.path, bytes) as Decoded.Valid).message as Catalog
             published++
         }
-        override suspend fun transfer(node: String, path: String, file: File, progress: (Float) -> Unit) {
+        override suspend fun delete(path: String) {
+            catalogs.remove(path)
+            deleted += path
+        }
+        override suspend fun transfer(node: String, path: String, file: File, openWithinMs: Long, progress: (Float) -> Unit) {
+            assertTrue(openWithinMs in 1..30_000)
             val offer = offers.last { it.operationId == WearPaths.apkOperationId(path) }
             assertEquals(node, watches.entries.single { it.value.watchInstallId == offer.watchInstallId }.key)
             assertEquals("apk", file.readText())
