@@ -19,11 +19,12 @@ import kotlinx.coroutines.launch
 
 internal class WearApplication : Application() {
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    val installer by lazy { WearPackageInstaller(this, watchTrust) {} }
+    val store by lazy { WatchStore(this, io, PlayLink(this)) }
+    val installer get() = store.installer
 
     override fun onCreate() {
         super.onCreate()
-        enqueue { installer.reconcile() }
+        enqueue { store.start() }
     }
 
     fun enqueue(done: () -> Unit = {}, work: suspend () -> Unit) {
