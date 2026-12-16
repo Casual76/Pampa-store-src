@@ -1,7 +1,5 @@
 package com.pampa.store.wear
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -107,7 +105,8 @@ internal fun StoreContent(
                             WirePhase.VERIFYING -> stringResource(R.string.verifying)
                             else -> stringResource(R.string.installing)
                         }
-                        Note(stringResource(R.string.app_version, appName(transfer.offer.packageName), status))
+                        Note(stringResource(R.string.app_version, appName(transfer.offer.packageName), status),
+                            progress = transfer.status.progress.takeIf { transfer.status.phase == WirePhase.RECEIVING })
                     }
                     item { CancelButton(transfer.offer.packageName) { cancel(transfer.offer.operationId) } }
                 }
@@ -194,7 +193,7 @@ internal fun StoreContent(
                         Control(stringResource(R.string.automatic), stringResource(if (enabled) R.string.enabled else R.string.disabled),
                             Modifier.toggleable(enabled, role = Role.Switch, onValueChange = automatic))
                     }
-                    if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    if (!state.notificationsAllowed) {
                         item { Action(stringResource(R.string.notification_setting), click = notifications) }
                     }
                     item { Heading(stringResource(R.string.channel)) }
@@ -275,9 +274,10 @@ private fun Heading(text: String) {
 }
 
 @Composable
-private fun Note(text: String, alert: Boolean = false) {
+private fun Note(text: String, alert: Boolean = false, progress: Float? = null) {
     Text(text, Modifier.fillMaxWidth().padding(FluidWearDimens.TransportGap).semantics {
         if (alert) liveRegion = LiveRegionMode.Polite
+        if (progress != null) progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
     }, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
         color = if (alert) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
 }

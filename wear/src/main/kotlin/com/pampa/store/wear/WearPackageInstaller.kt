@@ -141,7 +141,13 @@ internal class WearPackageInstaller(
             if (silent && flags.noUserAction) setRequireUserAction(SessionParams.USER_ACTION_NOT_REQUIRED)
             else if (kind != InstallKind.FIRST) setRequireUserAction(SessionParams.USER_ACTION_REQUIRED)
         }
-        val id = manager.createSession(params)
+        val id = try {
+            manager.createSession(params)
+        } catch (_: java.io.IOException) {
+            throw Rejected(if (directory.usableSpace < offer.sizeBytes) Reason.SPACE else Reason.INSTALLER)
+        } catch (_: SecurityException) {
+            throw Rejected(Reason.PERMISSION)
+        }
         val session = InstallSession(id, node, offer, apk.version, kind, bootCount, bootEpoch, Phase.WRITING,
             now + CONFIRM_WINDOW, if (silent) now else lastSilent)
         writing.add(id)
@@ -208,7 +214,8 @@ internal class WearPackageInstaller(
             }
             Phase.INSTALLED -> if (observed(session) == Phase.INSTALLED) record(session.copy(phase = phase, reason = null))
                 else fail(session)
-            Phase.ABORTED -> record(session.copy(phase = phase, reason = Reason.USER_DECLINED))
+            Phase.ABORTED -> record(session.copy(phase = phase,
+                reason = if (session.phase == Phase.CONFIRM) Reason.USER_DECLINED else Reason.INSTALLER))
             else -> fail(session, when (status) {
                 PackageInstaller.STATUS_FAILURE_STORAGE -> Reason.SPACE
                 PackageInstaller.STATUS_FAILURE_BLOCKED -> Reason.POLICY

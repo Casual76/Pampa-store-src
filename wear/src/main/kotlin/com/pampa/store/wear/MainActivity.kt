@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -35,14 +36,17 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) operation = intent.getStringExtra(OPEN_OPERATION)
         setContent {
             val ambient = rememberFluidAmbientState(this)
-            val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+            val pages = rememberSaveableStateHolder()
+            val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+                app.enqueue { app.store.refresh() }
+            }
             FluidWearTheme {
                 CompositionLocalProvider(LocalFluidWearAmbient provides ambient) {
                     if (ambient.isAmbient) {
                         Box(Modifier.fillMaxSize().fluidBurnInShift(ambient), contentAlignment = Alignment.Center) {
                             Text(stringResource(R.string.app_name))
                         }
-                    } else {
+                    } else pages.SaveableStateProvider("store") {
                         val state by app.store.state.collectAsStateWithLifecycle()
                         FluidMotionPolicyProvider {
                             AppScaffold {
@@ -75,7 +79,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        app.enqueue { app.store.refresh() }
+        app.enqueue { app.store.refresh(announcePermission = true) }
     }
 
     private fun allowInstalls() {

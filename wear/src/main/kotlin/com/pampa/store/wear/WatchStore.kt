@@ -1,6 +1,8 @@
 package com.pampa.store.wear
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
 import android.util.AtomicFile
@@ -44,6 +46,7 @@ internal data class StoreState(
     val catalog: Catalog? = null,
     val updated: Long = 0,
     val allowed: Boolean = false,
+    val notificationsAllowed: Boolean = false,
     val automatic: Boolean = false,
     val channels: Map<String, ReleaseChannel> = emptyMap(),
     val inherited: Map<String, ReleaseChannel> = emptyMap(),
@@ -89,6 +92,8 @@ internal class WatchStore(private val context: Context, private val scope: Corou
         saved = runCatching { diskJson.decodeFromString<StoreRecord>(registry.readFully().decodeToString()) }
             .getOrNull()?.takeIf { it.watch == identity.id && it.schema == 1 } ?: StoreRecord(identity.id)
         delivery = Delivery(identity, saved.node, saved.common, saved.catalog)
+        installer.sessions.values.filter { it.phase.active && it.offer.watchInstallId != identity.id }
+            .forEach { installer.cancel(it.offer.operationId) }
         directory.listFiles().orEmpty().filter { it.name.endsWith("-part.apk") }.forEach { it.delete() }
         refresh()
         val previous = saved.transfer
@@ -98,7 +103,9 @@ internal class WatchStore(private val context: Context, private val scope: Corou
             when {
                 session?.offer?.operationId == offer.operationId -> installedEvent(session)
                 offer.expiresAtEpochMs <= now -> finish(offer, WirePhase.FAILED, Reason.EXPIRED)
-                offer.packageName in installable && cached(offer).isFile && saved.node != null -> {
+                previous.status.phase in listOf(WirePhase.VERIFYING, WirePhase.INSTALLING) &&
+                    offer.watchInstallId == identity.id && WearCodec.encode(offer) != null &&
+                    offer.packageName in installable && cached(offer).isFile && saved.node != null -> {
                     delivery.restoreVerified(offer)
                     schedule(offer.expiresAtEpochMs)
                     receiving = scope.launch { verifyAndInstall(offer, cached(offer)) }
@@ -129,20 +136,23 @@ internal class WatchStore(private val context: Context, private val scope: Corou
         )
     }
 
-    fun refresh() {
+    fun refresh(announcePermission: Boolean = false) {
         installer.reconcile()
         val changed = state.value.allowed != installer.allowed
         val installed = visiblePackages.mapNotNull(installer::installed)
         state.value = state.value.copy(allowed = installer.allowed, installed = installed,
-            sessions = installer.sessions.values.toList())
+            notificationsAllowed = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED,
+            sessions = installer.sessions.values.filter { it.offer.watchInstallId == identity.id })
         save(saved.copy(receipts = saved.receipts.filterValues { it.expires > now }))
-        if (changed) saved.node?.let(::greet)
+        if (changed && announcePermission) saved.node?.let(::greet)
         scheduleConfirmations()
     }
 
     private fun scheduleConfirmations() {
         confirmations?.cancel()
-        val deadline = installer.sessions.values.filter { it.phase.active }.minOfOrNull { it.expires } ?: return
+        val deadline = installer.sessions.values.filter { it.phase.active && it.phase != Phase.WRITING }
+            .minOfOrNull { it.expires } ?: return
         confirmations = scope.launch {
             delay((deadline - now).coerceAtLeast(100))
             refresh()
@@ -385,19 +395,22 @@ internal class WatchStore(private val context: Context, private val scope: Corou
         val status = session.status()
         val installed = if (session.phase == Phase.INSTALLED) visiblePackages.mapNotNull(installer::installed)
             else state.value.installed
-        state.value = state.value.copy(sessions = installer.sessions.values.toList(), installed = installed)
+        state.value = state.value.copy(
+            sessions = installer.sessions.values.filter { it.offer.watchInstallId == identity.id }, installed = installed,
+        )
         if (session.phase == Phase.INSTALLED) {
             save(saved.copy(news = saved.news + (offer.packageName to offer.copy(versionName = session.version))))
         }
         if (session.phase == Phase.WRITING) {
             timeout?.cancel()
-            state.value = state.value.copy(transfer = Transfer(offer, status))
+            update(offer, WirePhase.INSTALLING)
             return
         }
         val old = saved.receipts[status.operationId]?.status
         if (status != old) {
+            val announced = saved.transfer?.status == status
             remember(session.node, status, offer.expiresAtEpochMs)
-            send(session.node, status)
+            if (!announced) send(session.node, status)
             if (session.phase == Phase.INSTALLED) inventory(session.node)
         }
         scheduleConfirmations()
