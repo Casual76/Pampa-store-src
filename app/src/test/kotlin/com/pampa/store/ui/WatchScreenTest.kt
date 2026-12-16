@@ -1,0 +1,75 @@
+package com.pampa.store.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import com.pampa.store.ComposeHostRule
+import com.pampa.store.R
+import com.pampa.store.data.*
+import com.pampa.store.watch.*
+import com.pampa.store.wear.protocol.*
+import dev.antigravity.fluidengine.ui.theme.FluidScreenSurface
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "it-rIT-w360dp-h800dp-mdpi", application = android.app.Application::class)
+class WatchScreenTest {
+    @get:Rule(order = 0) val host = ComposeHostRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun chiaroAlDuecento() = checkScreen(false)
+    @Test @Config(qualifiers = "ar-ldrtl-w360dp-h800dp-mdpi")
+    fun scuroAlDuecentoRTL() = checkScreen(true)
+
+    private fun checkScreen(rtl: Boolean) {
+        val app = watchFixture()
+        val hello = Hello(WearIds.newOperationId(), "2", 2, 36, listOf("arm64-v8a"), true)
+        val rows = WatchReleases(CachedCatalog(listOf(app)), WatchTrust.published).apps(hello, emptyList(), emptyMap())
+        val device = WatchDevice(WatchNode("node", "Galaxy", true, true), Connection.READY, hello, rows, emptyList())
+        val op = WatchOp(hello.watchInstallId, app.id, app.packageName, WearIds.newOperationId(), Channel.STABLE,
+            app.wear!!.stable!!, true, "r", Step.WAITING, Phase.AWAITING_CONFIRMATION)
+        var cancelled = false
+        var installed = false
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(1f, 2f),
+                LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            ) {
+                PampaTheme(StorePreferences(themeMode = (if (rtl) AppThemeMode.DARK else AppThemeMode.LIGHT).name)) {
+                    FluidScreenSurface {
+                        WatchScreen(WatchState(listOf(device), listOf(op)), app.packageName, app.name,
+                            {}, {}, {}, { _, _ -> }, { _, _ -> installed = true }, {}, { watch, id ->
+                                cancelled = watch == hello.watchInstallId && id == app.id
+                            }, { _, _, _ -> })
+                    }
+                }
+            }
+        }
+        fun show(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(matcher)
+            return compose.onNode(matcher).performScrollTo().assertIsDisplayed()
+        }
+        show(hasText("Galaxy")).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        show(hasText(compose.activity.getString(R.string.wrist_awaiting_confirmation)))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        val label = compose.activity.getString(R.string.wrist_action,
+            compose.activity.getString(R.string.action_cancel), app.name, "Galaxy")
+        show(hasContentDescription(label) and hasClickAction())
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
+        assertTrue(cancelled)
+        assertFalse(installed)
+    }
+}

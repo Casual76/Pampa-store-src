@@ -111,6 +111,7 @@ fun DetailScreen(
     onCancelTransfer: (String) -> Unit = {},
     onRetryApp: (() -> Boolean)? = null,
     onRefresh: (() -> Unit)? = null,
+    onWatch: (String) -> Unit = {},
 ) {
     if (app == null) {
         FluidScreen(title = stringResource(R.string.detail_not_found), onBack = onBack) {
@@ -339,8 +340,12 @@ fun DetailScreen(
                         FluidListRow(
                             title = stringResource(R.string.detail_watch_available),
                             subtitle = stringResource(R.string.version_title, watchVersion),
+                            onClick = { onWatch(app.entry.packageName) },
                             tone = FluidTone.Primary,
                         )
+                    } else if (com.pampa.store.wear.protocol.WatchTrust.published.catalogPackageName(app.entry.packageName) != null) {
+                        FluidListDivider()
+                        FluidListRow(title = stringResource(R.string.wrist_title), subtitle = app.entry.name, onClick = { onWatch(app.entry.packageName) })
                     }
                     FluidListDivider()
                     FluidListRow(

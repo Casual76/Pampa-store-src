@@ -12,7 +12,7 @@ import org.bouncycastle.x509.X509V3CertificateGenerator
 
 internal class WatchAdbHost : AutoCloseable {
     val publicKey: java.security.PublicKey
-    var privateKey: PrivateKey?
+    @Volatile var privateKey: PrivateKey?
         private set
     val certificate: X509Certificate
 

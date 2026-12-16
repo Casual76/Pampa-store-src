@@ -1,5 +1,7 @@
 package com.pampa.store.data
 
+import android.content.Context
+import com.pampa.store.watch.LocalReleases
 import com.pampa.store.wear.protocol.WatchTrust
 
 // Certificati comunicati per queste sole varianti. Le altre attendono conferma dalle app.
@@ -14,3 +16,10 @@ internal val currentWatchTrust = WatchTrust.testing(
         "com.pampa.store.debug" to setOf(WATCH_VM_SIGNER),
     ),
 )
+
+internal fun localReleases(context: Context): LocalReleases? = object : LocalReleases {
+    private val source = LocalWatchCatalog.load(context)
+    override val packages get() = source.packages
+    override fun select(catalog: CachedCatalog, pkg: String, channel: Channel) = source.select(catalog, pkg, channel)
+    override fun verifiedApk(catalog: CachedCatalog, pkg: String, channel: Channel) = source.verifiedApk(catalog, pkg, channel)
+}

@@ -67,6 +67,7 @@ class UpdateCheckWorker(
             ),
         )
 
+        com.pampa.store.watch.WatchWorker.catalogChanged(applicationContext)
         val appService = AndroidAppService(applicationContext)
         val preferences = persistence.preferences.first()
         val storeUpdate = if (preferences.autoCheckStoreUpdates) {

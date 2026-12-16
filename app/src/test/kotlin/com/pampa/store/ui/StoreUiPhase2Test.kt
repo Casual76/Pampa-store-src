@@ -281,7 +281,7 @@ class StoreUiPhase2Test {
             look = current
             advance(600)
             scrollIntoView(label)
-            compose.onNode(label and hasText("Versione 2.1-polso")).assertExists()
+            compose.onNode(label and hasText("Versione 2.1-polso") and hasClickAction()).assertExists()
         }
         entry = valid.copy(wear = valid.wear?.copy(signers = emptyList()))
         advance(400)

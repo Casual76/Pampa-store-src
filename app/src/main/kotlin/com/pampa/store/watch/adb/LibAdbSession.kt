@@ -85,7 +85,10 @@ internal class LibAdbSession : WatchAdbSession {
         }
     }
 
-    override fun abort() = transport.abort()
+    override fun abort() {
+        host.close()
+        transport.abort()
+    }
 
     override fun close() {
         host.close()

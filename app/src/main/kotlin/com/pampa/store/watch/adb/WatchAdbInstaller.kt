@@ -356,6 +356,6 @@ internal class WatchAdbInstaller(
         const val MaxConnections = 3
         val ConnectionRetry = setOf(WatchAdbFailure.Network, WatchAdbFailure.Timeout)
         val PairingRetry = ConnectionRetry + setOf(WatchAdbFailure.PairingFailed, WatchAdbFailure.WrongCode)
-        val Store = BuildConfig.APPLICATION_ID.also { check(it == "com.pampa.store" || it == "com.pampa.store.debug") }
+        val Store = BuildConfig.APPLICATION_ID.also { check(it == AdbStorePackage) }
     }
 }

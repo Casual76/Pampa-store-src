@@ -178,6 +178,7 @@ configurations.configureEach {
 
 dependencies {
     implementation(project(":wear-protocol"))
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
     // Solo sul telefono. SPAKE2 2.2.1 ha i segmenti ELF a 16 KiB, bcprov è comune con engine-account.
     implementation("com.github.MuntashirAkon:libadb-android:3.0.0") {
         exclude(group = "com.github.MuntashirAkon.spake2-java", module = "android")

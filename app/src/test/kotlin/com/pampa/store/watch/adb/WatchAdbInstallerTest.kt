@@ -86,13 +86,15 @@ class WatchAdbInstallerTest {
     private fun CoroutineScope.installer(
         factory: () -> WatchAdbSession = { FakeSession() },
         timeout: Long = 1_000,
+        // Solo i tre scenari senza un annuncio valido aspettano la scadenza della ricerca.
+        discoveryTimeout: Long = 30_000,
         prepare: suspend () -> StoreApk = { record("apk"); StoreApk(apk, release) },
-    ) = WatchAdbInstaller(this, found, factory, timeout, 30).apply { begin(prepare) }
+    ) = WatchAdbInstaller(this, found, factory, timeout, discoveryTimeout).apply { begin(prepare) }
 
     private suspend fun WatchAdbInstaller.waitFor(step: Step) =
-        withTimeout(2000) { state.first { it.step == step || it.step == Step.Failed }.also {
-            assertEquals(it.toString(), step, it.step)
-        } }
+        withTimeoutOrNull(2000) { state.first { it.step == step || it.step == Step.Failed } }
+            ?.also { assertEquals(it.toString(), step, it.step) }
+            ?: error("Atteso $step, stato ${state.value.step}, errore ${state.value.error}, comandi ${calls.size}")
 
     private suspend fun WatchAdbInstaller.submit() {
         waitFor(Step.Ready)
@@ -123,7 +125,7 @@ class WatchAdbInstallerTest {
 
     @Test fun `porta di un altro host ignorata e riprova con sola porta`() = runBlocking {
         found.value = listOf(WatchAdbFound(connectHost = "192.168.1.41", connectPort = 5000))
-        val flow = installer()
+        val flow = installer(discoveryTimeout = 30)
         flow.submit()
         assertEquals(WatchAdbFailure.NotFound, flow.waitFor(Step.Port).error)
         flow.retryPort(4444)
@@ -233,7 +235,7 @@ class WatchAdbInstallerTest {
 
     @Test fun `annulla mentre si attende la porta dimentica abbinamento e file`() = runBlocking {
         found.value = emptyList()
-        val flow = installer()
+        val flow = installer(discoveryTimeout = 30)
         flow.submit()
         flow.waitFor(Step.Port)
         flow.cancel()
@@ -448,7 +450,7 @@ class WatchAdbInstallerTest {
     @Test fun `mDNS assente e prima porta manuale errata`() = runBlocking {
         found.value = emptyList()
         wrongPort = 5001
-        val flow = installer()
+        val flow = installer(discoveryTimeout = 30)
         flow.submit()
         assertEquals(WatchAdbFailure.NotFound, flow.waitFor(Step.Port).error)
         flow.retryPort(wrongPort)

@@ -54,6 +54,13 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
         role = "Accesso opzionale con Google e notifiche push, distribuiti ai sensi del permesso GPL-3.0 § 7.",
     ),
     FluidLicense(
+        name = "play-services-wearable 20.0.1",
+        author = "Google LLC",
+        licence = "Android Software Development Kit License",
+        url = "https://developer.android.com/studio/terms",
+        role = "Wear OS Data Layer · GPL-3.0 § 7",
+    ),
+    FluidLicense(
         name = "AndroidX, Jetpack Compose, WorkManager",
         author = "The Android Open Source Project",
         licence = "Apache License 2.0",

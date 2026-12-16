@@ -105,6 +105,5 @@ la prova a dati puliti su Android.
 6. Provare i campi con TalkBack reale, tastiera, testo al 200%, entrambe le direzioni e i due
    temi. Verificare che il codice non sia annunciato automaticamente né ripristinato dopo la chiusura.
 
-Il controllo dell'host di ciascun redirect resta nel lavoro di trasporto O5. La coda R38
-impedisce il passaggio da HTTPS a HTTP, ma non espone un filtro per l'host intermedio.
-L'origine iniziale è fissa e il file ricevuto deve superare tutti i controlli locali.
+Da [O5](o5-consegna.md) il download dello Store pubblicato usa lo stesso controllo delle origini
+della consegna delle app, sul primo URL e a ogni redirect. La variante di prova resta locale.

@@ -373,6 +373,7 @@ class StoreEngine internal constructor(
         )
         withContext(Dispatchers.IO) { persistence.writeCachedCatalog(cached) }
         applyCatalog(cached, usingCache = false)
+        (context.applicationContext as? PampaStoreApplication)?.watches?.refresh(auto = true)
       }
       .onFailure { error ->
         _uiState.update { state ->

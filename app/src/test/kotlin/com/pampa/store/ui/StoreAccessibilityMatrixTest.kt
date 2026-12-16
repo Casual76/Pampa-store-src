@@ -582,7 +582,12 @@ class StoreAccessibilityMatrixTest {
         settle()
         checkPushedPage(secure = true)
         val qr = hasContentDescription(string(R.string.people_qr_description))
-        compose.waitUntil(5_000) { compose.onAllNodes(qr).fetchSemanticsNodes().isNotEmpty() }
+        // newQr termina su IO. Con autoAdvance disattivato, senza un frame dopo la risposta
+        // la ricomposizione resta in attesa anche se il QR è già pronto.
+        compose.waitUntil(5_000) {
+            settle(frames = 1)
+            compose.onAllNodes(qr).fetchSemanticsNodes().isNotEmpty()
+        }
         reachable(qr)
 
         show(personRoute)
