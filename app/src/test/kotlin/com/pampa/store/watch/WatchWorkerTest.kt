@@ -7,6 +7,7 @@ import com.pampa.store.platform.StoreNotifications
 import com.pampa.store.platform.StoreNotifyChannels
 import com.pampa.store.wear.protocol.*
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,5 +47,24 @@ internal class WatchWorkerTest : WatchPhoneFixture() {
         assertEquals(waiting.id, done.id)
         assertNotEquals(waiting.text, done.text)
         assertTrue(done.title.contains(app.name))
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun dopoUnErroreSuDiscoContinuaALeggereLaPosta() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val dir = context.noBackupFilesDir
+        WatchBook(associations = mapOf("a" to id)).save(dir)
+        val watches = PhoneWatches(context, backgroundScope)
+        runCurrent()
+        val obstacle = dir.resolve("watch-queue.tmp")
+        assertTrue(obstacle.mkdir())
+        watches.message("a", Endpoint.CANCEL.path, WearCodec.encode(Cancel(id, other))!!)
+        runCurrent()
+        assertTrue(watches.state.value.unavailable)
+        assertTrue(obstacle.delete())
+        val next = WearIds.newOperationId()
+        watches.message("a", Endpoint.CANCEL.path, WearCodec.encode(Cancel(id, next))!!)
+        runCurrent()
+        assertEquals(listOf(next), WatchBook.read(dir).seenIds)
     }
 }

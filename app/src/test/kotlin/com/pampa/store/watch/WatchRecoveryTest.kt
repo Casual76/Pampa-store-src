@@ -433,4 +433,57 @@ internal class WatchRecoveryTest : WatchPhoneFixture() {
         assertEquals(Phase.CANCELLED, last().phase)
         assertEquals(offers.single().operationId, cancels.single().operationId)
     }
+
+    @Test fun ilRiavvioDopoAcceptLiberaLaVecchiaRichiestaPrimaDelNuovoId() = runTest {
+        start()
+        val request = wish()
+        receive(request)
+        onSend = { awaitCancellation() }
+        val run = launch { phone.runNext(id) }
+        runCurrent()
+        run.cancelAndJoin()
+        start()
+        onSend = { answer(it, Phase.INSTALLED) }
+        phone.runNext(id)
+        assertEquals(listOf(request.operationId), cancels.map { it.operationId })
+        assertEquals(2, offers.distinctBy { it.operationId }.size)
+        assertEquals(Phase.INSTALLED, last().phase)
+    }
+
+    @Test fun laRicevutaDopoUnaNuovaRichiestaPerLaStessaVersioneContaAncora() = runTest {
+        onOffer = { answer(it, Phase.DECLINE, Reason.BUSY) }
+        runOne()
+        val previous = offers.single()
+        phone.install(id, app.id)
+        assertNotEquals(previous.operationId, last().operationId)
+        answer(previous, Phase.INSTALLED)
+        phone.runNext(id)
+        assertEquals(Phase.INSTALLED, last().phase)
+        assertEquals(1, offers.size)
+    }
+
+    @Test fun unAggiornamentoAutomaticoNonUsaUnLavoroManuale() = runTest {
+        inventory = listOf(installed)
+        hello = hello.copy(autoUpdate = true)
+        start(true)
+        phone.runNext(id, manual = true)
+        assertTrue(files.isEmpty())
+        phone.install(id, app.id)
+        phone.runNext(id, manual = false)
+        assertTrue(files.isEmpty())
+        phone.runNext(id, manual = true)
+        assertTrue(offers.single().manual)
+    }
+
+    @Test fun laConfermaDiUnaAppNonBloccaLaSuccessiva() = runTest {
+        data = WatchReleases(CachedCatalog(listOf(app), store), WatchTrust.published)
+        start()
+        phone.install(id, STORE_APP_ID)
+        phone.install(id, app.id)
+        onSend = { answer(it, Phase.AWAITING_CONFIRMATION) }
+        phone.runNext(id)
+        onSend = { answer(it, Phase.INSTALLED) }
+        phone.runNext(id)
+        assertEquals(listOf(Phase.AWAITING_CONFIRMATION, Phase.INSTALLED), phone.state.value.operations.map { it.phase })
+    }
 }
