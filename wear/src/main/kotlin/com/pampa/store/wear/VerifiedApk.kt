@@ -115,9 +115,8 @@ internal class VerifiedApk private constructor(
             if (!file.digest().equals(offer.sha256, true)) throw Rejected(Reason.SHA256)
             val flags = PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_CONFIGURATIONS or
                 PackageManager.GET_META_DATA or PackageManager.GET_PERMISSIONS
-            val info = context.packageManager.getPackageArchiveInfo(
-                file.path, PackageManager.PackageInfoFlags.of(flags.toLong()),
-            ) ?: throw Rejected(Reason.PACKAGE)
+            @Suppress("DEPRECATION")
+            val info = context.packageManager.getPackageArchiveInfo(file.path, flags) ?: throw Rejected(Reason.PACKAGE)
             val app = info.applicationInfo ?: throw Rejected(Reason.PACKAGE)
             val signers = info.signingInfo?.apkContentsSigners.orEmpty().map { it.sha256() }
             var split = !info.splitNames.isNullOrEmpty()

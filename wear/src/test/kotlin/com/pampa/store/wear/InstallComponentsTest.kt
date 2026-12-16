@@ -22,16 +22,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-// Il registro di archivi di Robolectric 4.17 intercetta soltanto l'overload con flag Int.
-@org.robolectric.annotation.Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
-class ArchivePackageManager : org.robolectric.shadows.ShadowApplicationPackageManager() {
-    @org.robolectric.annotation.Implementation(minSdk = 33)
-    protected fun getPackageArchiveInfo(path: String, flags: PackageManager.PackageInfoFlags): PackageInfo? =
-        super.getPackageArchiveInfo(path, flags.value.toInt())
-}
-
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, shadows = [ArchivePackageManager::class])
+@Config(sdk = [34], application = Application::class)
 class InstallComponentsTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val manager = app.packageManager.packageInstaller
@@ -262,5 +254,43 @@ class InstallComponentsTest {
         store.cancel(events.last().offer.operationId)
         store.install(apk(), phone)
         assertEquals(whenSilent, events.last().lastSilent)
+    }
+
+    @Test fun ilSuccessoVerificatoPrevaleSuUnAnnullamentoDuranteIlCommit() = runBlocking {
+        val store = installer()
+        store.install(apk(), phone)
+        val session = events.last()
+        store.cancel(session.offer.operationId)
+        shadowOf(app.packageManager).installPackage(info(a, 2))
+        store.onResult(session.sessionId, result(0))
+        assertEquals(Phase.INSTALLED, events.last().phase)
+        assertEquals(com.pampa.store.wear.protocol.Phase.INSTALLED, events.last().status().phase)
+    }
+
+    @Test fun ilCertificatoCorrenteDeveEssereAmmessoAncheConUnAntenatoValido() {
+        val verified = apk()
+        val rotated = info(a, 2, Signature(byteArrayOf(7)))
+        shadowOf(requireNotNull(rotated.signingInfo)).setPastSigningCertificates(arrayOf(key))
+        shadowOf(app.packageManager).setPackageArchiveInfo(verified.file.path, rotated)
+        val error = assertThrows(Rejected::class.java) {
+            VerifiedApk.verify(app, verified.file, verified.offer, trust)
+        }
+        assertEquals(Reason.SIGNERS, error.reason)
+    }
+
+    @Test fun nonBastaUnArchivioConFeatureFacoltativaONomeSplit() {
+        val verified = apk()
+        val optional = info(a, 2).apply { reqFeatures!![0].flags = 0 }
+        val split = info(a, 2).apply { splitNames = arrayOf("config.it") }
+        val installer = info(a, 2).apply {
+            requestedPermissions = arrayOf(android.Manifest.permission.REQUEST_INSTALL_PACKAGES)
+        }
+        for ((archive, reason) in listOf(optional to Reason.NOT_WEAR, split to Reason.PACKAGE, installer to Reason.POLICY)) {
+            shadowOf(app.packageManager).setPackageArchiveInfo(verified.file.path, archive)
+            val error = assertThrows(Rejected::class.java) {
+                VerifiedApk.verify(app, verified.file, verified.offer, trust)
+            }
+            assertEquals(reason, error.reason)
+        }
     }
 }
