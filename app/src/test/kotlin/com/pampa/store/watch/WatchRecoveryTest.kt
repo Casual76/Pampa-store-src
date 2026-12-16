@@ -486,4 +486,30 @@ internal class WatchRecoveryTest : WatchPhoneFixture() {
         phone.runNext(id)
         assertEquals(listOf(Phase.AWAITING_CONFIRMATION, Phase.INSTALLED), phone.state.value.operations.map { it.phase })
     }
+
+    @Test fun ilCommitNonPuoEssereConfermatoTraAcceptELInvio() = runTest {
+        onOffer = {
+            answer(it, Phase.ACCEPT)
+            answer(it, Phase.INSTALLED)
+            assertEquals(Step.OFFER, last().step)
+        }
+        runOne()
+        assertEquals(1, files.size)
+        assertEquals(Phase.INSTALLED, last().phase)
+    }
+
+    @Test fun unaConfermaArrivataDopoIlRiavvioEstendeLAttesaDelCommit() = runTest {
+        start()
+        phone.install(id, app.id)
+        onSend = { answer(it, Phase.INSTALLING) }
+        val run = launch { phone.runNext(id) }
+        runCurrent()
+        run.cancelAndJoin()
+        start()
+        answer(offers.single(), Phase.AWAITING_CONFIRMATION)
+        now += 180_001
+        phone.expire()
+        assertEquals(Phase.AWAITING_CONFIRMATION, last().phase)
+        assertTrue(last().pending)
+    }
 }

@@ -65,7 +65,6 @@ internal data class WatchOp(
         operationId = if (newId) WearIds.newOperationId() else operationId,
         previousIds = if (newId) ids() else previousIds, step = Step.QUEUED, phase = null, progress = 0f,
     )
-
 }
 
 @Serializable

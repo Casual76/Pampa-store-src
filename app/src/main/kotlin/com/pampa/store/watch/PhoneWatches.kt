@@ -3,15 +3,15 @@ package com.pampa.store.watch
 import android.content.Context
 import androidx.work.*
 import com.pampa.store.PampaStoreApplication
+import com.pampa.store.R
 import com.pampa.store.data.*
 import com.pampa.store.platform.AndroidAppService
 import com.pampa.store.platform.StoreNotifyChannels
-import com.pampa.store.R
-import java.util.concurrent.TimeUnit
 import com.pampa.store.ui.watchMessage
 import com.pampa.store.wear.protocol.Endpoint
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.notify.FluidNotifyMessage
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel as Mailbox
 import kotlinx.coroutines.flow.*

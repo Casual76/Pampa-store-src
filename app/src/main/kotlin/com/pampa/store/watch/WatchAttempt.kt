@@ -104,6 +104,7 @@ internal class WatchAttempt(
             apk.use {
                 nearby()
                 currentCoroutineContext().ensureActive()
+                if (cancelled || final.isCompleted) return@async
                 update(Step.OFFER, null, 0f)
                 expires = now() + 30_000
                 val release = op.release

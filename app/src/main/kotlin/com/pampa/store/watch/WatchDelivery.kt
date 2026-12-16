@@ -192,7 +192,7 @@ internal class WatchDelivery(
             devices[node] = WatchDevice(current.node, Connection.CONFIRM, hello)
             return
         }
-        if (old != id || confirmed) {
+        if (old != id || confirmed || node in book.pendingIdentity) {
             devices.entries.removeAll { (key, saved) ->
                 key != node && saved.connection == Connection.FAR && saved.hello?.watchInstallId == id
             }
@@ -269,14 +269,15 @@ internal class WatchDelivery(
     // Restituisce true solo quando dobbiamo liberare la richiesta su un nodo già identificato.
     private fun request(node: String, request: InstallRequest): Boolean {
         val id = request.watchInstallId
-        if (book.associations[node] != id || node in book.pendingIdentity || request.operationId in book.seenIds) return false
+        if (book.associations[node] != id || node in book.pendingIdentity || request.operationId in book.seenIds ||
+            book.operations.any { it.operationId == request.operationId }) return false
         val device = devices[node]
         val hello = device?.hello
         val path = device?.let(::path)
         if (hello?.watchInstallId == id && path != null && Capabilities.INSTALL_REQUEST in hello.common &&
             !device.catalogError && request.catalogRevision == book.revisions[path]) {
             val current = device.apps.catalog()
-            if (request.catalogRevision == current?.revision && current.apps.any { it.id == request.appId }) {
+            if (current != null && request.catalogRevision == current.revision && current.apps.any { it.id == request.appId }) {
                 val choices = book.channels[id].orEmpty() + (request.appId to Channel.valueOf(request.channel.name))
                 val apps = releases.apps(hello, device.inventory.orEmpty(), choices)
                 val app = apps.singleOrNull { it.id == request.appId }
@@ -362,23 +363,30 @@ internal class WatchDelivery(
             return
         }
         val attempt = active[id]?.takeIf { it.node == node && it.op.operationId == operation }
-        if (message is Status && message.phase == Phase.INSTALLED && (op.accepted || op.step == Step.DONE ||
-                op.step == Step.CANCELLING)) {
+        if (message is Status && message.phase == Phase.INSTALLED &&
+            op.step in setOf(Step.SENDING, Step.WAITING, Step.CANCELLING, Step.DONE)) {
             attempt?.status(message)
             finish(op, message)
             return
         }
-        if (attempt != null) {
-            if (message is Status) attempt.status(message) else attempt.cancel(false)
+        if (message is Cancel) {
+            if (op.pending && !op.cancelRequested) cancelling(op)
+            attempt?.cancel(false)
             return
         }
-        if (message is Cancel && op.pending) {
-            cancelling(op)
-        } else if (message is Status && message.phase in setOf(Phase.CANCELLED, Phase.FAILED)) {
-            if (op.awaitingReceipt || op.pending && (op.committed || op.fromWatch && message.phase == Phase.CANCELLED)) {
-                finish(op, message)
-            }
+        if (message !is Status || op.timeLimit) return
+        if (attempt != null) {
+            attempt.status(message)
+            return
         }
+        if (message.phase == Phase.AWAITING_CONFIRMATION && op.step == Step.WAITING && !op.cancelRequested) {
+            progress(op, Step.WAITING, message.phase, message.progress)
+            return
+        }
+        // Al riavvio il polso può confermare il Cancel del vecchio invio prima che cambi l'ID.
+        val cancelledRequest = op.fromWatch && !op.accepted && message.phase == Phase.CANCELLED
+        if (message.phase in setOf(Phase.CANCELLED, Phase.FAILED) &&
+            (op.awaitingReceipt || op.pending && (op.committed || cancelledRequest))) finish(op, message)
     }
 
     private fun cancelling(op: WatchOp) {
@@ -459,14 +467,14 @@ internal class WatchDelivery(
 
     @Synchronized internal fun progress(op: WatchOp, step: Step, phase: Phase?, fraction: Float) {
         val old = book.operations.firstOrNull { it.watchId == op.watchId && it.operationId == op.operationId } ?: return
-        if (!old.pending || old.step == Step.CANCELLING) return
+        if (!old.pending || old.step == Step.CANCELLING || old.committed && step == Step.SENDING) return
         val changed = step != old.step || phase != old.phase
         val value = if (old.step == step) maxOf(old.progress, fraction) else fraction
         if (changed || (value * 100).toInt() > (old.progress * 100).toInt()) {
             val deadline = when {
+                step == Step.CANCELLING -> now() + 15_000
                 phase == Phase.AWAITING_CONFIRMATION && old.phase != phase -> now() + 86_400_000
                 phase == Phase.INSTALLING && old.phase != phase -> now() + 180_000
-                step == Step.CANCELLING -> now() + 15_000
                 else -> old.deadline
             }
             replace(old.copy(step = step, phase = phase, progress = value, deadline = deadline,
