@@ -1,5 +1,6 @@
 package com.pampa.store.wear
 
+import android.app.ActivityOptions
 import android.app.Application
 import android.content.Intent
 import android.content.pm.*
@@ -21,8 +22,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
+// Il registro di archivi di Robolectric 4.17 intercetta soltanto l'overload con flag Int.
+@org.robolectric.annotation.Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
+class ArchivePackageManager : org.robolectric.shadows.ShadowApplicationPackageManager() {
+    @org.robolectric.annotation.Implementation(minSdk = 33)
+    protected fun getPackageArchiveInfo(path: String, flags: PackageManager.PackageInfoFlags): PackageInfo? =
+        super.getPackageArchiveInfo(path, flags.value.toInt())
+}
+
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], application = Application::class, shadows = [ArchivePackageManager::class])
 class InstallComponentsTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val manager = app.packageManager.packageInstaller
@@ -41,7 +50,10 @@ class InstallComponentsTest {
         longVersionCode = code
         versionName = "v$code"
         signingInfo = SigningInfo().also { shadowOf(it).setSignatures(arrayOf(signature)) }
-        reqFeatures = arrayOf(FeatureInfo().apply { this.name = PackageManager.FEATURE_WATCH })
+        reqFeatures = arrayOf(FeatureInfo().apply {
+            this.name = PackageManager.FEATURE_WATCH
+            flags = FeatureInfo.FLAG_REQUIRED
+        })
         applicationInfo = ApplicationInfo().apply {
             packageName = name
             minSdkVersion = 33
@@ -67,6 +79,15 @@ class InstallComponentsTest {
 
     private fun result(status: Int) = Intent().putExtra(PackageInstaller.EXTRA_STATUS, status)
     private fun pending() = result(-1).putExtra(Intent.EXTRA_INTENT, Intent(CONFIRM_ACTION))
+
+    @Suppress("DEPRECATION")
+    @Test @Config(sdk = [34, 35, 36])
+    fun laFinestraSiApreConLeOpzioniDiVisibilitaDellaPiattaforma() {
+        val expected = if (android.os.Build.VERSION.SDK_INT >= 36)
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+        else ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+        assertEquals(expected, InstallConfirmationActivity.launchOptions().pendingIntentBackgroundActivityStartMode)
+    }
 
     @Test fun ilCommitHaUnDestinatarioEsplicitoMutabileLegatoAllaSessione() {
         val token = InstallResultReceiver.callback(app, 42)
@@ -180,5 +201,66 @@ class InstallComponentsTest {
             store.onResult(events.last().sessionId, intent)
             assertEquals(Phase.FAILED, events.last().phase)
         }
+    }
+
+    @Test fun dopoIlRiavvioRiusaLaStessaSessioneEAttendeUnaNuovaConferma() = runBlocking {
+        val store = installer()
+        store.install(apk(), phone)
+        val session = events.last()
+        val path = File(app.noBackupFilesDir, "session-$a.json")
+        val info = requireNotNull(manager.getSessionInfo(session.sessionId))
+        org.robolectric.util.ReflectionHelpers.setField(info, "sealed", true)
+        val old = session.copy(bootCount = 0, bootEpoch = 0, phase = Phase.CONFIRM)
+        android.provider.Settings.Global.putInt(app.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 1)
+        path.writeText(diskJson.encodeToString(InstallSession.serializer(), old))
+        val recovered = installer()
+        recovered.reconcile()
+        assertEquals(Phase.RESUMABLE, events.last().phase)
+        recovered.resume(session.sessionId)
+        assertEquals(Phase.COMMITTED, events.last().phase)
+        assertEquals(1, events.last().bootCount)
+        recovered.onResult(session.sessionId, pending())
+        assertEquals(Phase.CONFIRM, events.last().phase)
+        assertEquals(session.sessionId, events.last().sessionId)
+    }
+
+    @Test fun confermaScadutaRilasciaTokenESessione() = runBlocking {
+        val original = installer()
+        original.install(apk(), phone)
+        val id = events.last().sessionId
+        original.onResult(id, pending())
+        val expired = events.last().copy(expires = 1)
+        File(app.noBackupFilesDir, "session-$a.json").writeText(
+            diskJson.encodeToString(InstallSession.serializer(), expired))
+        installer().reconcile()
+        assertEquals(Reason.EXPIRED, events.last().reason)
+        assertNull(manager.getSessionInfo(id))
+        assertNull(InstallConfirmationActivity.find(app, id))
+    }
+
+    @Test fun lAggiornamentoDiUnAppDiAltriMantieneIDatiEChiedeConferma() = runBlocking {
+        shadowOf(app.packageManager).installPackage(info(a, 1))
+        val store = installer()
+        store.install(apk(), phone)
+        assertEquals(InstallKind.ADOPTION, events.last().kind)
+        assertEquals(0L, events.last().lastSilent)
+        store.onResult(events.last().sessionId, pending())
+        assertEquals(Phase.CONFIRM, events.last().phase)
+    }
+
+    @Test fun dopoTentativoSilenziosoLaConfermaNonEUnErrore() = runBlocking {
+        shadowOf(app.packageManager).installPackage(info(a, 1))
+        shadowOf(app.packageManager).setInstallSourceInfo(a, app.packageName, null, null, app.packageName,
+            null, PackageInstaller.PACKAGE_SOURCE_STORE)
+        val store = installer()
+        store.install(apk(), phone)
+        assertEquals(InstallKind.UPDATE, events.last().kind)
+        val whenSilent = events.last().lastSilent
+        assertTrue(whenSilent > 0)
+        store.onResult(events.last().sessionId, pending())
+        assertEquals(Phase.CONFIRM, events.last().phase)
+        store.cancel(events.last().offer.operationId)
+        store.install(apk(), phone)
+        assertEquals(whenSilent, events.last().lastSilent)
     }
 }

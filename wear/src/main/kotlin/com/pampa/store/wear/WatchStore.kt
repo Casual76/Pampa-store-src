@@ -21,7 +21,7 @@ internal data class Transfer(val offer: Offer, val status: Status)
 internal data class PendingRequest(val message: InstallRequest, val packageName: String, val expires: Long)
 
 @Serializable
-private data class Receipt(val node: String, val status: Status, val expires: Long)
+private data class Receipt(val node: String, val status: Status, val expires: Long, val sent: Boolean = false)
 
 @Serializable
 private data class StoreRecord(
@@ -99,7 +99,7 @@ internal class WatchStore(private val context: Context, private val scope: Corou
                 session?.offer?.operationId == offer.operationId -> installedEvent(session)
                 offer.expiresAtEpochMs <= now -> finish(offer, WirePhase.FAILED, Reason.EXPIRED)
                 offer.packageName in installable && cached(offer).isFile && saved.node != null -> {
-                    delivery.offer = offer
+                    delivery.restoreVerified(offer)
                     schedule(offer.expiresAtEpochMs)
                     receiving = scope.launch { verifyAndInstall(offer, cached(offer)) }
                 }
@@ -120,7 +120,9 @@ internal class WatchStore(private val context: Context, private val scope: Corou
         state.value = state.value.copy(
             catalog = saved.catalog, updated = saved.updated, automatic = saved.automatic,
             channels = saved.channels, inherited = saved.inherited,
-            request = saved.request, transfer = saved.transfer,
+            request = saved.request, transfer = state.value.transfer?.takeIf {
+                it.offer == saved.transfer?.offer && saved.transfer?.status?.phase == WirePhase.ACCEPT
+            } ?: saved.transfer,
             news = saved.news.values.filter { offer ->
                 state.value.installed.any { it.packageName == offer.packageName && it.versionCode == offer.versionCode }
             },
@@ -129,10 +131,12 @@ internal class WatchStore(private val context: Context, private val scope: Corou
 
     fun refresh() {
         installer.reconcile()
+        val changed = state.value.allowed != installer.allowed
         val installed = visiblePackages.mapNotNull(installer::installed)
         state.value = state.value.copy(allowed = installer.allowed, installed = installed,
             sessions = installer.sessions.values.toList())
         save(saved.copy(receipts = saved.receipts.filterValues { it.expires > now }))
+        if (changed) saved.node?.let(::greet)
         scheduleConfirmations()
     }
 
@@ -164,6 +168,16 @@ internal class WatchStore(private val context: Context, private val scope: Corou
             if (!ok && message is InstallRequest) scope.launch {
                 if (saved.request?.message == message) cancel(message.operationId, reason = Reason.NETWORK)
             }
+            if (message is Status && message.phase != WirePhase.RECEIVING) scope.launch {
+                val receipt = saved.receipts[message.operationId]
+                val transfer = saved.transfer
+                if (ok && receipt?.status == message && !receipt.sent) {
+                    save(saved.copy(receipts = saved.receipts + (message.operationId to receipt.copy(sent = true))))
+                } else if (!ok && message.phase == WirePhase.ACCEPT && transfer?.status == message &&
+                    state.value.transfer?.status == message) {
+                    finish(transfer.offer, WirePhase.FAILED, Reason.NETWORK)
+                }
+            }
         }
     }
 
@@ -184,7 +198,7 @@ internal class WatchStore(private val context: Context, private val scope: Corou
                     updated = if (delivery.catalog == null) 0 else saved.updated))
                 refresh()
                 greet(node)
-                saved.receipts.values.filter { it.node == node }.forEach { send(node, it.status) }
+                saved.receipts.values.filter { it.node == node && !it.sent }.forEach { send(node, it.status) }
                 fetchCatalog(node)
             }
             is Offer -> accept(node, message)
@@ -218,7 +232,8 @@ internal class WatchStore(private val context: Context, private val scope: Corou
     fun data(node: String, path: String, bytes: ByteArray) {
         val catalog = delivery.data(node, path, bytes) ?: return
         val visible = catalog.apps.filter { it.packageName in installable || it.packageName in appNames }
-        save(saved.copy(catalog = catalog.copy(apps = visible), updated = now))
+        delivery.catalog = catalog.copy(apps = visible)
+        if (saved.catalog != delivery.catalog) save(saved.copy(catalog = delivery.catalog, updated = now))
     }
 
     fun automatic(enabled: Boolean) {
@@ -308,7 +323,7 @@ internal class WatchStore(private val context: Context, private val scope: Corou
             return
         }
         val file = File(directory, "${offer.operationId}-part.apk")
-        receiving = scope.launch {
+        receiving = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 update(offer, WirePhase.RECEIVING)
                 receiveApk(file, offer.sizeBytes, open, close) { progress ->
@@ -324,7 +339,7 @@ internal class WatchStore(private val context: Context, private val scope: Corou
         }
     }
 
-    private fun cached(offer: Offer) = File(directory, "verified-${offer.packageName}.apk")
+    private fun cached(offer: Offer) = File(directory, "verified-${offer.packageName}-${offer.sha256.lowercase()}.apk")
 
     private suspend fun verifyAndInstall(offer: Offer, file: File) {
         try {
@@ -334,6 +349,10 @@ internal class WatchStore(private val context: Context, private val scope: Corou
             }
             if (saved.transfer?.offer != offer) return
             val verified = if (file == cached(offer)) apk else apk.keep(cached(offer))
+            directory.listFiles().orEmpty().filter {
+                it.name.startsWith("verified-${offer.packageName}-") && it != verified.file
+            }.forEach { it.delete() }
+            if (!offer.manual && !saved.automatic) throw Rejected(Reason.AUTO_UPDATE_OFF)
             installer.install(verified, checkNotNull(saved.node))
         } catch (error: Exception) {
             if (currentCoroutineContext().isActive && saved.transfer?.offer == offer)
@@ -372,17 +391,17 @@ internal class WatchStore(private val context: Context, private val scope: Corou
         }
         if (session.phase == Phase.WRITING) {
             timeout?.cancel()
-            update(offer, WirePhase.INSTALLING)
+            state.value = state.value.copy(transfer = Transfer(offer, status))
             return
         }
         val old = saved.receipts[status.operationId]?.status
         if (status != old) {
             remember(session.node, status, offer.expiresAtEpochMs)
-            if (session.phase != Phase.COMMITTED || old != null) send(session.node, status)
+            send(session.node, status)
             if (session.phase == Phase.INSTALLED) inventory(session.node)
         }
         scheduleConfirmations()
-        notifyInstall(context, session)
+        runCatching { notifyInstall(context, session) }
     }
 
     fun cancel(id: String, from: String? = null, reason: Reason? = null) {

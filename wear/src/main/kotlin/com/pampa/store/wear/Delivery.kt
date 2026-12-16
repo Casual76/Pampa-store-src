@@ -17,6 +17,11 @@ internal class Delivery(
         }
     private var claimed = false
 
+    fun restoreVerified(value: Offer) {
+        offer = value
+        claimed = true
+    }
+
     fun message(sender: String, path: String, bytes: ByteArray, nearby: Boolean): WearMessage? {
         if (sender.isBlank() || !nearby) return null
         val message = (WearCodec.decode(path, bytes) as? Decoded.Valid)?.message ?: return null

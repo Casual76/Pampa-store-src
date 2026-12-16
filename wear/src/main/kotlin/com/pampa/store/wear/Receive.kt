@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
 
 /** La lettura di ChannelClient può bloccarsi anche se la coroutine è stata annullata. */
@@ -19,6 +20,7 @@ internal suspend fun receiveApk(
 ) = coroutineScope {
     val last = AtomicLong(System.nanoTime())
     val stalled = AtomicBoolean()
+    val stream = AtomicReference<InputStream?>()
     val guard = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
         try {
             while (isActive) {
@@ -30,12 +32,14 @@ internal suspend fun receiveApk(
             }
         } finally {
             runCatching(close)
+            runCatching { stream.get()?.close() }
         }
     }
     var complete = false
     try {
         withContext(Dispatchers.IO) {
             open().use { input ->
+                stream.set(input)
                 partial.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     var count = 0L

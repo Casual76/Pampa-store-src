@@ -102,6 +102,18 @@ internal class InstallConfirmationActivity : Activity() {
         )
 
         @Suppress("DEPRECATION")
+        internal fun launchOptions(): ActivityOptions {
+            val options = ActivityOptions.makeBasic()
+            if (Build.VERSION.SDK_INT >= 36) {
+                options.setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE,
+                )
+            } else if (Build.VERSION.SDK_INT >= 34) {
+                options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+            }
+            return options
+        }
+
         fun open(activity: Activity, id: Int) {
             val now = SystemClock.elapsedRealtime()
             if (now - lastOpen < 1000) return
@@ -109,15 +121,7 @@ internal class InstallConfirmationActivity : Activity() {
             val app = activity.application as WearApplication
             try {
                 val token = checkNotNull(find(activity, id)) { "Conferma non più disponibile" }
-                val options = ActivityOptions.makeBasic()
-                if (Build.VERSION.SDK_INT >= 36) {
-                    options.setPendingIntentBackgroundActivityStartMode(
-                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE,
-                    )
-                } else if (Build.VERSION.SDK_INT >= 34) {
-                    options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                }
-                activity.startIntentSender(token.intentSender, null, 0, 0, 0, options.toBundle())
+                activity.startIntentSender(token.intentSender, null, 0, 0, 0, launchOptions().toBundle())
             } catch (error: Exception) {
                 app.enqueue { app.installer.confirmationFailed(id, error) }
             }

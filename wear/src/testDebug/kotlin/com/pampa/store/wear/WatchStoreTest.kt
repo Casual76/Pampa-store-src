@@ -34,7 +34,7 @@ class WatchStoreTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private fun store() = WatchStore(app, scope, link)
     private suspend fun WatchStore.send(message: WearMessage, node: String = phone) =
-        message(node, message.endpoint.path, requireNotNull(WearCodec.encode(message)))
+        this.message(node, message.endpoint.path, requireNotNull(WearCodec.encode(message)))
     private suspend inline fun <reified T : WearMessage> waitFor(crossinline matches: (T) -> Boolean = { true }): T {
         return withTimeout(5_000) {
             var value: T? = null
@@ -46,10 +46,10 @@ class WatchStoreTest {
         }
     }
 
-    @Test fun catalogoPersistenteRichiestaRispostaEAnnullamento() = runBlocking {
+    @Test fun catalogoPersistenteRichiestaRispostaEAnnullamento() = runBlocking(scope.coroutineContext.minusKey(Job)) {
         try {
             shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
-            shadowOf(app.getSystemService(BatteryManager::class.java))
+            shadowOf(checkNotNull(app.getSystemService(BatteryManager::class.java)))
                 .setIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY, 85)
             val first = store()
             first.start()
@@ -84,7 +84,8 @@ class WatchStoreTest {
         }
     }
 
-    @Test fun senzaPermessoRifiutaPrimaDelCanale() = runBlocking {
+    @Test fun senzaPermessoRifiutaPrimaDelCanale() = runBlocking(scope.coroutineContext.minusKey(Job)) {
+        shadowOf(app.packageManager).setCanRequestPackageInstalls(false)
         try {
             val store = store()
             store.start()
@@ -95,6 +96,63 @@ class WatchStoreTest {
             val declined = waitFor<Status>()
             assertEquals(WirePhase.DECLINE, declined.phase)
             assertEquals(Reason.PERMISSION, declined.reason)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun ilCanaleCortoNonRestaSulDiscoEIlRiavvioNonRiaccettaLaStessaOfferta() = runBlocking(scope.coroutineContext.minusKey(Job)) {
+        try {
+            shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
+            shadowOf(checkNotNull(app.getSystemService(BatteryManager::class.java)))
+                .setIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY, 85)
+            val store = store()
+            store.start()
+            store.send(hello)
+            val offer = Offer(waitFor<Hello>().watchInstallId, WearIds.newOperationId(), entry.packageName,
+                2, "f".repeat(64), 123, System.currentTimeMillis() + 60_000, manual = true)
+            store.send(offer)
+            waitFor<Status> { it.phase == WirePhase.ACCEPT }
+            val path = WearPaths.apk(offer.operationId)
+            var closed = false
+            store.channel("estraneo", path, { error("lettura dal nodo estraneo") }, { closed = true })
+            assertTrue(closed)
+            store.channel(phone, path, { ByteArray(9).inputStream() }, {})
+            assertEquals(Reason.SIZE, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+            assertFalse(app.noBackupFilesDir.listFiles().orEmpty().any { it.name.endsWith("-part.apk") })
+            val next = store()
+            next.start()
+            next.send(offer)
+            assertNull(next.state.value.transfer)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun ilTelefonoPuoAnnullareAncheSeLaLetturaNonRitorna() = runBlocking(scope.coroutineContext.minusKey(Job)) {
+        try {
+            shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
+            shadowOf(checkNotNull(app.getSystemService(BatteryManager::class.java)))
+                .setIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY, 85)
+            val store = store()
+            store.start()
+            store.send(hello)
+            val offer = Offer(waitFor<Hello>().watchInstallId, WearIds.newOperationId(), entry.packageName,
+                2, "f".repeat(64), 123, System.currentTimeMillis() + 60_000, manual = true)
+            store.send(offer)
+            val closed = java.util.concurrent.CountDownLatch(1)
+            val stream = object : java.io.InputStream() {
+                override fun read(): Int {
+                    closed.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    return -1
+                }
+            }
+            store.channel(phone, WearPaths.apk(offer.operationId), { stream }, { closed.countDown() })
+            waitFor<Status> { it.phase == WirePhase.RECEIVING }
+            store.send(Cancel(offer.watchInstallId, offer.operationId))
+            waitFor<Status> { it.phase == WirePhase.CANCELLED }
+            assertTrue(closed.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertNull(store.state.value.transfer)
         } finally {
             scope.cancel()
         }
