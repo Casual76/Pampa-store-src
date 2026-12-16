@@ -113,18 +113,23 @@ internal class WatchAttempt(
                     op.manual, release.changelog, release.version.short(128), op.revision))
                 if (withTimeoutOrNull(25_000) { accepted.await() } == null) throw DeliveryFailure(Reason.EXPIRED)
                 nearby()
-                val remaining = expires - now()
-                if (remaining <= 0) throw DeliveryFailure(Reason.EXPIRED)
                 currentCoroutineContext().ensureActive()
                 if (cancelled || final.isCompleted) return@async
-                sending = true
                 update(Step.SENDING, Phase.ACCEPT, 0f)
-                watchProgress { tick ->
-                    link.transfer(node, WearPaths.apk(op.operationId), apk.file, remaining) {
-                        tick(it)
-                        if (it >= 1f) sent = true
-                        if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.SENDING, phase, it)
+                val remaining = expires - now()
+                if (remaining <= 0) throw DeliveryFailure(Reason.EXPIRED)
+                sending = true
+                try {
+                    watchProgress { tick ->
+                        link.transfer(node, WearPaths.apk(op.operationId), apk.file, remaining) {
+                            tick(it)
+                            if (it >= 1f) sent = true
+                            if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.SENDING, phase, it)
+                        }
                     }
+                    sent = true
+                } catch (e: IOException) {
+                    if (!sent) throw e
                 }
                 if (phase == Phase.ACCEPT || phase == Phase.RECEIVING) update(Step.WAITING, phase, 1f)
             }

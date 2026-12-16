@@ -490,4 +490,30 @@ internal class WatchDeliveryTest : WatchPhoneFixture() {
         assertEquals(1, prepared)
         assertTrue(offers.isEmpty())
     }
+
+    @Test fun `dopo l'ultimo byte un errore di rete esplicito del polso ammette un solo nuovo invio`() = runTest {
+        onSend = {
+            report(1f)
+            if (files.size == 1) answer(it, Phase.FAILED, Reason.NETWORK) else answer(it, Phase.INSTALLED)
+        }
+        runOne()
+        assertEquals(2, files.size)
+        assertEquals(Phase.INSTALLED, last().phase)
+    }
+
+    @Test fun `la sola chiusura dopo l'ultimo byte attende lo stato e non riprova`() = runTest {
+        onSend = {
+            report(1f)
+            throw IOException()
+        }
+        start()
+        phone.install(id, app.id)
+        val worker = launch { phone.runNext(id) }
+        runCurrent()
+        assertTrue(last().pending)
+        answer(offers.single(), Phase.INSTALLED)
+        worker.join()
+        assertEquals(1, files.size)
+        assertEquals(Phase.INSTALLED, last().phase)
+    }
 }

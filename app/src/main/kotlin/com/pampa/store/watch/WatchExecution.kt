@@ -72,7 +72,8 @@ private suspend fun WatchDelivery.deliver(head: WatchOp) {
                 ?: return
             if (!last.pending) return
             if (result.phase == Phase.AWAITING_CONFIRMATION) return
-            if (attempt.cancelled || attempt.committed || attempt.sent || op.retries >= 1 ||
+            val uncertain = attempt.sent && !attempt.received
+            if (attempt.cancelled || attempt.committed || uncertain || op.retries >= 1 ||
                 result.reason != Reason.NETWORK && result.reason != Reason.STALLED) {
                 finish(last, result, awaitingReceipt = !attempt.received &&
                     (attempt.committed || attempt.cancelled || attempt.sent))
