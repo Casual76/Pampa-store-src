@@ -3,7 +3,7 @@ package com.pampa.store.watch.adb
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.annotation.RequiresApi
+import com.pampa.store.wear.protocol.Reason
 import com.pampa.store.BuildConfig
 import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
@@ -25,10 +25,17 @@ internal data class StoreArchive(
     val abis: Set<String>, val watch: Boolean, val marked: Boolean,
 ) {
     fun matches(expected: String, release: WearRelease, trust: WatchTrust): Boolean =
-        expected == packageName && trust.catalogPackageName(expected) == WatchTrust.STORE_PACKAGE &&
-            trust.matches(expected, signers) && version == release.versionCode &&
-            minSdk >= 33 && minSdk == release.minSdk && targetSdk >= 35 && targetSdk == release.targetSdk &&
-            abis == release.abis.toSet() && watch && marked
+        trust.catalogPackageName(expected) == WatchTrust.STORE_PACKAGE && problem(expected, release, trust) == null
+
+    fun problem(expected: String, release: WearRelease, trust: WatchTrust): Reason? = when {
+        expected != packageName -> Reason.PACKAGE
+        !trust.matches(expected, signers) -> Reason.SIGNERS
+        version != release.versionCode -> Reason.VERSION
+        minSdk < 33 || minSdk != release.minSdk || targetSdk < 35 || targetSdk != release.targetSdk -> Reason.SDK
+        abis != release.abis.toSet() -> Reason.ABI
+        !watch || !marked -> Reason.NOT_WEAR
+        else -> null
+    }
 }
 
 internal fun WatchReleaseResult.requireStoreRelease() = when (this) {
@@ -60,12 +67,13 @@ internal suspend fun prepareStore(context: Context, catalog: CachedCatalog, chan
     }
 }
 
-@RequiresApi(31)
-private fun inspect(context: Context, file: File): StoreArchive {
-    val info = requireNotNull(context.packageManager.archivePackageInfo(file.path, PackageManager.GET_SIGNING_CERTIFICATES))
+@Suppress("DEPRECATION")
+internal fun inspect(context: Context, file: File): StoreArchive {
+    val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+    val info = requireNotNull(context.packageManager.archivePackageInfo(file.path, flags))
     val app = requireNotNull(info.applicationInfo)
     require(info.splitNames.isNullOrEmpty())
-    val signatures = info.signingInfo?.apkContentsSigners
+    val signatures = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
     val abis = ZipFile(file).use { zip ->
         zip.entries().asSequence().map { it.name }
             .filter { it.startsWith("lib/") && it.endsWith(".so") }
@@ -74,7 +82,7 @@ private fun inspect(context: Context, file: File): StoreArchive {
     return StoreArchive(
         info.packageName,
         signatures.orEmpty().map { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).hex() },
-        info.longVersionCode,
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong(),
         app.minSdkVersion, app.targetSdkVersion, abis,
         info.reqFeatures.orEmpty().any { it.name == PackageManager.FEATURE_WATCH },
         app.metaData?.getBoolean("com.pampa.store.WEAR_APK") == true,
