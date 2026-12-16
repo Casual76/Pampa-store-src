@@ -98,7 +98,7 @@ internal fun WatchScreen(
                 item { WatchHeading(stringResource(if (installed) R.string.wrist_installed else R.string.wrist_available)) }
                 for (app in section) {
                     val op = state.operations.firstOrNull { it.watchId == id && it.appId == app.id }
-                    item("app-$id-${app.id}") {
+                    item("app-${node.id}-$id-${app.id}") {
                         FluidListGroup(glass = true) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 WatchHeading(app.name)

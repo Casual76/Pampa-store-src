@@ -518,4 +518,12 @@ class WatchDeliveryTest {
         assertTrue(catalogs.values.single().apps.isEmpty())
         assertEquals(Reason.SIGNERS, phone.state.value.devices.single().apps.last().problem)
     }
+
+    @Test fun `il cambio di nodo conserva una sola riga per la stessa installazione`() = runTest {
+        start()
+        watches = mapOf("nuovo" to hello)
+        phone.refresh()
+        assertEquals(listOf("nuovo"), phone.state.value.devices.map { it.node.id })
+        assertEquals(1, published)
+    }
 }

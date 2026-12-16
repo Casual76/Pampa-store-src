@@ -69,7 +69,7 @@ internal class PlayWatchLink(private val context: Context) : WatchLink {
                 try {
                     // La chiusura del canale sblocca anche una write nativa fuori dal controllo delle coroutine.
                     suspendCancellableCoroutine<Unit> { continuation ->
-                        continuation.invokeOnCancellation { channels.close(channel) }
+                        continuation.invokeOnCancellation { runCatching { channels.close(channel) } }
                         Dispatchers.IO.dispatch(EmptyCoroutineContext) {
                             continuation.resumeWith(runCatching {
                                 output.use { sink ->
@@ -97,8 +97,14 @@ internal class PlayWatchLink(private val context: Context) : WatchLink {
                 }
             }
         } finally {
-            runCatching { channels.unregisterChannelCallback(channel, callback) }
-            runCatching { channels.close(channel) }
+            withContext(NonCancellable) {
+                val unregister = runCatching { channels.unregisterChannelCallback(channel, callback) }.getOrNull()
+                val closing = runCatching { channels.close(channel) }.getOrNull()
+                withTimeoutOrNull(3_000) {
+                    runCatching { closing?.resultOrThrow() }
+                    runCatching { unregister?.resultOrThrow() }
+                }
+            }
         }
     }
 }

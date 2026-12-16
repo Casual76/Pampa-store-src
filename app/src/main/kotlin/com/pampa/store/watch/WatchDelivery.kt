@@ -178,6 +178,9 @@ internal class WatchDelivery(
             return
         }
         if (old != id || confirmed) {
+            devices.entries.removeAll { (key, saved) ->
+                key != node && saved.connection == Connection.FAR && saved.hello?.watchInstallId == id
+            }
             val bindings = book.associations.filterValues { it != id } + (node to id)
             save(book.copy(associations = bindings, pendingIdentity = book.pendingIdentity - node,
                 confirmed = if (confirmed) book.confirmed + id else book.confirmed))
