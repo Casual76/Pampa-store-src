@@ -37,22 +37,7 @@ class InstallComponentsTest {
     private val phone = "telefono"
     private val watch = WearIds.newOperationId()
 
-    private fun info(name: String, code: Long, signature: Signature = key) = PackageInfo().apply {
-        packageName = name
-        longVersionCode = code
-        versionName = "v$code"
-        signingInfo = SigningInfo().also { shadowOf(it).setSignatures(arrayOf(signature)) }
-        reqFeatures = arrayOf(FeatureInfo().apply {
-            this.name = PackageManager.FEATURE_WATCH
-            flags = FeatureInfo.FLAG_REQUIRED
-        })
-        applicationInfo = ApplicationInfo().apply {
-            packageName = name
-            minSdkVersion = 33
-            targetSdkVersion = 36
-            metaData = Bundle().apply { putBoolean("com.pampa.store.WEAR_APK", true) }
-        }
-    }
+    private fun info(name: String, code: Long, signature: Signature = key) = watchPackageInfo(name, code, signature)
 
     private fun apk(name: String = a): VerifiedApk {
         val file = File(app.cacheDir, "$name.apk")
@@ -292,5 +277,22 @@ class InstallComponentsTest {
             }
             assertEquals(reason, error.reason)
         }
+    }
+}
+
+internal fun watchPackageInfo(name: String, code: Long, signature: Signature) = PackageInfo().apply {
+    packageName = name
+    longVersionCode = code
+    versionName = "v$code"
+    signingInfo = SigningInfo().also { shadowOf(it).setSignatures(arrayOf(signature)) }
+    reqFeatures = arrayOf(FeatureInfo().apply {
+        this.name = PackageManager.FEATURE_WATCH
+        flags = FeatureInfo.FLAG_REQUIRED
+    })
+    applicationInfo = ApplicationInfo().apply {
+        packageName = name
+        minSdkVersion = 33
+        targetSdkVersion = 36
+        metaData = Bundle().apply { putBoolean("com.pampa.store.WEAR_APK", true) }
     }
 }

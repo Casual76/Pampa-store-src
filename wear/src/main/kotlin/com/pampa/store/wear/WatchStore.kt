@@ -72,9 +72,14 @@ internal fun InstallSession.status(): Status {
 }
 
 /** Tutte le transizioni passano sulla coda IO seriale dell'Application, anche ad app chiusa. */
-internal class WatchStore(private val context: Context, private val scope: CoroutineScope, private val link: PhoneLink) {
+internal class WatchStore(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val link: PhoneLink,
+    private val trust: WatchTrust = watchTrust,
+) {
     val state = MutableStateFlow(StoreState())
-    val installer by lazy { WearPackageInstaller(context, watchTrust, ::installedEvent) }
+    val installer by lazy { WearPackageInstaller(context, trust, ::installedEvent) }
     private val directory get() = context.noBackupFilesDir
     private val identity by lazy { WearIds.watchInstallId(directory) }
     private val registry by lazy { AtomicFile(File(directory, "watch-store.json")) }
@@ -355,7 +360,7 @@ internal class WatchStore(private val context: Context, private val scope: Corou
         try {
             update(offer, WirePhase.VERIFYING)
             val apk = withContext(Dispatchers.IO) {
-                VerifiedApk.verify(context, file, offer, watchTrust)
+                VerifiedApk.verify(context, file, offer, trust)
             }
             if (saved.transfer?.offer != offer) return
             val verified = if (file == cached(offer)) apk else apk.keep(cached(offer))
