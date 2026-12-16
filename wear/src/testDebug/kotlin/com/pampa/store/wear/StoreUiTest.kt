@@ -105,6 +105,17 @@ class StoreUiTest {
         compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Installa FluidWeather 2.0"))
     }
 
+    @Test fun unAvvisoNonNascondeLAggiornamento() {
+        var requested = false
+        home(StoreState(allowed = true, catalog = Catalog(listOf(weather), "r"), notices = mapOf(weather.packageName to Reason.SPACE)),
+            { requested = true }, {})
+        tap(hasText("Catalogo"))
+        tap(hasText(weather.name))
+        compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Nascondi avviso per FluidWeather"))
+        tap(hasContentDescription("Installa FluidWeather 2.0"))
+        compose.runOnIdle { assertTrue(requested) }
+    }
+
     @Test fun laSchedaDistingueIlCanaleMostratoDallaSceltaEsplicita() {
         val beta = weather.copy(version = "3-beta", channel = ReleaseChannel.BETA)
         home(StoreState(allowed = true, catalog = Catalog(listOf(beta), "rev"),

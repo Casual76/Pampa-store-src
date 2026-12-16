@@ -37,7 +37,6 @@ internal data class StoreRecord(
     val receipts: Map<String, Receipt> = emptyMap(),
     val news: Map<String, Offer> = emptyMap(),
     val notices: Map<String, Reason?> = emptyMap(),
-    val dismissed: Map<String, String> = emptyMap(),
     val schema: Int = 1,
 )
 
@@ -104,10 +103,14 @@ internal class WatchStore(
         }
         installer.sessions.values.filter { it.phase.active && it.offer.watchInstallId != identity.id }
             .forEach { installer.cancel(it.offer.operationId) }
+        // Un processo nuovo non è un permesso appena dato.
+        state.value = state.value.copy(notificationsAllowed = notificationsGranted())
         refresh()
         transfers.restore()
         scheduleRequest()
         for (session in installer.sessions.values) {
+            // La ricevuta di una sessione conclusa scade dopo un giorno: senza non va annunciata di nuovo.
+            if (!session.phase.active && session.expires <= now) continue
             if (session.offer.watchInstallId == identity.id && saved.receipts[session.offer.operationId]?.status != session.status()) {
                 installedEvent(session)
             }
@@ -143,8 +146,7 @@ internal class WatchStore(
         checkDeadlines()
         val changed = state.value.allowed != installer.allowed
         val installed = visiblePackages.mapNotNull(installer::installed)
-        val notifications = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
+        val notifications = notificationsGranted()
         val newlyGranted = notifications && !state.value.notificationsAllowed
         state.value = state.value.copy(allowed = installer.allowed, installed = installed, notificationsAllowed = notifications,
             sessions = installer.sessions.values.filter { it.offer.watchInstallId == identity.id })
@@ -154,6 +156,9 @@ internal class WatchStore(
         if (changed && announcePermission) saved.node?.let(::greet)
         scheduleConfirmations()
     }
+
+    private fun notificationsGranted() =
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     private fun scheduleRequest() {
         requestTimer?.cancel()
@@ -281,9 +286,7 @@ internal class WatchStore(
     }
 
     fun dismiss(name: String) {
-        val completed = installer.sessions[name]?.takeUnless { it.phase.active }
-        val dismissed = if (completed == null) saved.dismissed else saved.dismissed + (name to completed.offer.operationId)
-        save(saved.copy(notices = saved.notices - name, dismissed = dismissed))
+        save(saved.copy(notices = saved.notices - name))
     }
 
     /** Punto di scelta della fonte. O7 potrà offrire qui il download autonomo. */
@@ -297,6 +300,7 @@ internal class WatchStore(
         if (!installer.allowed) return problem(Reason.PERMISSION)
         if (node == null || Capabilities.INSTALL_REQUEST !in saved.common || !nearby(node)) return problem(Reason.NETWORK)
         if (node != saved.node || app !in saved.catalog?.apps.orEmpty()) return problem(Reason.UNAVAILABLE)
+        if (saved.request?.packageName == app.packageName) return
         if (saved.request != null || saved.transfer != null || installer.sessions[app.packageName]?.phase?.active == true) return problem(Reason.BUSY)
         val channel = saved.channels[app.packageName] ?: app.channel
         val message = InstallRequest(identity.id, WearIds.newOperationId(), app.id, channel, saved.catalog?.revision.orEmpty())
@@ -307,10 +311,7 @@ internal class WatchStore(
     }
 
     suspend fun channel(node: String, path: String, receive: (File) -> Unit, close: () -> Unit, key: Any? = null) {
-        if (!nearby(node)) {
-            runCatching(close)
-            return
-        }
+        if (!nearby(node)) return transfers.refuse(key, close)
         checkDeadlines()
         transfers.open(node, path, key, receive, close)
     }
@@ -369,12 +370,11 @@ internal class WatchStore(
             return
         }
         val old = saved.receipts[status.operationId]?.status
-        if (!session.phase.active) transfers.removeCopy(offer)
+        transfers.removeCopy(offer)
         if (status != old || saved.transfer?.offer == offer) {
             val announced = saved.transfer?.status == status
             val notices = when {
                 session.phase.active || session.phase == Phase.INSTALLED -> saved.notices - offer.packageName
-                saved.dismissed[offer.packageName] == offer.operationId -> saved.notices
                 else -> saved.notices + (offer.packageName to session.reason)
             }
             remember(session.node, status, offer.expiresAtEpochMs, notices)

@@ -2,6 +2,7 @@ package com.pampa.store.wear
 
 import android.os.BatteryManager
 import android.os.SystemClock
+import android.util.Log
 import com.pampa.store.wear.protocol.*
 import com.pampa.store.wear.protocol.Phase as WirePhase
 import java.io.File
@@ -32,6 +33,7 @@ internal class Transfers(private val store: WatchStore) {
     private var timer: Job? = null
     private var closeChannel: (() -> Unit)? = null
     private var channelKey: Any? = null
+    private var refused: Any? = null
     private var lastBytes = 0L
     private var lastProgress = SystemClock.elapsedRealtime()
     private var worker: Job? = null
@@ -68,8 +70,14 @@ internal class Transfers(private val store: WatchStore) {
 
     fun accept(node: String, offer: Offer) {
         val id = offer.operationId
-        if (saved.transfer?.offer?.operationId == id || id in saved.receipts ||
-            installer.sessions.values.any { it.offer.operationId == id }) return
+        val receipt = saved.receipts[id]
+        val known = store.state.value.transfer?.status?.takeIf { it.operationId == id } ?: receipt?.status
+            ?: installer.sessions.values.find { it.offer.operationId == id }?.status()
+        if (known != null) {
+            // Il telefono ripete l'offerta quando ha perso la risposta.
+            if (receipt == null || receipt.node == node) store.send(node, known)
+            return
+        }
         val pending = saved.request
         val name = offer.packageName
         if (saved.receipts.size >= 256 && saved.receipts.values.none { it.expires <= store.now }) {
@@ -134,7 +142,10 @@ internal class Transfers(private val store: WatchStore) {
                 store.state.value = store.state.value.copy(transfer = current.copy(status = status))
                 store.send(checkNotNull(saved.node), status)
             }
-            SystemClock.elapsedRealtime() - lastProgress >= STALL -> fail(offer, Reason.STALLED)
+            SystemClock.elapsedRealtime() - lastProgress < STALL -> Unit
+            // La chiusura del canale si può perdere. Se i byte ci sono tutti decide l'impronta.
+            bytes == offer.sizeBytes -> received(offer)
+            else -> fail(offer, Reason.STALLED)
         }
     }
 
@@ -147,10 +158,7 @@ internal class Transfers(private val store: WatchStore) {
 
     fun open(node: String, path: String, key: Any?, receive: (File) -> Unit, close: () -> Unit) {
         val offer = saved.claim(node, path, store.now)
-        if (offer == null) {
-            runCatching(close)
-            return
-        }
+        if (offer == null) return refuse(key, close)
         closeChannel = close
         channelKey = key
         val file = offer.partial()
@@ -165,7 +173,14 @@ internal class Transfers(private val store: WatchStore) {
         }
     }
 
+    /** Dopo un riavvio la chiave del canale vero non è nota: la chiusura di quello rifiutato non la sostituisce. */
+    fun refuse(key: Any?, close: () -> Unit) {
+        refused = key
+        runCatching(close)
+    }
+
     fun inputClosed(node: String, path: String, normal: Boolean, key: Any?, closeAfterRestart: () -> Unit) {
+        if (key != null && key == refused) return
         val offer = saved.channelOffer(node, path, WirePhase.RECEIVING) ?: run {
             val id = WearPaths.apkOperationId(path) ?: return
             if (saved.transfer?.offer?.operationId != id && saved.receipts[id]?.node == node) {
@@ -181,14 +196,22 @@ internal class Transfers(private val store: WatchStore) {
             bytes > offer.sizeBytes -> fail(offer, Reason.SIZE)
             bytes < offer.sizeBytes || !normal -> fail(offer, Reason.NETWORK)
             checkNotNull(saved.transfer).remaining(store.now) <= 0 -> fail(offer, Reason.EXPIRED)
-            update(offer, WirePhase.VERIFYING) -> queue(offer)
+            else -> received(offer)
         }
+    }
+
+    private fun received(offer: Offer) {
+        close()
+        if (update(offer, WirePhase.VERIFYING)) queue(offer)
     }
 
     private fun queue(offer: Offer) {
         schedule()
-        val scheduled = runCatching { scheduleInstall(store.context, offer.operationId) }.getOrDefault(false)
-        if (!scheduled) fail(offer, Reason.INSTALLER)
+        val scheduled = runCatching { scheduleInstall(store.context, offer.operationId) }
+        if (scheduled.getOrDefault(false)) return
+        Log.w("PampaStore", "Lavoro di installazione non avviato " +
+            "(${scheduled.exceptionOrNull()?.javaClass?.simpleName ?: "rifiutato"})")
+        fail(offer, Reason.INSTALLER)
     }
 
     fun update(offer: Offer, phase: WirePhase): Boolean {
@@ -246,9 +269,7 @@ internal class Transfers(private val store: WatchStore) {
                 else -> Reason.PACKAGE
             })
         } finally {
-            if (saved.transfer?.offer != offer && installer.sessions[offer.packageName]?.let {
-                    it.offer == offer && it.phase.active
-                } != true) removeCopy(offer)
+            if (saved.transfer?.offer != offer) removeCopy(offer)
             if (worker == currentCoroutineContext().job) worker = null
         }
     }

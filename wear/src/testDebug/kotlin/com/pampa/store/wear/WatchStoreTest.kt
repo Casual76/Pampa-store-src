@@ -400,17 +400,23 @@ class WatchStoreTest {
             next.inputClosed(phone, path, true) { closed = true }
             assertTrue(closed)
             assertEquals(WirePhase.VERIFYING, next.state.value.transfer?.status?.phase)
-            next.runInstall(offer.operationId)
-            writer.write(2)
+            coroutineScope {
+                launch { next.runInstall(offer.operationId) }
+                launch {
+                    next.state.first { current -> current.sessions.any { it.phase == Phase.WRITING } }
+                    writer.write(2)
+                    assertFalse(offer.copied().canWrite())
+                    assertEquals(source.digest(), offer.copied().digest())
+                }
+            }
         }
         assertFalse(offer.partial().exists())
-        assertEquals(source.digest(), offer.copied().digest())
+        assertFalse(offer.copied().exists())
         assertEquals(Phase.COMMITTED, next.state.value.sessions.single().phase)
         val id = next.state.value.sessions.single().sessionId
         next.installer.onResult(id, Intent().putExtra(PackageInstaller.EXTRA_STATUS, -1)
             .putExtra(Intent.EXTRA_INTENT, Intent(CONFIRM_ACTION)))
         next.installer.onResult(id, Intent().putExtra(PackageInstaller.EXTRA_STATUS, 3))
-        assertFalse(offer.copied().exists())
     }
 
     @Test fun riparteDaVerifyingConOffertaScaduta() = scenario { original ->
@@ -440,6 +446,8 @@ class WatchStoreTest {
         val verifying = org.json.JSONObject(record.readText())
         runInstall(offer.operationId)
         val session = state.value.sessions.single()
+        // Il processo è morto prima del commit: la copia verificata c'è ancora.
+        source.copyTo(offer.copied())
         val writing = session.copy(phase = Phase.WRITING)
         File(app.noBackupFilesDir, "session-${entry.packageName}.json")
             .writeText(diskJson.encodeToString(InstallSession.serializer(), writing))
@@ -615,6 +623,241 @@ class WatchStoreTest {
         assertFalse(offer.copied().exists())
     }
 
+    private fun sleep(seconds: Long) =
+        org.robolectric.shadows.ShadowSystemClock.simulateDeepSleep(java.time.Duration.ofSeconds(seconds))
+    private val notifications get() = checkNotNull(app.getSystemService(android.app.NotificationManager::class.java))
+    private fun statuses() = synchronized(link.messages) { link.messages.filterIsInstance<Status>() }
+    private suspend fun WatchStore.committed(original: Offer): InstallSession {
+        val offer = original.complete()
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        runInstall(offer.operationId)
+        return state.value.sessions.single()
+    }
+    /** Robolectric non sigilla la sessione al commit, Android sì. */
+    private fun InstallSession.seal() = org.robolectric.util.ReflectionHelpers.setField(
+        checkNotNull(app.packageManager.packageInstaller.getSessionInfo(sessionId)), "sealed", true)
+    private fun WatchStore.result(session: InstallSession, status: Int, confirm: Boolean = false) =
+        installer.onResult(session.sessionId, Intent().putExtra(PackageInstaller.EXTRA_STATUS, status).apply {
+            if (confirm) putExtra(Intent.EXTRA_INTENT, Intent(CONFIRM_ACTION))
+        })
+
+    @Test fun unFileCompletoSenzaChiusuraSiVerificaInveceDiFermarsi() = scenario { original ->
+        val offer = original.complete()
+        send(offer)
+        var closed = false
+        shadowOf(app.packageManager).setPackageArchiveInfo(offer.copied().path,
+            watchPackageInfo(entry.packageName, 2, signature))
+        val path = WearPaths.apk(offer.operationId)
+        channel(phone, path, { source.copyTo(it, overwrite = true) }, { closed = true })
+        refresh()
+        assertEquals(1f, state.value.transfer!!.status.progress)
+        sleep(31)
+        refresh()
+        assertEquals(WirePhase.VERIFYING, state.value.transfer?.status?.phase)
+        assertTrue(closed)
+        inputClosed(phone, path, false)
+        runInstall(offer.operationId)
+        assertEquals(Phase.COMMITTED, state.value.sessions.single().phase)
+    }
+
+    @Test fun congelatoConUnaParteERisvegliatoAFileCompleto() = scenario { original ->
+        val offer = original.complete()
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        channel(phone, path, { it.writeBytes(byteArrayOf(1, 2)) }, {})
+        refresh()
+        sleep(600)
+        source.copyTo(offer.partial(), overwrite = true)
+        refresh()
+        inputClosed(phone, path, true)
+        assertEquals(WirePhase.VERIFYING, state.value.transfer?.status?.phase)
+    }
+
+    @Test fun unGiornoDopoLInstallazioneNonSiRipete() = scenario { original ->
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        @Suppress("DEPRECATION")
+        shadowOf(app.getSystemService(android.os.PowerManager::class.java)).turnScreenOn(false)
+        val session = committed(original)
+        shadowOf(app.packageManager).installPackage(watchPackageInfo(entry.packageName, 2, signature))
+        result(session, 0)
+        waitFor<Status> { it.phase == WirePhase.INSTALLED }
+        flush()
+        delay(100)
+        assertEquals(1, notifications.activeNotifications.size)
+        notifications.cancelAll()
+        synchronized(link.messages) { link.messages.clear() }
+        this@WatchStoreTest.now = System.currentTimeMillis() + 25 * 3_600_000L
+        val next = store()
+        next.start()
+        next.flush()
+        delay(100)
+        assertEquals(emptyList<Status>(), statuses())
+        assertEquals(0, notifications.activeNotifications.size)
+        assertEquals(entry.packageName, next.state.value.news.single().packageName)
+    }
+
+    @Test fun unAvvisoSuperatoOToltoNonTornaIlGiornoDopo() = scenario { original ->
+        val session = committed(original)
+        result(session, 4)
+        assertEquals(Reason.INSTALLER, state.value.notices[entry.packageName])
+        dismiss(entry.packageName)
+        for (hours in listOf(0, 25)) {
+            this@WatchStoreTest.now = System.currentTimeMillis() + hours * 3_600_000L
+            val next = store()
+            next.start()
+            assertEquals(emptyMap<String, Reason?>(), next.state.value.notices)
+        }
+    }
+
+    @Test fun laNotificaDiConfermaToltaNonTornaConUnNuovoProcesso() = scenario { original ->
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val session = committed(original)
+        result(session, -1, confirm = true)
+        assertEquals(1, notifications.activeNotifications.size)
+        session.seal()
+        notifications.cancelAll()
+        val next = store()
+        next.start()
+        assertEquals(Phase.CONFIRM, next.state.value.sessions.single().phase)
+        assertEquals(0, notifications.activeNotifications.size)
+    }
+
+    @Test fun dareIlPermessoMostraLaConfermaInAttesa() = scenario { original ->
+        shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        refresh()
+        val session = committed(original)
+        result(session, -1, confirm = true)
+        session.seal()
+        assertEquals(0, notifications.activeNotifications.size)
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        refresh()
+        assertEquals(1, notifications.activeNotifications.size)
+    }
+
+    @Test fun ilDoppioToccoNonDiventaUnAvviso() = scenario {
+        link.checkNearby = { Thread.sleep(150) }
+        coroutineScope {
+            launch { request(entry) }
+            launch { request(entry) }
+        }
+        assertNotNull(state.value.request)
+        assertEquals(emptyMap<String, Reason?>(), state.value.notices)
+    }
+
+    @Test fun unaOffertaRipetutaRiceveLoStatoNoto() = scenario { offer ->
+        send(offer)
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        send(offer.copy(expiresAtEpochMs = offer.expiresAtEpochMs + 30_000))
+        assertEquals(WirePhase.ACCEPT, waitFor<Status>().phase)
+        assertEquals(offer, state.value.transfer?.offer)
+        send(Cancel(offer.watchInstallId, offer.operationId))
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        send(offer)
+        assertEquals(WirePhase.CANCELLED, waitFor<Status>().phase)
+        assertNull(state.value.transfer)
+    }
+
+    @Test fun dopoIlRiavvioIlCanaleDoppioNonChiudeQuelloVero() = scenario { offer ->
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        channel(phone, path, { it.writeBytes(byteArrayOf(1)) }, {}, key = "primo")
+        val next = store()
+        next.start()
+        var duplicate = false
+        next.channel(phone, path, { error("doppio") }, { duplicate = true }, key = "secondo")
+        assertTrue(duplicate)
+        repeat(2) { next.inputClosed(phone, path, false, "secondo") }
+        assertEquals(WirePhase.RECEIVING, next.state.value.transfer?.status?.phase)
+        next.inputClosed(phone, path, false, "primo")
+        assertNull(next.state.value.transfer)
+    }
+
+    @Test fun laCopiaVerificataNonRestaDuranteLaConferma() = scenario { original ->
+        val session = committed(original)
+        result(session, -1, confirm = true)
+        assertEquals(Phase.CONFIRM, state.value.sessions.single().phase)
+        assertTrue(app.noBackupFilesDir.listFiles().orEmpty().none { it.extension == "apk" })
+    }
+
+    @Test fun seIlLavoroNonParteIlMotivoRestaNelLog() = scenario { original ->
+        val offer = original.complete()
+        send(offer)
+        receive(offer)
+        shadowOf(app.getSystemService(android.app.job.JobScheduler::class.java)).failOnJob(1)
+        org.robolectric.shadows.ShadowLog.clear()
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        assertEquals(Reason.INSTALLER, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertTrue(org.robolectric.shadows.ShadowLog.getLogsForTag("PampaStore").isNotEmpty())
+    }
+
+    @Test @Config(sdk = [33, 34, 35, 36]) fun ilLavoroEAmmessoDaTutteLeVersioni() {
+        val scheduler = checkNotNull(app.getSystemService(android.app.job.JobScheduler::class.java))
+        assertTrue(scheduleInstall(app, "uno"))
+        assertTrue(scheduler.allPendingJobs.single().isExpedited)
+        scheduler.cancelAll()
+        shadowOf(scheduler).failExpeditedJob(true)
+        assertTrue(scheduleInstall(app, "due"))
+        assertTrue(scheduleInstall(app, "tre"))
+        val job = scheduler.allPendingJobs.single()
+        assertFalse(job.isExpedited)
+        assertTrue(job.isPersisted)
+        assertEquals("tre", job.extras.getString("operationId"))
+    }
+
+    @Test fun dueAvviiInsiemeInstallanoUnaVoltaSola() = scenario { original ->
+        val offer = original.complete()
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        coroutineScope { repeat(2) { launch { runInstall(offer.operationId) } } }
+        assertEquals(Phase.COMMITTED, state.value.sessions.single().phase)
+        assertEquals(1, app.packageManager.packageInstaller.mySessions.size)
+        assertTrue(statuses().none { it.phase == WirePhase.FAILED })
+    }
+
+    @Test fun unParzialeVecchioNonSiMescola() = scenario { original ->
+        val offer = original.complete()
+        send(offer)
+        offer.partial().writeBytes(ByteArray(offer.sizeBytes.toInt() - 1))
+        channel(phone, WearPaths.apk(offer.operationId), { assertFalse(it.exists()); source.copyTo(it) }, {})
+        assertEquals(WirePhase.RECEIVING, state.value.transfer?.status?.phase)
+    }
+
+    @Test fun conLOrologioTornatoIndietroIlLimiteRestaTrentaMinuti() = scenario { original ->
+        val offer = original.complete()
+        val start = System.currentTimeMillis()
+        this@WatchStoreTest.now = start
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        this@WatchStoreTest.now = start - 3_600_000
+        sleep(31 * 60)
+        refresh()
+        assertNull(state.value.transfer)
+    }
+
+    @Test fun gliAutomaticiSpentiDuranteLaScritturaFermanoIlCommit() = scenario { original ->
+        val offer = original.complete().copy(manual = false)
+        shadowOf(app.packageManager).installPackage(watchPackageInfo(entry.packageName, 1, signature))
+        automatic(true)
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        coroutineScope {
+            launch { runInstall(offer.operationId) }
+            launch {
+                state.first { current -> current.sessions.any { it.phase == Phase.WRITING } }
+                automatic(false)
+            }
+        }
+        assertEquals(Reason.AUTO_UPDATE_OFF, state.value.sessions.single().reason)
+        assertTrue(app.packageManager.packageInstaller.mySessions.isEmpty())
+    }
+
     @Test fun laCapabilityDichiarataCoincideConIlProtocollo() {
         assertEquals(listOf(WearPaths.CAPABILITY), app.resources.getStringArray(R.array.android_wear_capabilities).toList())
     }
@@ -647,9 +890,8 @@ class WatchStoreTest {
             waitFor<Status> { it.phase == WirePhase.CANCELLED }
             second.send(offer)
             assertNull(second.state.value.transfer)
-            assertEquals(1, synchronized(link.messages) {
-                link.messages.filterIsInstance<Status>().count { it.phase == WirePhase.ACCEPT }
-            })
+            second.flush()
+            assertEquals(WirePhase.CANCELLED, synchronized(link.messages) { link.messages.filterIsInstance<Status>().last() }.phase)
         } finally {
             scope.cancel()
         }
@@ -767,7 +1009,7 @@ class WatchStoreTest {
             val session = watch.state.value.sessions.single()
             assertEquals(Phase.COMMITTED, session.phase)
             assertFalse(partial.exists())
-            assertEquals(file.digest(), app.noBackupFilesDir.listFiles().orEmpty().single { it.extension == "apk" }.digest())
+            assertFalse(app.noBackupFilesDir.listFiles().orEmpty().any { it.extension == "apk" })
             watch.installer.onResult(session.sessionId, Intent().putExtra(PackageInstaller.EXTRA_STATUS, -1)
                 .putExtra(Intent.EXTRA_INTENT, Intent(CONFIRM_ACTION)))
             waitFor<Status> { it.phase == WirePhase.AWAITING_CONFIRMATION }

@@ -163,21 +163,19 @@ internal fun StoreContent(
                         }
                         item { Note(stringResource(R.string.download_size, Formatter.formatShortFileSize(context, entry.sizeBytes))) }
                     }
-                    when {
-                        selected in state.notices -> notice(selected, state.notices[selected], dismiss)
-                        entry != null -> when {
-                            selected !in installable -> item { Note(stringResource(R.string.show_only)) }
-                            installed != null && installed.versionCode >= entry.versionCode -> item { Note(stringResource(R.string.latest)) }
-                            state.allowed && session?.phase?.active != true && state.request == null && state.transfer == null ->
-                                item {
-                                    val action = stringResource(if (installed == null) R.string.install else R.string.update)
-                                    val override = state.channels[selected]?.takeIf { it != entry.channel }
-                                    val target = if (override == null) null else stringResource(override.label())
-                                    val label = "$action ${appName(selected)}" +
-                                        if (target == null) " ${entry.version}" else " · $target"
-                                    Action(action, target, primary = true, label = label) { request(entry) }
-                                }
-                        }
+                    if (selected in state.notices) notice(selected, state.notices[selected], dismiss)
+                    if (entry != null) when {
+                        selected !in installable -> item { Note(stringResource(R.string.show_only)) }
+                        installed != null && installed.versionCode >= entry.versionCode -> item { Note(stringResource(R.string.latest)) }
+                        state.allowed && session?.phase?.active != true && state.request == null && state.transfer == null ->
+                            item {
+                                val action = stringResource(if (installed == null) R.string.install else R.string.update)
+                                val override = state.channels[selected]?.takeIf { it != entry.channel }
+                                val target = if (override == null) null else stringResource(override.label())
+                                val label = "$action ${appName(selected)}" +
+                                    if (target == null) " ${entry.version}" else " · $target"
+                                Action(action, target, primary = true, label = label) { request(entry) }
+                            }
                     }
                     if (entry != null && entry.description.isNotBlank()) item { Note(entry.description) }
                     if (selected in installable) item {
