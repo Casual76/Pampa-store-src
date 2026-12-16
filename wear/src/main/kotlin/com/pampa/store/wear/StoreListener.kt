@@ -46,7 +46,10 @@ internal class StoreListener : WearableListenerService() {
         val node = event.sourceNodeId
         val bytes = event.data
         val endpoint = Endpoint.entries.firstOrNull { it.path == path } ?: return
-        if (bytes.size in 1..endpoint.maxBytes) app.enqueue { app.store.message(node, path, bytes) }
+        if (bytes.size in 1..endpoint.maxBytes) handOff {
+            app.store.message(node, path, bytes)
+            app.store.flush()
+        }
     }
 
     override fun onDataChanged(events: DataEventBuffer) {
@@ -75,7 +78,9 @@ internal class StoreListener : WearableListenerService() {
 
     override fun onInputClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) = handOff {
         app.store.inputClosed(channel.nodeId, channel.path,
-            closeReason == ChannelClient.ChannelCallback.CLOSE_REASON_NORMAL, channel)
+            closeReason == ChannelClient.ChannelCallback.CLOSE_REASON_NORMAL, channel) {
+            Wearable.getChannelClient(applicationContext).close(channel)
+        }
     }
 
     override fun onChannelClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) {

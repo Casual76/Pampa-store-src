@@ -93,7 +93,7 @@ internal class Transfers(private val store: WatchStore) {
             return
         }
         val accepted = Status(saved.watch, id, WirePhase.ACCEPT)
-        val next = saved.copy(transfer = Transfer(offer, accepted, store.now + MAX_DURATION), request = null,
+        val next = store.replacingRequest(id).copy(transfer = Transfer(offer, accepted, store.now + MAX_DURATION),
             notices = saved.notices - name, inherited = saved.inherited + (name to offer.channel))
         if (!store.save(next, durable = true)) {
             store.finish(offer, WirePhase.DECLINE, Reason.SPACE, replaceRequest = pending != null)
@@ -169,10 +169,17 @@ internal class Transfers(private val store: WatchStore) {
         }
     }
 
-    fun inputClosed(node: String, path: String, normal: Boolean, key: Any?) {
-        val offer = saved.channelOffer(node, path, WirePhase.RECEIVING) ?: return
+    fun inputClosed(node: String, path: String, normal: Boolean, key: Any?, closeAfterRestart: () -> Unit) {
+        val offer = saved.channelOffer(node, path, WirePhase.RECEIVING) ?: run {
+            val id = WearPaths.apkOperationId(path) ?: return
+            if (saved.transfer?.offer?.operationId != id && saved.receipts[id]?.node == node) {
+                File(directory, "$id-part.apk").delete()
+            }
+            return
+        }
         if (channelKey != null && key != channelKey) return
         val bytes = offer.partial().length()
+        if (closeChannel == null) closeChannel = closeAfterRestart
         close()
         when {
             bytes > offer.sizeBytes -> fail(offer, Reason.SIZE)
@@ -223,7 +230,11 @@ internal class Transfers(private val store: WatchStore) {
                     }
                     partial.delete()
                 }
-                VerifiedApk.verify(store.context, file, offer, store.trust)
+                try {
+                    VerifiedApk.verify(store.context, file, offer, store.trust)
+                } catch (_: IOException) {
+                    throw Rejected(Reason.PACKAGE)
+                }
             }
             if (saved.transfer?.offer != offer) return
             installer.install(apk, checkNotNull(saved.node)) {
@@ -239,6 +250,9 @@ internal class Transfers(private val store: WatchStore) {
                 else -> Reason.PACKAGE
             })
         } finally {
+            if (saved.transfer?.offer != offer && installer.sessions[offer.packageName]?.let {
+                    it.offer == offer && it.phase.active
+                } != true) removeCopy(offer)
             if (worker == currentCoroutineContext().job) worker = null
         }
     }

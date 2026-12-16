@@ -297,10 +297,20 @@ internal class WatchStore(
         transfers.open(node, path, key, receive, close)
     }
 
-    fun inputClosed(node: String, path: String, normal: Boolean, key: Any? = null) =
-        transfers.inputClosed(node, path, normal, key)
+    fun inputClosed(node: String, path: String, normal: Boolean, key: Any? = null, close: () -> Unit = {}) =
+        transfers.inputClosed(node, path, normal, key, close)
 
     suspend fun runInstall(id: String) = transfers.runInstall(id)
+
+    fun replacingRequest(id: String): StoreRecord {
+        val pending = saved.request ?: return saved
+        val old = pending.message.operationId
+        if (old == id) return saved.copy(request = null)
+        // Il telefono ha già sostituito il tentativo. Conserviamo l'ID solo per riconoscere messaggi tardivi.
+        val cancelled = Status(saved.watch, old, WirePhase.CANCELLED)
+        val receipt = Receipt(checkNotNull(saved.node), cancelled, now + CONFIRM_WINDOW, sent = true)
+        return saved.copy(request = null, receipts = saved.receipts + (old to receipt))
+    }
 
     fun finish(offer: Offer, phase: WirePhase, reason: Reason? = null, replaceRequest: Boolean = false) {
         val node = saved.node ?: return
@@ -315,12 +325,13 @@ internal class WatchStore(
     private fun remember(node: String, status: Status, expires: Long, notices: Map<String, Reason?>,
         replaceRequest: Boolean = false) {
         val id = status.operationId
-        val request = saved.request?.takeUnless { replaceRequest || it.message.operationId == id }
-        val transfer = saved.transfer?.takeUnless { it.offer.operationId == id }
+        val base = if (replaceRequest) replacingRequest(id) else saved
+        val request = base.request?.takeUnless { it.message.operationId == id }
+        val transfer = base.transfer?.takeUnless { it.offer.operationId == id }
         if (transfer == null && request == null) transfers.end(saved.transfer?.offer)
         val receipt = Receipt(node, status, maxOf(expires, now + CONFIRM_WINDOW))
-        save(saved.copy(transfer = transfer, request = request, notices = notices,
-            receipts = saved.receipts.filterValues { it.expires > now } + (id to receipt)))
+        save(base.copy(transfer = transfer, request = request, notices = notices,
+            receipts = base.receipts.filterValues { it.expires > now } + (id to receipt)))
     }
 
     fun installedEvent(session: InstallSession) {

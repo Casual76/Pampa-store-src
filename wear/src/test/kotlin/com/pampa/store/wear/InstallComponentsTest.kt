@@ -260,6 +260,25 @@ class InstallComponentsTest {
         checkRejected()
     }
 
+    @Test fun fermareIlJobDuranteWritingPermetteUnaNuovaSessione() = runBlocking {
+        val verified = apk()
+        val interrupted = kotlinx.coroutines.Job()
+        val store = WearPackageInstaller(app, trust) {
+            events += it
+            if (it.phase == Phase.WRITING) interrupted.cancel()
+        }
+        try {
+            kotlinx.coroutines.withContext(interrupted) { store.install(verified, phone) }
+            fail("Il job era stato fermato")
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            assertTrue(manager.mySessions.isEmpty())
+            assertTrue(verified.file.exists())
+        }
+        assertEquals(listOf(Phase.WRITING), events.map { it.phase })
+        installer().install(verified, phone)
+        assertEquals(Phase.COMMITTED, events.last().phase)
+    }
+
     @Test fun nonSostituisceUnaVersioneSuperiore() {
         val verified = apk()
         shadowOf(app.packageManager).installPackage(info(a, 3))

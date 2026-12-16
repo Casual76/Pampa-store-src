@@ -285,7 +285,9 @@ class WatchStoreTest {
         assertTrue(offer.partial().exists())
         assertEquals(WirePhase.RECEIVING, next.state.value.transfer?.status?.phase)
         java.io.FileOutputStream(offer.partial(), true).use { writer ->
-            next.inputClosed(phone, path, true)
+            var closed = false
+            next.inputClosed(phone, path, true) { closed = true }
+            assertTrue(closed)
             assertEquals(WirePhase.VERIFYING, next.state.value.transfer?.status?.phase)
             next.runInstall(offer.operationId)
             writer.write(2)
@@ -459,6 +461,47 @@ class WatchStoreTest {
         assertEquals(Reason.NETWORK, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
         assertFalse(offer.partial().exists())
         assertNull(state.value.transfer)
+    }
+
+    @Test fun ilVecchioIdDellaRichiestaNonSiRiattivaDopoIlNuovoTentativo() = scenario { offer ->
+        request(entry)
+        val old = waitFor<InstallRequest>()
+        send(offer)
+        cancel(offer.operationId)
+        flush()
+        val next = store()
+        next.start()
+        next.send(offer.copy(operationId = old.operationId))
+        assertNull(next.state.value.transfer)
+    }
+
+    @Test fun laChiusuraTardivaPulisceSoloIlVecchioParziale() = scenario { offer ->
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        channel(phone, path, {}, {})
+        cancel(offer.operationId)
+        val next = offer.copy(operationId = WearIds.newOperationId())
+        send(next)
+        channel(phone, WearPaths.apk(next.operationId), { it.writeBytes(byteArrayOf(2)) }, {})
+        offer.partial().writeBytes(byteArrayOf(1))
+        inputClosed(phone, path, false)
+        assertFalse(offer.partial().exists())
+        assertArrayEquals(byteArrayOf(2), next.partial().readBytes())
+        assertEquals(next, state.value.transfer?.offer)
+    }
+
+    @Test fun archivioRottoNonVieneScambiatoPerSpazioEsaurito() = scenario { original ->
+        val invalid = File(app.cacheDir, "rotto.apk").apply { writeText("rotto") }
+        val offer = original.copy(sizeBytes = invalid.length(), sha256 = invalid.digest())
+        shadowOf(app.packageManager).setPackageArchiveInfo(offer.copied().path,
+            watchPackageInfo(entry.packageName, 2, signature))
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        channel(phone, path, { invalid.copyTo(it) }, {})
+        inputClosed(phone, path, true)
+        runInstall(offer.operationId)
+        assertEquals(Reason.PACKAGE, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertFalse(offer.copied().exists())
     }
 
     @Test fun laCapabilityDichiarataCoincideConIlProtocollo() {
