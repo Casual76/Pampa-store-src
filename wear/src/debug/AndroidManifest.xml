@@ -1,7 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <queries>
-        <package android:name="com.pampa.store.wearprobe" />
+    <queries tools:node="replace">
+        <package android:name="dev.antigravity.classevivaexpressive.debug" />
+        <package android:name="dev.antigravity.classevivaexpressive.dev" />
+        <package android:name="dev.antigravity.classevivaexpressive.e4" />
+        <package android:name="dev.pampa.fluidify.debug" />
+        <package android:name="dev.pampa.fluidify.dev" />
+        <package android:name="dev.pampa.fluidify.e4" />
+        <package android:name="dev.pampa.fluidweather.debug" />
+        <package android:name="dev.pampa.fluidweather.dev" />
+        <package android:name="dev.pampa.fluidweather.e4" />
+        <package android:name="dev.pampa.pampai.debug" />
+        <package android:name="dev.pampa.pampai.dev" />
+        <package android:name="dev.pampa.pampai.e4" />
     </queries>
-    <application android:name=".O1Application" tools:replace="android:name" />
 </manifest>

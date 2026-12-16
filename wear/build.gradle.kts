@@ -31,8 +31,8 @@ android {
         applicationId = "com.pampa.store"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
 
     signingConfigs {
@@ -67,7 +67,10 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -82,11 +85,11 @@ android {
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 dependencies {
-    implementation(project(":engine-wear")) {
-        // Per FluidWearList basta Refresh del set base, anche nell'APK debug.
-        exclude(group = "androidx.compose.material", module = "material-icons-extended")
-    }
-    implementation(libs.material.icons.core)
+    implementation(project(":wear-protocol"))
+    implementation(project(":engine-wear"))
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
     implementation(platform(libs.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
