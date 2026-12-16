@@ -59,6 +59,10 @@ class WatchStoreTest {
         }
     }
 
+    @Test fun laCapabilityDichiarataCoincideConIlProtocollo() {
+        assertEquals(listOf(WearPaths.CAPABILITY), app.resources.getStringArray(R.array.android_wear_capabilities).toList())
+    }
+
     @Test fun catalogoPersistenteRichiestaRispostaEAnnullamento() = runBlocking(scope.coroutineContext.minusKey(Job)) {
         try {
             ready()

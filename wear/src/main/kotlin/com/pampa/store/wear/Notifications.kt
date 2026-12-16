@@ -28,7 +28,7 @@ internal fun notifyInstall(context: Context, session: InstallSession) {
     }
     if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
     val intent = Intent(context, MainActivity::class.java)
-        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         .putExtra(OPEN_OPERATION, session.offer.operationId)
     val open = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     manager.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.installations),

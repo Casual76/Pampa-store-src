@@ -1,5 +1,6 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <queries>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <queries tools:node="replace">
         <package android:name="dev.antigravity.classevivaexpressive.debug" />
         <package android:name="dev.antigravity.classevivaexpressive.dev" />
         <package android:name="dev.antigravity.classevivaexpressive.e4" />

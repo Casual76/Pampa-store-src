@@ -295,13 +295,13 @@ private fun Action(text: String, subtitle: String? = null, primary: Boolean = fa
 }
 
 @Composable
-private fun Control(text: String, subtitle: String?, action: Modifier, primary: Boolean = false, icon: String? = null) {
+private fun Control(text: String, subtitle: String?, modifier: Modifier, primary: Boolean = false, icon: String? = null) {
     val colors = MaterialTheme.colorScheme
     val space = FluidWearDimens.TransportGap
     Row(Modifier.fillMaxWidth().padding(vertical = FluidWearDimens.RingInset)
         .clip(MaterialTheme.shapes.medium)
         .background(if (primary) colors.primary else colors.surfaceContainer)
-        .then(action).heightIn(min = FluidWearDimens.MinTouchTarget).padding(space),
+        .then(modifier).heightIn(min = FluidWearDimens.MinTouchTarget).padding(space),
         horizontalArrangement = Arrangement.spacedBy(space, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null && LocalDensity.current.fontScale < 1.5f) {
