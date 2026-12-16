@@ -52,7 +52,7 @@ internal data class WatchOp(
     val cancelRequested: Boolean = false,
     val timeLimit: Boolean = false,
     val dismissed: Boolean = false,
-    val chosenRevision: String = revision,
+    val offerExpires: Long = 0,
 ) {
     val pending get() = step != Step.DONE
     val runnable get() = pending && step != Step.CANCELLING && !committed
@@ -60,6 +60,13 @@ internal data class WatchOp(
     val accepted get() = phase == Phase.ACCEPT || step == Step.SENDING || step == Step.WAITING
 
     fun ids() = (previousIds + operationId).takeLast(256)
+
+    // Prima di accept l'ID resta lo stesso, ma solo finché il polso può ancora accettare quell'offerta.
+    fun needsNewId(now: Long) = accepted || step == Step.OFFER && now >= offerExpires
+
+    /** Chi ha annullato non deve leggere «connessione interrotta» perché il polso ha visto chiudere il canale. */
+    fun answer(status: Status) = if (cancelRequested && !committed && status.phase == Phase.FAILED &&
+        status.reason == Reason.NETWORK) status.copy(phase = Phase.CANCELLED, reason = null) else status
 
     fun restart(newId: Boolean) = copy(
         operationId = if (newId) WearIds.newOperationId() else operationId,
@@ -76,6 +83,8 @@ internal data class WatchBook(
     val seenIds: List<String> = emptyList(),
     val operations: List<WatchOp> = emptyList(),
     val revisions: Map<String, String> = emptyMap(),
+    /** Annullamenti non partiti, da operazione a orologio. Si ripetono al saluto successivo. */
+    val cancels: Map<String, String> = emptyMap(),
 ) {
     fun save(dir: File) {
         val temp = dir.resolve("watch-queue.tmp")

@@ -54,7 +54,22 @@ internal abstract class WatchFixture {
     }
 
     protected var now: Long? = null
-    protected fun store() = WatchStore(app, scope, link, trust) { now ?: System.currentTimeMillis() }
+    private var whileWriting: (() -> Unit)? = null
+    protected fun store(): WatchStore {
+        lateinit var store: WatchStore
+        store = WatchStore(app, scope, link, trust) {
+            if (whileWriting != null && store.installer.sessions.values.any { it.phase == Phase.WRITING })
+                whileWriting.also { whileWriting = null }?.invoke()
+            now ?: System.currentTimeMillis()
+        }
+        return store
+    }
+    /** WRITING dura pochi millisecondi e StateFlow può saltarlo. Qui si entra dal controllo prima del commit. */
+    protected suspend fun WatchStore.runInstall(id: String, whileWriting: () -> Unit) {
+        this@WatchFixture.whileWriting = whileWriting
+        runInstall(id)
+        assertNull("la scrittura non è mai iniziata", this@WatchFixture.whileWriting)
+    }
     protected suspend fun WatchStore.send(message: WearMessage, node: String = phone) =
         this.message(node, message.endpoint.path, requireNotNull(WearCodec.encode(message)))
     protected suspend inline fun <reified T : WearMessage> waitFor(crossinline matches: (T) -> Boolean = { true }): T {
@@ -76,8 +91,10 @@ internal abstract class WatchFixture {
             link.catalogs[WearPaths.catalog(store.saved.watch)] = catalog
             store.send(hello)
             val id = waitFor<Hello>().watchInstallId
-            store.check(Offer(id, WearIds.newOperationId(), entry.packageName, 2, "f".repeat(64), 123,
-                System.currentTimeMillis() + 60_000, manual = true, catalogRevision = catalog.revision))
+            withTimeout(60_000) {
+                store.check(Offer(id, WearIds.newOperationId(), entry.packageName, 2, "f".repeat(64), 123,
+                    System.currentTimeMillis() + 60_000, manual = true, catalogRevision = catalog.revision))
+            }
         } finally {
             scope.cancel()
         }

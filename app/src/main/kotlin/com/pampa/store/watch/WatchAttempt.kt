@@ -106,12 +106,17 @@ internal class WatchAttempt(
                 currentCoroutineContext().ensureActive()
                 if (cancelled || final.isCompleted) return@async
                 update(Step.OFFER, null, 0f)
-                expires = now() + 30_000
+                expires = now() + OFFER_WINDOW
                 val release = op.release
-                link.message(node, Offer(op.watchId, op.operationId, op.pkg, release.versionCode,
+                val offer = Offer(op.watchId, op.operationId, op.pkg, release.versionCode,
                     release.sha256, release.sizeBytes, expires, ReleaseChannel.valueOf(op.channel.name),
-                    op.manual, release.changelog, release.version.short(128), op.revision))
-                if (withTimeoutOrNull(25_000) { accepted.await() } == null) throw DeliveryFailure(Reason.EXPIRED)
+                    op.manual, release.changelog, release.version.short(128), op.revision)
+                link.message(node, offer)
+                if (withTimeoutOrNull(8_000) { accepted.await() } == null) {
+                    // A un'offerta che conosce già il polso risponde con il suo stato: basta a ritrovare un accept perso.
+                    link.message(node, offer)
+                    if (withTimeoutOrNull(17_000) { accepted.await() } == null) throw DeliveryFailure(Reason.EXPIRED)
+                }
                 nearby()
                 currentCoroutineContext().ensureActive()
                 if (cancelled || final.isCompleted) return@async

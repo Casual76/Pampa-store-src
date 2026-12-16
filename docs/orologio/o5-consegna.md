@@ -34,6 +34,11 @@ minuti. Se scattano, il motivo mostrato lo dice. Il listener e il
 riavvio non avviano un servizio in primo piano. Senza permesso di notifica l’operazione resta
 consultabile nella pagina.
 
+Ogni lavoro consegna una sola app. I gesti passano prima degli automatici: un automatico lascia il posto se c'è un gesto
+in coda. Prima di chiudere, il lavoro controlla che il resto della coda abbia chi lo porta avanti. Un errore
+imprevisto si riprova tre volte, perché un fallimento farebbe cadere anche i lavori in fila. Se Android ferma un lavoro a metà,
+l'operazione torna in coda. Se tutti i byte erano già partiti resta in attesa della ricevuta del polso.
+
 La preparazione precede l’offerta. Si controllano prima vicinanza, inventario, permesso, release e
 preferenze, così da evitare download inutili. Il download non consuma il tempo dell’offerta e il polso
 non deve tenere aperta una ricezione durante l’accesso a Internet. Un eventuale rifiuto per batteria
@@ -47,12 +52,13 @@ Anche `cancel` dopo l’offerta è una richiesta. In assenza di risposta si most
 Il tentativo automatico aggiuntivo è uno solo, per rete o stallo, mai dopo il commit o una richiesta
 di annullamento. L’invio ricomincia dal primo byte. L’ID resta lo stesso finché il polso non ha accettato;
 dopo, il telefono annulla il vecchio e ne usa uno nuovo. Trascorsi 180 secondi di attesa della conferma il
-lavoro si chiude, ma lo stato resta annullabile fino all’esito o alle 24 ore.
+lavoro si chiude, ma lo stato resta annullabile fino all’esito o alle 24 ore. Una richiesta di conferma arrivata tardi
+riapre lo stato. Sul telefono suona solo quella notifica, le altre fasi aggiornano in silenzio.
 
 Al rinnovo periodico o manuale del catalogo si chiedono inventari freschi. Le app nuove richiedono
 un gesto. Solo con il consenso nel saluto si accodano aggiornamenti automatici per codici superiori,
 a partire dallo Store. Il canale iniziale deriva da quello installato sul telefono o dalle preferenze.
-Si può cambiarlo separatamente per orologio e app.
+Si può cambiarlo separatamente per orologio e app. Installare dal polso fissa il canale solo se è diverso da quello mostrato.
 
 ## Richiesta a engine-transfer
 
@@ -70,4 +76,8 @@ Seguire prima l’ordine di O6. Poi verificare insieme le build O4 e O5, la rice
 primo avvio, due identità e due cataloghi, richiesta dal polso anche a processo spento, perdita del
 Bluetooth, Doze, notifiche negate, conferma rinviata, aggiornamento dello Store e riconciliazione
 dopo il riavvio. Verificare su hardware la lettura delle firme degli APK reali, i tempi di trasferimento,
-TalkBack, ordine di lettura e testo grande. Nessuna prova JVM dimostra la consegna di Play services.
+TalkBack, ordine di lettura e testo grande.
+
+Restano aperti dal ricontrollo dell'incontro, da misurare o decidere sul vero: due orologi che aspettano lo stesso download
+(R6), doppia richiesta della stessa app da telefono e polso (R14), orologi sfasati di oltre 30 secondi (R15), alcuni testi della
+pagina (R18) e la chiusura del canale all'ultimo byte (R19). Nessuna prova JVM dimostra la consegna di Play services.

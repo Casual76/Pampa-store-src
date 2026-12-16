@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+private const val CONFIRM_WINDOW = 86_400_000L
+internal const val OFFER_WINDOW = 30_000L
 private val supported = listOf(Capabilities.INVENTORY, Capabilities.CATALOG, Capabilities.INSTALL_REQUEST)
 
 private val Hello.common get() = Capabilities.negotiate(supported, capabilities)
@@ -46,6 +48,8 @@ internal class WatchDelivery(
     private fun render() {
         mutable.value = mutable.value.copy(devices = devices.values.toList(), operations = book.operations)
     }
+
+    @Synchronized internal fun next(id: String, manual: Boolean?) = book.operations.head(id, manual)
 
     internal fun device(id: String) = devices.values.singleOrNull { it.ready && it.hello?.watchInstallId == id }
 
@@ -175,6 +179,7 @@ internal class WatchDelivery(
             }
             render()
         }
+        if (message is Hello) repeatCancels(node, message.watchInstallId)
         if (!state.value.checking) publish()
     }
 
@@ -278,10 +283,12 @@ internal class WatchDelivery(
             !device.catalogError && request.catalogRevision == book.revisions[path]) {
             val current = device.apps.catalog()
             if (current != null && request.catalogRevision == current.revision && current.apps.any { it.id == request.appId }) {
-                val choices = book.channels[id].orEmpty() + (request.appId to Channel.valueOf(request.channel.name))
-                val apps = releases.apps(hello, device.inventory.orEmpty(), choices)
-                val app = apps.singleOrNull { it.id == request.appId }
-                if (app != null && enqueue(device, app, manual = true, request, choices, apps.catalog()?.revision)) {
+                val wanted = Channel.valueOf(request.channel.name)
+                val choices = book.channels[id].orEmpty() + (request.appId to wanted)
+                val app = releases.apps(hello, device.inventory.orEmpty(), choices).singleOrNull { it.id == request.appId }
+                // Il canale mostrato può essere quello ereditato dal telefono: si fissa solo una scelta diversa.
+                val inherited = device.apps.any { it.id == request.appId && it.channel == wanted }
+                if (app != null && enqueue(device, app, manual = true, request, choices.takeUnless { inherited })) {
                     devices[node] = resolve(device)
                     render()
                     return false
@@ -328,7 +335,6 @@ internal class WatchDelivery(
         manual: Boolean,
         request: InstallRequest? = null,
         choices: Map<String, Channel>? = null,
-        chosenRevision: String? = null,
     ): Boolean {
         val hello = device.hello ?: return false
         if (!app.actionable || !hello.canRequestPackageInstalls ||
@@ -337,7 +343,7 @@ internal class WatchDelivery(
         val release = app.available?.release ?: return false
         val revision = request?.catalogRevision ?: book.revisions[path(device)].orEmpty()
         val op = WatchOp(id, app.id, app.packageName, request?.operationId ?: WearIds.newOperationId(), app.channel,
-            release, manual, revision, fromWatch = request != null, chosenRevision = chosenRevision ?: revision)
+            release, manual, revision, fromWatch = request != null)
         val next = book.enqueue(op, active[id]?.op?.operationId, now()) ?: return false
         save(if (choices == null) next else next.copy(channels = next.channels + (id to choices)))
         schedule(op)
@@ -379,14 +385,17 @@ internal class WatchDelivery(
             attempt.status(message)
             return
         }
-        if (message.phase == Phase.AWAITING_CONFIRMATION && op.step == Step.WAITING && !op.cancelRequested) {
-            progress(op, Step.WAITING, message.phase, message.progress)
+        if (message.phase == Phase.AWAITING_CONFIRMATION && !op.cancelRequested) {
+            if (op.step == Step.WAITING) progress(op, Step.WAITING, message.phase, message.progress)
+            // Il lavoro del telefono è finito prima, ma sul polso la conferma resta valida un giorno.
+            else if (op.awaitingReceipt) replace(op.copy(step = Step.WAITING, phase = message.phase, reason = null,
+                awaitingReceipt = false, finishedAt = 0, dismissed = false, deadline = now() + CONFIRM_WINDOW))
             return
         }
         // Al riavvio il polso può confermare il Cancel del vecchio invio prima che cambi l'ID.
         val cancelledRequest = op.fromWatch && !op.accepted && message.phase == Phase.CANCELLED
         if (message.phase in setOf(Phase.CANCELLED, Phase.FAILED) &&
-            (op.awaitingReceipt || op.pending && (op.committed || cancelledRequest))) finish(op, message)
+            (op.awaitingReceipt || op.pending && (op.committed || cancelledRequest))) finish(op, op.answer(message))
     }
 
     private fun cancelling(op: WatchOp) {
@@ -421,13 +430,33 @@ internal class WatchDelivery(
 
     private suspend fun cancelRemote(node: String, id: String, operation: String) {
         if (synchronized(this) { book.associations[node] != id || node in book.pendingIdentity }) return
-        try {
+        val sent = try {
             link.message(node, Cancel(id, operation))
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Se la richiesta si perde, resta possibile una ricevuta tardiva.
+            false
         }
+        synchronized(this) {
+            if (!sent) remember(operation, id)
+            else if (operation in book.cancels) save(book.copy(cancels = book.cancels - operation))
+        }
+    }
+
+    internal fun remember(operation: String, id: String) {
+        if (operation in book.cancels) return
+        save(book.copy(cancels = (book.cancels.entries.toList().takeLast(63).associate { it.toPair() }) + (operation to id)))
+    }
+
+    // Il polso risponde sempre a un annullamento, quindi la ripetizione finisce con la prima risposta.
+    private suspend fun repeatCancels(node: String, id: String) {
+        val operations = synchronized(this) {
+            book.cancels.filterValues { it == id }.keys + book.operations.filter {
+                it.watchId == id && it.step == Step.DONE && it.cancelRequested && it.awaitingReceipt
+            }.map { it.operationId }
+        }
+        for (operation in operations) cancelRemote(node, id, operation)
     }
 
     @Synchronized fun expire() {
@@ -473,11 +502,12 @@ internal class WatchDelivery(
         if (changed || (value * 100).toInt() > (old.progress * 100).toInt()) {
             val deadline = when {
                 step == Step.CANCELLING -> now() + 15_000
-                phase == Phase.AWAITING_CONFIRMATION && old.phase != phase -> now() + 86_400_000
+                phase == Phase.AWAITING_CONFIRMATION && old.phase != phase -> now() + CONFIRM_WINDOW
                 phase == Phase.INSTALLING && old.phase != phase -> now() + 180_000
                 else -> old.deadline
             }
             replace(old.copy(step = step, phase = phase, progress = value, deadline = deadline,
+                offerExpires = if (step == Step.OFFER && changed) now() + OFFER_WINDOW else old.offerExpires,
                 cancelRequested = step == Step.CANCELLING), persist = changed)
         }
     }
@@ -492,6 +522,7 @@ internal class WatchDelivery(
         }
         replace(op.copy(step = Step.DONE, phase = status.phase, reason = status.reason, awaitingReceipt = awaitingReceipt,
             progress = if (status.phase == Phase.INSTALLED) 1f else 0f, finishedAt = now(), deadline = 0,
-            timeLimit = op.timeLimit && status.phase == Phase.FAILED, dismissed = false))
+            timeLimit = op.timeLimit && status.phase == Phase.FAILED,
+            dismissed = op.dismissed && status.phase == Phase.CANCELLED))
     }
 }

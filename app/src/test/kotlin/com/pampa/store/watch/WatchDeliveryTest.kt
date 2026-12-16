@@ -290,11 +290,12 @@ internal class WatchDeliveryTest : WatchPhoneFixture() {
         assertNull(compactCatalog(rows + rows.first()))
     }
 
-    @Test fun `il cambio di revisione invalida la richiesta del polso ancora in coda`() = runTest {
+    @Test fun `il cambio di versione invalida la richiesta del polso ancora in coda`() = runTest {
         start()
         val request = InstallRequest(id, WearIds.newOperationId(), app.id, catalogRevision = catalogs.values.single().revision)
         receive("a", request)
-        data = WatchReleases(CachedCatalog(listOf(app.copy(name = "Altro"))), WatchTrust.published)
+        val changed = app.wear!!.stable!!.copy(version = "3", versionCode = 5_000_000_000, sha256 = "c".repeat(64))
+        data = WatchReleases(CachedCatalog(listOf(app.copy(wear = app.wear.copy(stable = changed)))), WatchTrust.published)
         phone.refresh()
         phone.runNext(id)
         assertTrue(offers.isEmpty())

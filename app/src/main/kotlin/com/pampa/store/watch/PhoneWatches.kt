@@ -9,8 +9,10 @@ import com.pampa.store.platform.AndroidAppService
 import com.pampa.store.platform.StoreNotifyChannels
 import com.pampa.store.ui.watchMessage
 import com.pampa.store.wear.protocol.Endpoint
+import com.pampa.store.wear.protocol.Phase
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.notify.FluidNotifyMessage
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel as Mailbox
@@ -34,18 +36,15 @@ internal class PhoneWatches(private val context: Context, private val scope: Cor
             for (op in restored.filter { it.runnable }.distinctBy { it.watchId to it.manual }) {
                 schedule(op, ExistingWorkPolicy.KEEP)
             }
-            var previous = restored.filterNot { it.pending }
+            restored.filter { it.deadline > 0 }.forEach { scheduleExpiry(it) }
+            // Ciò che l'utente ha già visto, o tolto, non si notifica di nuovo a ogni avvio del processo.
+            var previous = restored
             expire()
             state.collect { next ->
                 mutable.value = next
                 for (op in next.operations) {
                     val old = previous.firstOrNull { it.operationId == op.operationId }
-                    if (op.deadline > 0 && op.deadline != old?.deadline) {
-                        val delay = (op.deadline - System.currentTimeMillis()).coerceAtLeast(0)
-                        worker.enqueueUniqueWork("watch-expire-${op.operationId}", ExistingWorkPolicy.REPLACE,
-                            OneTimeWorkRequestBuilder<WatchWorker>().setInputData(workDataOf("expire" to true))
-                                .setInitialDelay(delay, TimeUnit.MILLISECONDS).build())
-                    }
+                    if (op.deadline > 0 && op.deadline != old?.deadline) scheduleExpiry(op)
                     if (op.step != old?.step || op.phase != old?.phase) {
                         runCatching { FluidNotify.get(context).post(watchNotification(context, next, op)) }
                     }
@@ -107,11 +106,18 @@ internal class PhoneWatches(private val context: Context, private val scope: Cor
         } else inbox.trySend(Triple(node, path, bytes))
     }
 
-    private fun schedule(op: WatchOp, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
-        worker.enqueueUniqueWork("watch-delivery-${op.watchId}-${op.manual}", policy, deliveryWork(op.watchId, op.manual))
+    private fun scheduleExpiry(op: WatchOp) {
+        val delay = (op.deadline - System.currentTimeMillis()).coerceAtLeast(0)
+        worker.enqueueUniqueWork("watch-expire-${op.operationId}", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<WatchWorker>().setInputData(workDataOf("expire" to true))
+                .setInitialDelay(delay, TimeUnit.MILLISECONDS).build())
     }
 
-    suspend fun process(data: Data): Boolean {
+    private fun schedule(op: WatchOp, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
+        worker.deliver(op, policy)
+    }
+
+    suspend fun process(self: UUID, data: Data): Boolean {
         val started = System.nanoTime()
         val phone = delivery.await()
         if (data.getBoolean("expire", false)) {
@@ -125,7 +131,10 @@ internal class PhoneWatches(private val context: Context, private val scope: Cor
             return true
         }
         val remaining = WORK_LIMIT_MS - (System.nanoTime() - started) / 1_000_000L
-        return phone.runNext(watch, data.getBoolean("manual", true), remaining)
+        val manual = data.getBoolean("manual", true)
+        val finished = phone.runNext(watch, manual, remaining)
+        worker.continueQueue(self, manual, finished) { phone.next(watch, it) }
+        return finished
     }
 }
 
@@ -138,6 +147,36 @@ internal fun requestWork(node: String, bytes: ByteArray): OneTimeWorkRequest? {
 internal suspend fun WatchDelivery.processRequest(data: Data) {
     val node = data.getString("node") ?: return
     receive(node, Endpoint.INSTALL_REQUEST.path, data.getByteArray("request") ?: return)
+}
+
+internal fun deliveryName(watch: String, manual: Boolean) = "watch-delivery-$watch-$manual"
+
+private fun WorkManager.deliver(op: WatchOp, policy: ExistingWorkPolicy) =
+    enqueueUniqueWork(deliveryName(op.watchId, op.manual), policy, deliveryWork(op.watchId, op.manual))
+
+/** Un lavoro consegna una sola app. Prima di chiudere controlla che il resto della coda abbia chi la porta avanti. */
+internal suspend fun WorkManager.continueQueue(self: UUID, ranManual: Boolean, finished: Boolean, next: (Boolean) -> WatchOp?) {
+    for (manual in listOf(true, false)) {
+        if (!finished && manual == ranManual) continue
+        val op = next(manual) ?: continue
+        val others = getWorkInfosForUniqueWorkFlow(deliveryName(op.watchId, manual)).first()
+            .filter { it.id != self && !it.state.isFinished }
+        when {
+            others.isEmpty() -> deliver(op, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            // Il gesto ha trovato l'orologio occupato e aspetta il rinvio di WorkManager, che cresce fino a minuti.
+            manual && !ranManual && finished && others.none { it.state == WorkInfo.State.RUNNING } ->
+                deliver(op, ExistingWorkPolicy.REPLACE)
+        }
+    }
+}
+
+internal suspend fun workResult(attempt: Int, run: suspend () -> Boolean): ListenableWorker.Result = try {
+    if (run()) ListenableWorker.Result.success() else ListenableWorker.Result.retry()
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    // Un fallimento fa cadere anche i lavori in fila dopo questo.
+    if (attempt < 3) ListenableWorker.Result.retry() else ListenableWorker.Result.failure()
 }
 
 internal fun deliveryWork(watch: String, manual: Boolean): OneTimeWorkRequest {
@@ -153,21 +192,14 @@ internal fun watchNotification(context: Context, snapshot: WatchState, op: Watch
     return FluidNotifyMessage(
         id = "watch-${op.watchId}-${op.appId}", channel = StoreNotifyChannels.WATCH,
         title = "$watch · $name", text = context.getString(op.watchMessage()),
-        open = "pampastore://watch", onlyAlertOnce = true,
+        open = "pampastore://watch", onlyAlertOnce = op.phase != Phase.AWAITING_CONFIRMATION,
     )
 }
 
 // Lavori ordinari e limitati nel tempo. Nessun avvio di un servizio dataSync da un listener o dal riavvio.
 class WatchWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        try {
-            val finished = (applicationContext as PampaStoreApplication).watches.process(inputData)
-            if (finished) Result.success() else Result.retry()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            Result.failure()
-        }
+        workResult(runAttemptCount) { (applicationContext as PampaStoreApplication).watches.process(id, inputData) }
     }
 
     companion object {

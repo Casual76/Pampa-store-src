@@ -230,8 +230,11 @@ internal class WatchStore(
                     catalog = if (same) saved.catalog else null, updated = if (same) saved.updated else 0))
                 refresh()
                 greet(node)
-                state.value.transfer?.let { send(node, it.status) }
-                saved.receipts.values.filter { it.node == node && !it.sent }.forEach { send(node, it.status) }
+                // Una conferma in attesa si ripete anche se era già partita: il telefono può averla persa.
+                val active = installer.sessions.values.filter { it.phase.active && it.node == node &&
+                    it.offer.watchInstallId == identity.id }.map { it.status() }
+                val unsent = saved.receipts.values.filter { it.node == node && !it.sent }.map { it.status }
+                (listOfNotNull(state.value.transfer?.status) + active + unsent).distinct().forEach { send(node, it) }
                 fetchCatalog(node)
             }
             is Offer -> transfers.accept(node, message)
@@ -385,13 +388,24 @@ internal class WatchStore(
         runCatching { notifyInstall(context, session) }
     }
 
+    /** L'ultimo stato di un'operazione, anche già chiusa. */
+    fun known(node: String, id: String): Status? = state.value.transfer?.status?.takeIf { it.operationId == id }
+        ?: saved.receipts[id]?.takeIf { it.node == node }?.status
+        ?: installer.sessions.values.find { it.offer.operationId == id && it.node == node }?.status()
+
     fun cancel(id: String, from: String? = null, reason: Reason? = null) {
         val session = installer.sessions.values.find { it.offer.operationId == id && it.phase.active }
         val node = session?.node ?: saved.node ?: return
         if (from != null && from != node) return
         val transfer = saved.transfer?.offer?.takeIf { it.operationId == id }
         val request = saved.request?.takeIf { it.message.operationId == id }
-        if (session == null && transfer == null && request == null) return
+        if (session == null && transfer == null && request == null) {
+            if (from == null) return
+            // L'annullamento può superare la sua offerta: ricordarlo evita di accettarla dopo.
+            val status = known(from, id) ?: if (id in saved.receipts) return else
+                Status(identity.id, id, WirePhase.CANCELLED).also { remember(from, it, now, saved.notices) }
+            return send(from, status)
+        }
         if (session != null && session.offer.watchInstallId != identity.id) return
         if (from == null) send(node, Cancel(identity.id, id))
         when {

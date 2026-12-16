@@ -2,6 +2,7 @@ package com.pampa.store.watch
 
 import com.pampa.store.data.STORE_APP_ID
 import com.pampa.store.wear.protocol.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -10,10 +11,11 @@ internal const val WORK_LIMIT_MS = 570_000L
 
 // Il chiamante restituisce retry se un lavoro con vincoli diversi occupa già questo orologio.
 internal suspend fun WatchDelivery.runNext(id: String, manual: Boolean? = null, budget: Long = WORK_LIMIT_MS): Boolean {
-    if (!synchronized(this) { running.add(id) }) return false
+    val free = synchronized(this) { (manual != false || next(id, true) == null) && running.add(id) }
+    if (!free) return false
     try {
         expire()
-        val head = synchronized(this) { book.operations.head(id, manual) } ?: return true
+        val head = next(id, manual) ?: return true
         val complete = withTimeoutOrNull(budget) {
             deliver(head)
             true
@@ -28,10 +30,27 @@ internal suspend fun WatchDelivery.runNext(id: String, manual: Boolean? = null, 
             if (op.fromWatch || op.step == Step.OFFER || op.accepted) cancelRemote(op)
         }
         return true
+    } catch (e: CancellationException) {
+        interrupted(id)
+        throw e
     } finally {
         synchronized(this) {
             active.remove(id)
             running.remove(id)
+        }
+    }
+}
+
+/** Android ha fermato il lavoro, per esempio perché è caduto il Wi-Fi. La barra non deve restare a metà. */
+private fun WatchDelivery.interrupted(id: String) = synchronized(this) {
+    val op = active[id]?.op?.let(::current) ?: return@synchronized
+    when (op.step) {
+        Step.QUEUED -> Unit
+        // I byte sono arrivati tutti: decide ancora il polso.
+        Step.WAITING -> finish(op, op.failure(Reason.STALLED), awaitingReceipt = true)
+        else -> {
+            if (op.accepted) remember(op.operationId, op.watchId)
+            replace(op.restart(op.needsNewId(now())))
         }
     }
 }
@@ -42,12 +61,13 @@ private fun WatchDelivery.current(op: WatchOp) =
     book.operations.singleOrNull { it.watchId == op.watchId && it.operationId == op.operationId && it.runnable }
 
 private suspend fun WatchDelivery.restart(op: WatchOp, retries: Int): WatchOp? {
-    if (op.accepted) cancelRemote(op)
+    val renew = op.needsNewId(now())
+    if (renew) cancelRemote(op)
     return synchronized(this) {
         val old = current(op) ?: return@synchronized null
         if (active[op.watchId]?.cancelled == true) return@synchronized null
         active.remove(op.watchId)
-        old.restart(op.accepted).copy(retries = retries).also { replace(it) }
+        old.restart(renew).copy(retries = retries).also { replace(it) }
     }
 }
 
@@ -75,7 +95,7 @@ private suspend fun WatchDelivery.deliver(head: WatchOp) {
             val uncertain = attempt.sent && !attempt.received
             if (attempt.cancelled || attempt.committed || uncertain || op.retries >= 1 ||
                 result.reason != Reason.NETWORK && result.reason != Reason.STALLED) {
-                finish(last, result, awaitingReceipt = !attempt.received &&
+                finish(last, if (attempt.received) last.answer(result) else result, awaitingReceipt = !attempt.received &&
                     (attempt.committed || attempt.cancelled || attempt.sent))
                 null
             } else last
@@ -96,8 +116,6 @@ private fun WatchDelivery.begin(op: WatchOp): Pair<WatchAttempt, WatchApp>? {
         mapOf(op.appId to op.channel)).singleOrNull { it.id == op.appId && it.packageName == op.pkg }
     val problem = when {
         watch == null || hello == null -> Reason.NETWORK
-        op.fromWatch && (watch.catalogError || book.revisions[path(watch)] !in setOf(op.revision, op.chosenRevision)) ->
-            Reason.UNAVAILABLE
         watch.connection == Connection.OLD && op.appId != STORE_APP_ID -> Reason.UNAVAILABLE
         !hello.canRequestPackageInstalls -> Reason.PERMISSION
         !op.manual && !hello.autoUpdate -> Reason.AUTO_UPDATE_OFF

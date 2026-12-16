@@ -70,14 +70,9 @@ internal class Transfers(private val store: WatchStore) {
 
     fun accept(node: String, offer: Offer) {
         val id = offer.operationId
-        val receipt = saved.receipts[id]
-        val known = store.state.value.transfer?.status?.takeIf { it.operationId == id } ?: receipt?.status
-            ?: installer.sessions.values.find { it.offer.operationId == id }?.status()
-        if (known != null) {
-            // Il telefono ripete l'offerta quando ha perso la risposta.
-            if (receipt == null || receipt.node == node) store.send(node, known)
-            return
-        }
+        // Il telefono ripete l'offerta quando ha perso la risposta.
+        store.known(node, id)?.let { return store.send(node, it) }
+        if (id in saved.receipts) return
         val pending = saved.request
         val name = offer.packageName
         if (saved.receipts.size >= 256 && saved.receipts.values.none { it.expires <= store.now }) {

@@ -315,14 +315,10 @@ internal class WatchStoreTest : WatchFixture() {
             next.inputClosed(phone, path, true) { closed = true }
             assertTrue(closed)
             assertEquals(WirePhase.VERIFYING, next.state.value.transfer?.status?.phase)
-            coroutineScope {
-                launch { next.runInstall(offer.operationId) }
-                launch {
-                    next.state.first { current -> current.sessions.any { it.phase == Phase.WRITING } }
-                    writer.write(2)
-                    assertFalse(offer.copied().canWrite())
-                    assertEquals(source.digest(), offer.copied().digest())
-                }
+            next.runInstall(offer.operationId) {
+                writer.write(2)
+                assertFalse(offer.copied().canWrite())
+                assertEquals(source.digest(), offer.copied().digest())
             }
         }
         assertFalse(offer.partial().exists())
@@ -631,6 +627,40 @@ internal class WatchStoreTest : WatchFixture() {
         assertEquals(1, notifications.activeNotifications.size)
     }
 
+    @Test fun alSalutoIlTelefonoRitrovaLaConfermaCheSiEraPersa() = scenario { original ->
+        val session = committed(original)
+        session.seal()
+        result(session, -1, confirm = true)
+        waitFor<Status> { it.phase == WirePhase.AWAITING_CONFIRMATION }
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        send(hello)
+        assertEquals(session.offer.operationId, waitFor<Status> { it.phase == WirePhase.AWAITING_CONFIRMATION }.operationId)
+        flush()
+        assertEquals(1, statuses().size)
+    }
+
+    @Test fun unAnnullamentoRiceveSempreUnaRisposta() = scenario { original ->
+        send(Cancel(original.watchInstallId, original.operationId))
+        assertEquals(WirePhase.CANCELLED, waitFor<Status>().phase)
+        assertEquals("un ID sconosciuto non è un avviso per l'utente", emptyMap<String, Reason?>(), state.value.notices)
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        // L'offerta superata dal suo annullamento non occupa l'orologio.
+        send(original)
+        assertEquals(WirePhase.CANCELLED, waitFor<Status>().phase)
+        assertNull(state.value.transfer)
+
+        val session = committed(original.copy(operationId = WearIds.newOperationId()))
+        shadowOf(app.packageManager).installPackage(watchPackageInfo(entry.packageName, 2, signature))
+        result(session, 0)
+        waitFor<Status> { it.phase == WirePhase.INSTALLED }
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        send(Cancel(original.watchInstallId, session.offer.operationId))
+        assertEquals(WirePhase.INSTALLED, waitFor<Status>().phase)
+    }
+
     @Test fun ilDoppioToccoNonDiventaUnAvviso() = scenario {
         link.checkNearby = { Thread.sleep(150) }
         coroutineScope {
@@ -742,13 +772,7 @@ internal class WatchStoreTest : WatchFixture() {
         send(offer)
         receive(offer)
         inputClosed(phone, WearPaths.apk(offer.operationId), true)
-        coroutineScope {
-            launch { runInstall(offer.operationId) }
-            launch {
-                state.first { current -> current.sessions.any { it.phase == Phase.WRITING } }
-                automatic(false)
-            }
-        }
+        runInstall(offer.operationId) { automatic(false) }
         assertEquals(Reason.AUTO_UPDATE_OFF, state.value.sessions.single().reason)
         assertTrue(app.packageManager.packageInstaller.mySessions.isEmpty())
     }

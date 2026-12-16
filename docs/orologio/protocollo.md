@@ -72,7 +72,18 @@ release prima di accettare. Il canale si collega solo all’offerta accettata, s
 che avanza: conta lo stallo, 30 secondi senza un byte nuovo, più un limite ampio che serve solo a liberare il posto.
 
 **L'ID resta lo stesso finché il polso non ha accettato**, anche se il telefono riprova. Se l'offerta era già partita e
-serve un ID nuovo, il telefono manda prima `cancel` per il vecchio. Una richiesta del polso in attesa non occupa
+serve un ID nuovo, il telefono manda prima `cancel` per il vecchio. Lo stesso ID vale però solo entro la scadenza
+dell'offerta: se il telefono riparte dopo, ne usa uno nuovo.
+
+**Ogni messaggio può perdersi.** Se non arriva risposta, il telefono ripete la stessa offerta una volta dopo 8 secondi. A
+un ID che conosce già, il polso risponde con il suo ultimo stato. A ogni saluto il polso rimanda anche lo stato delle
+installazioni ancora aperte. Il telefono ripete al saluto i `cancel` non partiti o senza esito. Il polso **risponde sempre** a un
+`cancel` del proprio telefono: se non ha mai visto l'ID lo ricorda come `cancelled` e non accetterà più quell'offerta.
+
+La revisione del catalogo serve a controllare la richiesta quando arriva. Una volta in coda, un catalogo nuovo non la fa
+cadere: si ricontrollano app, canale e versione disponibile.
+
+Una richiesta del polso in attesa non occupa
 l'orologio. Un'offerta manuale con un altro ID, ma con lo stesso pacchetto, canale e revisione, la sostituisce.
 
 Una sola operazione alla volta per orologio. Le fasi sono `accept`, `decline`, `receiving`, `verifying`,
