@@ -3,12 +3,9 @@ package com.pampa.store.wear
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.content.pm.Signature
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import android.os.BatteryManager
-import androidx.test.core.app.ApplicationProvider
 import com.pampa.store.wear.protocol.*
 import com.pampa.store.wear.protocol.Phase as WirePhase
 import kotlinx.coroutines.*
@@ -22,71 +19,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
-class WatchStoreTest {
-    private val app = ApplicationProvider.getApplicationContext<Application>()
-    private val phone = "telefono"
-    private val link = object : PhoneLink {
-        var online = true
-        var checkNearby: () -> Unit = {}
-        var loseStatus = false
-        val messages = mutableListOf<WearMessage>()
-        val catalogs = mutableMapOf<String, Catalog>()
-        val reads = mutableListOf<String>()
-        override fun nearby(node: String): Boolean {
-            checkNearby()
-            return online && node == phone
-        }
-        override fun catalog(node: String, path: String): ByteArray? {
-            assertEquals(phone, node)
-            reads += path
-            return catalogs[path]?.let(WearCodec::encode)
-        }
-        override fun send(node: String, path: String, bytes: ByteArray) {
-            assertEquals(phone, node)
-            if (loseStatus && path == Endpoint.STATUS.path) throw java.io.IOException()
-            synchronized(messages) { messages += (WearCodec.decode(path, bytes) as Decoded.Valid).message }
-        }
-    }
-    private val entry = CatalogEntry("meteo", "dev.pampa.fluidweather.debug", "FluidWeather", "2", 2, 123)
-    private val hello = HelloRequest(listOf(Capabilities.CATALOG, Capabilities.INVENTORY, Capabilities.INSTALL_REQUEST))
-    private val catalog = Catalog(listOf(entry), "rev")
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    private fun ready() {
-        shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
-        shadowOf(checkNotNull(app.getSystemService(BatteryManager::class.java)))
-            .setIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY, 85)
-    }
-
-    private var now: Long? = null
-    private fun store() = WatchStore(app, scope, link, trust) { now ?: System.currentTimeMillis() }
-    private suspend fun WatchStore.send(message: WearMessage, node: String = phone) =
-        this.message(node, message.endpoint.path, requireNotNull(WearCodec.encode(message)))
-    private suspend inline fun <reified T : WearMessage> waitFor(crossinline matches: (T) -> Boolean = { true }): T {
-        return withTimeout(5_000) {
-            var value: T? = null
-            while (value == null) {
-                value = synchronized(link.messages) { link.messages.filterIsInstance<T>().find { matches(it) } }
-                if (value == null) delay(5)
-            }
-            value
-        }
-    }
-
-    private fun scenario(check: suspend WatchStore.(Offer) -> Unit) = runBlocking(scope.coroutineContext.minusKey(Job)) {
-        try {
-            ready()
-            val store = store()
-            store.start()
-            link.catalogs[WearPaths.catalog(store.saved.watch)] = catalog
-            store.send(hello)
-            val id = waitFor<Hello>().watchInstallId
-            store.check(Offer(id, WearIds.newOperationId(), entry.packageName, 2, "f".repeat(64), 123,
-                System.currentTimeMillis() + 60_000, manual = true, catalogRevision = catalog.revision))
-        } finally {
-            scope.cancel()
-        }
-    }
-
+internal class WatchStoreTest : WatchFixture() {
     @Test fun ambientRichiedeIlPermessoNelManifest() {
         val info = app.packageManager.getPackageInfo(app.packageName,
             android.content.pm.PackageManager.PackageInfoFlags.of(android.content.pm.PackageManager.GET_PERMISSIONS.toLong()))
@@ -366,24 +299,6 @@ class WatchStoreTest {
         assertTrue(app.getSystemService(android.app.job.JobScheduler::class.java)!!.allPendingJobs.isNotEmpty())
     }
 
-    private val signature = Signature(byteArrayOf(8))
-    private val trust = WatchTrust.testing(setOf(".debug"), mapOf(entry.packageName to setOf(signature.sha256())))
-    private val source by lazy {
-        File(app.cacheDir, "telefono.apk").apply {
-            writeWatchApk()
-        }
-    }
-
-    private fun Offer.complete() = copy(sizeBytes = source.length(), sha256 = source.digest())
-    private fun Offer.partial() = File(app.noBackupFilesDir, "${operationId}-part.apk")
-    private fun Offer.copied() = File(app.noBackupFilesDir, "verified-$operationId.apk")
-    private suspend fun WatchStore.receive(offer: Offer) {
-        shadowOf(app.packageManager).setPackageArchiveInfo(offer.copied().path,
-            watchPackageInfo(entry.packageName, 2, signature))
-        channel(phone, WearPaths.apk(offer.operationId), { source.copyTo(it, overwrite = true) }, {})
-        assertEquals(WirePhase.RECEIVING, state.value.transfer?.status?.phase)
-    }
-
     @Test fun ilProcessoRinasceDaInputClosedEVerificaUnaCopiaPrivata() = scenario { original ->
         val offer = original.complete()
         send(offer)
@@ -622,26 +537,6 @@ class WatchStoreTest {
         assertEquals(Reason.PACKAGE, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
         assertFalse(offer.copied().exists())
     }
-
-    private fun sleep(seconds: Long) =
-        org.robolectric.shadows.ShadowSystemClock.simulateDeepSleep(java.time.Duration.ofSeconds(seconds))
-    private val notifications get() = checkNotNull(app.getSystemService(android.app.NotificationManager::class.java))
-    private fun statuses() = synchronized(link.messages) { link.messages.filterIsInstance<Status>() }
-    private suspend fun WatchStore.committed(original: Offer): InstallSession {
-        val offer = original.complete()
-        send(offer)
-        receive(offer)
-        inputClosed(phone, WearPaths.apk(offer.operationId), true)
-        runInstall(offer.operationId)
-        return state.value.sessions.single()
-    }
-    /** Robolectric non sigilla la sessione al commit, Android sì. */
-    private fun InstallSession.seal() = org.robolectric.util.ReflectionHelpers.setField(
-        checkNotNull(app.packageManager.packageInstaller.getSessionInfo(sessionId)), "sealed", true)
-    private fun WatchStore.result(session: InstallSession, status: Int, confirm: Boolean = false) =
-        installer.onResult(session.sessionId, Intent().putExtra(PackageInstaller.EXTRA_STATUS, status).apply {
-            if (confirm) putExtra(Intent.EXTRA_INTENT, Intent(CONFIRM_ACTION))
-        })
 
     @Test fun unFileCompletoSenzaChiusuraSiVerificaInveceDiFermarsi() = scenario { original ->
         val offer = original.complete()
