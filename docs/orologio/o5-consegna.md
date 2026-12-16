@@ -13,13 +13,10 @@ la capability `pampa_store_wear`, poi chiede il saluto e l’inventario. Il nome
 La chiave è `watchInstallId`. Un ID rigenerato o diverso sullo stesso nodo richiede un gesto esplicito.
 Anche la richiesta di conferma si conserva dopo la morte del processo. Nessun lavoro cambia identità.
 
-Il Data Layer replica un DataItem con lo stesso percorso su tutti i nodi. Quando i due Store
-negoziano `catalog` e `catalog-per-watch`, il percorso è `/pampa-store/v1/catalog/<watchInstallId>`.
-Il destinatario deve selezionare **solo il proprio percorso** con `WatchCatalogPath.forWatch` e
-decodificare il corpo con `WearCodec.decode(Endpoint.CATALOG.path, bytes)`. La capacità aggiunge
-il percorso, senza cambiare il corpo v1. Non è un confine di riservatezza. L’inventario e le firme
-rimangono fuori dal DataItem. Con la sola capacità `catalog` resta il percorso comune e si invia
-l’intersezione delle build compatibili con gli orologi v1 presenti.
+Il Data Layer replica un DataItem con lo stesso percorso su tutti i nodi, quindi ogni orologio ha il suo:
+`WearPaths.catalog(watchInstallId)`. Il destinatario legge **solo il proprio** e decodifica il corpo con
+`WearCodec.decode(Endpoint.CATALOG.path, bytes)`. Non è un confine di riservatezza. L’inventario e le firme
+rimangono fuori dal DataItem.
 
 Il telefono filtra per variante, repository, firmatari, SDK, ABI e canale. L’icona è un URL verificato
 dal codec. Il telefono non scarica le icone del DataItem. Chi le scarica deve controllare anche ogni

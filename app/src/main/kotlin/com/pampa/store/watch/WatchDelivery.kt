@@ -10,8 +10,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-private val supported = listOf(Capabilities.INVENTORY, Capabilities.CATALOG, Capabilities.INSTALL_REQUEST,
-    WatchCatalogPath.CAPABILITY)
+private val supported = listOf(Capabilities.INVENTORY, Capabilities.CATALOG, Capabilities.INSTALL_REQUEST)
 
 private val Hello.common get() = Capabilities.negotiate(supported, capabilities)
 private val WatchDevice.ready get() = connection == Connection.READY || connection == Connection.OLD
@@ -208,16 +207,11 @@ internal class WatchDelivery(
     private fun path(device: WatchDevice): String? {
         val hello = device.hello ?: return null
         if (!device.ready || Capabilities.CATALOG !in hello.common) return null
-        return WatchCatalogPath.forWatch(hello.watchInstallId, hello.common)
+        return WearPaths.catalog(hello.watchInstallId)
     }
 
-    private fun entries(device: WatchDevice) = device.apps.mapNotNull { it.entry() }
-
-    private fun catalogs() = devices.values.groupBy { path(it) }.mapNotNull { (path, group) ->
-        if (path == null) return@mapNotNull null
-        // I client v1 senza estensione condividono il DataItem. Offrire solo le build comuni.
-        val entries = group.map(::entries).reduce { a, b -> a.filter { it in b } }
-        path to compactCatalog(entries)
+    private fun catalogs() = devices.values.mapNotNull { device ->
+        path(device)?.let { it to compactCatalog(device.apps.mapNotNull(WatchApp::entry)) }
     }
 
     private suspend fun publish() = publication.withLock {

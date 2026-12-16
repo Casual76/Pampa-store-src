@@ -19,7 +19,7 @@ class WearCodecTest {
     private val offer = Offer(watch, operation, pkg, 5_000_000_001, hash, 42, 1_800_000_000_000,
         channel = ReleaseChannel.BETA, manual = true, notes = "Novità", catalogRevision = "r12")
     private val entry = CatalogEntry("fluidify", pkg, "Fluidify", "2.3", 42, 123,
-        description = "Musica", iconUrl = "https://github.com/icona.png")
+        description = "Musica", iconUrl = "https://github.com/icona.png", channel = ReleaseChannel.BETA)
     private val installed = InventoryEntry(pkg, 41, "2.2", listOf(hash), "com.pampa.store", "com.pampa.store")
 
     @Test
@@ -46,6 +46,8 @@ class WearCodecTest {
         assertEquals("/pampa-store/v1/apk/$operation", WearPaths.apk(operation))
         assertEquals(operation, WearPaths.apkOperationId(WearPaths.apk(operation)))
         assertNull(WearPaths.apkOperationId("/altro/apk/$operation"))
+        assertEquals("/pampa-store/v1/catalog/$watch", WearPaths.catalog(watch))
+        assertThrows(IllegalArgumentException::class.java) { WearPaths.catalog("altro") }
     }
 
     private fun roundTrip(path: String, message: WearMessage): String {

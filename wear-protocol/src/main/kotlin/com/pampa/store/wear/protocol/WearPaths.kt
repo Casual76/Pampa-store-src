@@ -41,6 +41,12 @@ object WearPaths {
     internal fun futureVersion(path: String): Int? =
         versionRoot.find(path)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > PROTOCOL_VERSION }
 
+    /** Un percorso per orologio: i DataItem con lo stesso percorso si sovrascrivono. Il corpo è [Endpoint.CATALOG]. */
+    fun catalog(watchInstallId: String): String {
+        require(WearIds.isValid(watchInstallId))
+        return "${Endpoint.CATALOG.path}/$watchInstallId"
+    }
+
     fun apk(operationId: String): String {
         require(WearIds.isValid(operationId))
         return APK_PREFIX + operationId

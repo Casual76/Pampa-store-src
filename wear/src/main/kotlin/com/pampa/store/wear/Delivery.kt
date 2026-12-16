@@ -3,8 +3,7 @@ package com.pampa.store.wear
 import com.pampa.store.wear.protocol.*
 import com.pampa.store.wear.protocol.Phase as WirePhase
 
-internal val capabilities = listOf(Capabilities.CATALOG, Capabilities.INVENTORY, Capabilities.INSTALL_REQUEST,
-    WatchCatalogPath.CAPABILITY)
+internal val capabilities = listOf(Capabilities.CATALOG, Capabilities.INVENTORY, Capabilities.INSTALL_REQUEST)
 
 internal fun StoreRecord.message(sender: String, path: String, bytes: ByteArray, nearby: Boolean): WearMessage? {
     if (sender.isBlank() || !nearby) return null

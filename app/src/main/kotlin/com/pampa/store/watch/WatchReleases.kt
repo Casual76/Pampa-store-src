@@ -30,7 +30,8 @@ internal data class WatchApp(
         val release = available?.release ?: return null
         if (problem != null) return null
         return CatalogEntry(id, packageName, name.short(128), release.version.short(128),
-            release.versionCode, release.sizeBytes, description.short(512), iconUrl)
+            release.versionCode, release.sizeBytes, description.short(512), iconUrl,
+            ReleaseChannel.valueOf(channel.name))
     }
 }
 

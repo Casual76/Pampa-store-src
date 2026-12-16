@@ -77,6 +77,7 @@ data class CatalogEntry(
     val sizeBytes: Long,
     val description: String = "",
     val iconUrl: String = "",
+    val channel: ReleaseChannel = ReleaseChannel.STABLE,
 )
 
 @Serializable

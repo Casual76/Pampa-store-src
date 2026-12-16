@@ -52,7 +52,7 @@ reverse engineering per il debug delle modifiche alla libreria secondo la LGPL �
 I due artefatti JitPack restano quelli originali. [Gradle](../../gradle/verification-metadata.xml)
 controlla AAR, POM e metadati dei moduli dei gruppi MuntashirAkon. Il filtro dei repository
 in [settings.gradle.kts](../../settings.gradle.kts) consente a JitPack soltanto quei due moduli.
-L’impronta di bcprov, condiviso con l’engine e risolto da Maven Central, è informativa.
+Gradle verifica anche l’impronta di bcprov, condiviso con l’engine e risolto da Maven Central.
 
 ```text
 39a204d38355dd8883af24c08443630ac8e13cea9e3a16248fa3f16b9f316031  libadb-android-3.0.0.aar

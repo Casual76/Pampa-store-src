@@ -17,7 +17,7 @@ class WatchDeliveryTest {
     private val app = watchFixture()
     private val id = WearIds.newOperationId()
     private val other = WearIds.newOperationId()
-    private val caps = listOf("catalog", "inventory", "install-request", "catalog-per-watch")
+    private val caps = listOf("catalog", "inventory", "install-request")
     private val hello = Hello(id, "2", 2, 36, listOf("arm64-v8a"), true, capabilities = caps)
     private val installed = InventoryEntry(app.packageName, 1, "1", listOf(PUBLIC_SIGNER))
     private val store = StoreReleaseChannels(wear = watchFixture(WatchTrust.STORE_PACKAGE).wear)
@@ -346,12 +346,16 @@ class WatchDeliveryTest {
         assertEquals(1, offers.size)
     }
 
-    @Test fun `due orologi senza estensione ricevono il sottoinsieme comune`() = runTest {
-        val legacy = hello.copy(capabilities = caps.dropLast(1))
-        watches = mapOf("a" to legacy, "b" to legacy.copy(watchInstallId = other, sdkInt = 32))
+    @Test fun `ogni orologio riceve il proprio catalogo con il canale mostrato`() = runTest {
+        watches = mapOf("a" to hello, "b" to hello.copy(watchInstallId = other, sdkInt = 32))
+        val beta = app.wear!!.stable!!.copy(version = "3", versionCode = 5_000_000_000, sha256 = "c".repeat(64))
+        data = WatchReleases(CachedCatalog(listOf(app.copy(wear = app.wear!!.copy(beta = beta)))), WatchTrust.published,
+            inherited = mapOf(app.id to Channel.BETA))
         start()
-        assertTrue(catalogs.getValue(Endpoint.CATALOG.path).apps.isEmpty())
-        assertEquals(1, published)
+        assertEquals(setOf(WearPaths.catalog(id), WearPaths.catalog(other)), catalogs.keys)
+        val shown = catalogs.getValue(WearPaths.catalog(id)).apps.single()
+        assertEquals(beta.versionCode to ReleaseChannel.BETA, shown.versionCode to shown.channel)
+        assertTrue(catalogs.getValue(WearPaths.catalog(other)).apps.isEmpty())
     }
 
     @Test fun `la riduzione delle descrizioni precede la rimozione delle icone`() {
