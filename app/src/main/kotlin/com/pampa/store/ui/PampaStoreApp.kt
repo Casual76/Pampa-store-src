@@ -13,6 +13,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import com.pampa.store.watch.detailWatchVersions
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -444,8 +446,13 @@ internal fun PampaStoreApp(
                             ) { entry ->
                                 val appId = entry.arguments?.getString("appId").orEmpty()
                                 PushedPage(shell) {
+                                    val detail = state.apps.firstOrNull { it.entry.id == appId }
+                                    val versions by produceState<Map<Channel, String>>(emptyMap(), detail?.entry) {
+                                        value = detail?.let { detailWatchVersions(context.applicationContext, it.entry) }.orEmpty()
+                                    }
                                     DetailScreen(
-                                        app = state.apps.firstOrNull { it.entry.id == appId },
+                                        app = detail,
+                                        watchVersions = versions,
                                         preferences = state.preferences,
                                         prerequisites = state.prerequisites,
                                         onBack = { navController.popBackStack() },
@@ -477,7 +484,7 @@ internal fun PampaStoreApp(
                                     WatchScreen(snapshot, focus, name, { navController.popBackStack() },
                                         { watches.refresh() }, { navController.push(Routes.WatchInstall) },
                                         watches::associate, watches::installApp, watches::installUpdates,
-                                        watches::cancelApp, watches::choose)
+                                        watches::cancelApp, watches::choose, watches::dismissResult)
                                 }
                             }
                             composable(Routes.WatchInstall) {

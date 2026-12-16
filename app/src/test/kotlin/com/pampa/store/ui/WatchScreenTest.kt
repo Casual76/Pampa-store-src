@@ -2,6 +2,7 @@ package com.pampa.store.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
@@ -42,6 +43,7 @@ class WatchScreenTest {
         val device = WatchDevice(WatchNode("node", "Galaxy", true, true), Connection.CHECKING, hello, rows, inventory)
         val op = WatchOp(hello.watchInstallId, app.id, app.packageName, WearIds.newOperationId(), Channel.STABLE,
             app.wear!!.stable!!, true, "r", Step.WAITING, Phase.AWAITING_CONFIRMATION)
+        val displayed = mutableStateOf(op)
         var cancelled = false
         var installed = false
         compose.setContent {
@@ -51,10 +53,12 @@ class WatchScreenTest {
             ) {
                 PampaTheme(StorePreferences(themeMode = (if (rtl) AppThemeMode.DARK else AppThemeMode.LIGHT).name)) {
                     FluidScreenSurface {
-                        WatchScreen(WatchState(listOf(device), listOf(op)), app.packageName, app.name,
+                        WatchScreen(WatchState(listOf(device), listOf(displayed.value)), app.packageName, app.name,
                             {}, {}, {}, { _, _ -> }, { _, _ -> installed = true }, {}, { watch, id ->
                                 cancelled = watch == hello.watchInstallId && id == app.id
-                            }, { _, _, _ -> })
+                            }, { _, _, _ -> }, { watch, appId ->
+                                if (watch == op.watchId && appId == op.appId) displayed.value = displayed.value.copy(dismissed = true)
+                            })
                     }
                 }
             }
@@ -73,5 +77,15 @@ class WatchScreenTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
         assertTrue(cancelled)
         assertFalse(installed)
+        compose.runOnIdle { displayed.value = op.copy(step = Step.DONE, phase = Phase.FAILED, reason = Reason.NETWORK) }
+        val error = hasText(compose.activity.getString(R.string.wrist_network))
+        show(error).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        val hide = compose.activity.getString(R.string.wrist_action,
+            compose.activity.getString(R.string.wrist_dismiss), app.name, "Galaxy")
+        show(hasContentDescription(hide) and hasClickAction())
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
+        compose.onNode(error).assertDoesNotExist()
+        show(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription))
     }
 }

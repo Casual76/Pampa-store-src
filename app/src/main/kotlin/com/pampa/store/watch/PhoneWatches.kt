@@ -177,3 +177,20 @@ class WatchWorker(context: Context, parameters: WorkerParameters) : CoroutineWor
         }
     }
 }
+
+// La scheda non inizializza il coordinatore, non chiede saluti e non pianifica lavori.
+internal suspend fun detailWatchVersions(context: Context, entry: AppEntry): Map<Channel, String> = withContext(Dispatchers.IO) {
+    if (com.pampa.store.wear.protocol.WatchTrust.published.catalogPackageName(entry.packageName) == null) {
+        return@withContext emptyMap()
+    }
+    try {
+        val builds = entry.watchVersions(localReleases(context))
+        if (builds.isEmpty() || WatchBook.read(context.noBackupFilesDir).associations.isNotEmpty()) return@withContext builds
+        val connected = withTimeoutOrNull(6_000) { PlayWatchLink(context).nodes().any { it.nearby } }
+        if (connected == true) builds else emptyMap()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        emptyMap()
+    }
+}

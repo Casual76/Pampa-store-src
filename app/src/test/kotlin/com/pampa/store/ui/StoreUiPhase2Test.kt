@@ -53,6 +53,7 @@ import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.VersionInfo
 import com.pampa.store.data.sortedFor
 import com.pampa.store.data.watchFixture
+import com.pampa.store.watch.watchVersions
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferControls
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferOverview
@@ -265,6 +266,7 @@ class StoreUiPhase2Test {
     fun dettaglioMostraSoloUnaBuildOrologioValida() {
         val valid = watchFixture()
         var entry by mutableStateOf(valid)
+        var paired by mutableStateOf(true)
         val looks = listOf(
             Look(fontScale = 2f, rtl = false, dark = false, reducedMotion = false),
             Look(fontScale = 2f, rtl = true, dark = true, reducedMotion = true),
@@ -273,7 +275,8 @@ class StoreUiPhase2Test {
         compose.setContent {
             val preferences = StorePreferences(themeMode = if (look.dark) AppThemeMode.DARK.name else AppThemeMode.LIGHT.name)
             Harness(preferences, fontScale = look.fontScale, rtl = look.rtl, reducedMotion = look.reducedMotion) {
-                DetailScreen(StoreApp(entry), preferences, InstallPrerequisites(), {}, {}, {}, {}, {})
+                DetailScreen(StoreApp(entry), preferences, InstallPrerequisites(), {}, {}, {}, {}, {},
+                    watchVersions = if (paired) entry.watchVersions() else emptyMap())
             }
         }
         val label = hasText("Disponibile anche per orologio")
@@ -283,6 +286,14 @@ class StoreUiPhase2Test {
             scrollIntoView(label)
             compose.onNode(label and hasText("Versione 2.1-polso") and hasClickAction()).assertExists()
         }
+        paired = false
+        advance(400)
+        assertEquals(0, count(label))
+        paired = true
+        entry = valid.copy(wear = null)
+        advance(400)
+        assertEquals(0, count(label))
+        assertEquals(0, count(hasText("Orologio")))
         entry = valid.copy(wear = valid.wear?.copy(signers = emptyList()))
         advance(400)
         assertEquals(0, count(label))
