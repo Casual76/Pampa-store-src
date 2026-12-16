@@ -1,7 +1,6 @@
 package com.pampa.store.watch.adb
 
 import java.io.EOFException
-import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.SocketException
@@ -16,7 +15,14 @@ internal data class WatchAddress(val host: String, val port: Int) {
 internal enum class WatchAdbFailure {
     WrongCode, Network, Timeout, NotFound, PairingFailed, NoRelease, Download, InvalidApk,
     SignatureConflict, Downgrade, UnknownInstaller, InstallFailed, Permission, Sdk, NotWatch,
-    Abi, Identity, AppOps, Launch, Debug,
+    Abi, Identity, AppOps, Launch, InputTimeout, PhoneSdk,
+}
+
+/** Il GUID è pubblico. Solo una proprietà non leggibile ammette il ripiego su mDNS. */
+internal fun checkWatchIdentity(guid: String, property: String, serviceName: String?) {
+    val value = property.trim()
+    val actual = if (value.isEmpty() || value.equals("Permission denied", ignoreCase = true)) serviceName else value
+    if (guid.isBlank() || actual != guid) throw WatchFailure(WatchAdbFailure.Identity)
 }
 
 /** Regole di ClasseViva, con indirizzi solo numerici e comandi limitati allo Store. */
@@ -54,6 +60,10 @@ internal object WatchAdbRules {
         }
     }
 
+    fun discoveredPort(services: List<WatchAdbFound>, address: WatchAddress, guid: String): Int? =
+        services.filter { it.serviceName == guid }.mapNotNull { connectPortFor(it, address.host) }
+            .filter { it != address.port }.distinct().singleOrNull()
+
     fun isPairingCode(text: String) = code.matches(text.trim())
 
     fun pairingFailure(error: Throwable): WatchAdbFailure =
@@ -62,9 +72,6 @@ internal object WatchAdbRules {
                 is SocketTimeoutException, is TimeoutException -> WatchAdbFailure.Timeout
                 is SocketException, is UnknownHostException, is EOFException -> WatchAdbFailure.Network
                 is SecurityException -> WatchAdbFailure.Permission
-                is IOException -> if (cause.message.orEmpty().let {
-                    "Could not exchange peer info" in it || "Exchanging message wasn't successful" in it
-                }) WatchAdbFailure.WrongCode else null
                 else -> null
             }
         } ?: WatchAdbFailure.PairingFailed

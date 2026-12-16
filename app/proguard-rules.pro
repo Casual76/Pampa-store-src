@@ -11,7 +11,7 @@
 # CameraX and kotlinx.serialization ship consumer rules. ZXing and StoreBackupJob are called directly.
 # engine-account supplies the ServiceLoader rules and lets R8 shrink Bouncy Castle's lightweight API.
 
-# B1. Il provider BC risolve questi nomi da stringhe. Conscrypt ha le sue regole nella AAR.
+# B1. Il provider BC risolve questi nomi da stringhe.
 -keep,allowoptimization class org.bouncycastle.jcajce.provider.asymmetric.RSA$Mappings {
     public <init>();
     public void configure(...);

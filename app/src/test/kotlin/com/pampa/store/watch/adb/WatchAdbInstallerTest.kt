@@ -18,7 +18,7 @@ class WatchAdbInstallerTest {
     private val apk = File.createTempFile("watch", ".apk").apply { writeBytes(ByteArray(10)); deleteOnExit() }
     private val release = WearRelease(versionCode = 7, minSdk = 33, sizeBytes = 10,
         sha256 = "01d448afd928065458cf670b60f5a594d735af0172c8d67f22a81680132681ca")
-    private val found = MutableStateFlow(listOf(WatchAdbFound(connectHost = address.host, connectPort = 41633)))
+    private val found = MutableStateFlow(listOf(WatchAdbFound(connectHost = address.host, connectPort = 41633, serviceName = "adb-42")))
     private var answer = "Success"
     private var installed = false
     private var installedVersion = 7L
@@ -27,6 +27,12 @@ class WatchAdbInstallerTest {
     private var owner = pkg
     private var ops = "REQUEST_INSTALL_PACKAGES: allow"
     private var start = "Starting: Intent {}\nStatus: ok"
+    private var pairingError: Exception? = null
+    private var wrongPort = 0
+    private var model = "Galaxy Watch7"
+    private var guid = "adb-42"
+    private var closeError = false
+    private var debugReply = ""
     private var blocked = ""
     private val entered = CountDownLatch(1)
     private val aborted = CountDownLatch(1)
@@ -37,25 +43,30 @@ class WatchAdbInstallerTest {
             check(aborted.await(4, TimeUnit.SECONDS))
         }
     }
-    private inner class FakeSession : WatchAdbSession {
-        override fun pair(address: WatchAddress, code: String): Boolean {
+    private inner class FakeSession : WatchAdbSession, WatchAdbConnection {
+        override fun newConnection() = this
+        override fun pair(address: WatchAddress, code: String): String? {
             record("pair")
-            return code == "123456"
+            pairingError?.let { pairingError = null; throw it }
+            return "adb-42".takeIf { code == "123456" }
         }
         override fun connect(address: WatchAddress) {
+            if (address.port == wrongPort) throw java.net.ConnectException()
             record("connect ${address.host}:${address.port}")
         }
         override fun shell(command: String): String {
             record(command)
             return when {
+                command == "getprop persist.adb.wifi.guid" -> guid
                 command == "getprop ro.build.version.sdk" -> sdk
-                command == "getprop ro.product.model" -> "Galaxy Watch7"
+                command == "getprop ro.product.model" -> model
                 command == "getprop ro.product.cpu.abilist" -> "arm64-v8a"
                 command == "pm list features" -> features
                 command.startsWith("pm list packages") -> if (installed)
                     "package:$pkg versionCode:$installedVersion  installer=$owner" else "package:$pkg.other versionCode:7 installer=$pkg"
                 command.startsWith("appops get") -> ops
                 command.startsWith("am start") -> start
+                command.startsWith("settings put") -> debugReply
                 else -> ""
             }
         }
@@ -66,7 +77,10 @@ class WatchAdbInstallerTest {
             return answer
         }
         override fun abort() { aborted.countDown() }
-        override fun close() { record("close") }
+        override fun close() {
+            record("close")
+            if (closeError) throw java.io.IOException()
+        }
     }
 
     private fun CoroutineScope.installer(
@@ -145,9 +159,12 @@ class WatchAdbInstallerTest {
         blocked = "pm list features"
         val flow = installer(timeout = 100)
         flow.submit()
-        assertEquals(WatchAdbFailure.Timeout, flow.waitFor(Step.Failed).error)
+        assertEquals(WatchAdbFailure.Timeout, flow.waitFor(Step.Port).error)
         assertEquals(0L, aborted.count)
         assertFalse(installed)
+        flow.cancel()
+        flow.waitFor(Step.Cancelled)
+        Unit
     }
 
     @Test fun `SDK troppo basso impedisce lo stream`() = runBlocking {
@@ -187,6 +204,7 @@ class WatchAdbInstallerTest {
     @Test fun `apertura fallita distinta da installazione`() = runBlocking {
         start = "Error: Activity not found"
         assertEquals(WatchAdbFailure.Launch, afterConfirm())
+        assertFalse(calls.any { it.startsWith("settings") })
         assertTrue(installed)
     }
     @Test fun `annulla durante il download non genera chiavi e consente di ripartire`() = runBlocking {
@@ -243,8 +261,11 @@ class WatchAdbInstallerTest {
         val flow = installer(timeout = 150)
         flow.submit()
         flow.waitFor(Step.Confirm)
-        flow.confirm(false)
-        assertEquals(WatchAdbFailure.Timeout, flow.waitFor(Step.Failed).error)
+        flow.confirm(true)
+        val done = flow.waitFor(Step.Done)
+        assertNull(done.error)
+        assertTrue(done.closeWarning)
+        assertEquals(true, done.debugDisabled)
         assertEquals(0L, aborted.count)
     }
 
@@ -283,5 +304,191 @@ class WatchAdbInstallerTest {
         ops = "SecurityException: Permission Denial"
         assertEquals(WatchAdbFailure.Permission, afterConfirm())
         assertFalse(calls.any { it.startsWith("am start") })
+    }
+
+    @Test fun `errore di chiusura dopo spegnimento conserva il successo`() = runBlocking {
+        closeError = true
+        val flow = installer()
+        flow.submit()
+        flow.waitFor(Step.Confirm)
+        flow.confirm(true)
+        val done = flow.waitFor(Step.Done)
+        assertNull(done.error)
+        assertTrue(done.closeWarning)
+        assertEquals(true, done.debugDisabled)
+        assertEquals("settings put global adb_wifi_enabled 0", calls.dropLast(1).last())
+    }
+
+    @Test fun `errore di rete prima del codice accettato conserva APK e rinnova la sessione`() = runBlocking {
+        pairingError = java.net.ConnectException()
+        val flow = installer()
+        flow.submit()
+        val retry = withTimeout(2000) { flow.state.first { it.error != null } }
+        assertEquals(Step.Ready, retry.step)
+        assertEquals(WatchAdbFailure.Network, retry.error)
+        flow.submit()
+        flow.waitFor(Step.Confirm)
+        flow.cancel()
+        flow.waitFor(Step.Cancelled)
+        assertEquals(listOf("apk", "pair", "close", "pair"), calls.take(4))
+    }
+
+    @Test fun `porta stantia poi corretta senza secondo codice o download`() = runBlocking {
+        wrongPort = 41633
+        val flow = installer()
+        flow.submit()
+        assertEquals(WatchAdbFailure.Network, flow.waitFor(Step.Port).error)
+        flow.retryPort(4444)
+        flow.waitFor(Step.Confirm)
+        flow.confirm(false)
+        flow.waitFor(Step.Done)
+        assertEquals(listOf("apk", "pair", "connect 192.168.1.40:4444"), calls.take(3))
+    }
+
+    @Test fun `timeout di connessione si recupera con la sola porta`() = runBlocking {
+        blocked = "connect 192.168.1.40:41633"
+        val flow = installer(timeout = 150)
+        flow.submit()
+        assertEquals(WatchAdbFailure.Timeout, flow.waitFor(Step.Port).error)
+        assertEquals(0, aborted.count.toInt())
+        flow.retryPort(4444)
+        flow.waitFor(Step.Confirm)
+        flow.cancel()
+        flow.waitFor(Step.Cancelled)
+        assertEquals(listOf("apk", "pair", blocked, "connect 192.168.1.40:4444"), calls.take(4))
+    }
+
+    @Test fun `dopo tre porte errate si chiude la sessione`() = runBlocking {
+        wrongPort = 41633
+        val flow = installer()
+        flow.submit()
+        repeat(2) {
+            flow.waitFor(Step.Port)
+            flow.retryPort(wrongPort)
+            yield()
+        }
+        assertEquals(WatchAdbFailure.Network, flow.waitFor(Step.Failed).error)
+        assertEquals(listOf("apk", "pair", "close"), calls)
+    }
+
+    @Test fun `con il consenso tenta lo spegnimento anche se apertura fallisce`() = runBlocking {
+        start = "Error: Activity not found"
+        val flow = installer()
+        flow.submit()
+        flow.waitFor(Step.Confirm)
+        flow.confirm(true)
+        val failed = flow.waitFor(Step.Failed)
+        assertEquals(WatchAdbFailure.Launch, failed.error)
+        assertEquals(true, failed.debugDisabled)
+        assertEquals(listOf("settings put global adb_wifi_enabled 0", "close"), calls.takeLast(2))
+    }
+
+    @Test fun `il modello non può invertire il testo di conferma`() = runBlocking {
+        model = "Galaxy\u202E7"
+        val flow = installer()
+        flow.submit()
+        assertEquals(WatchAdbFailure.Identity, flow.waitFor(Step.Failed).error)
+        assertFalse(installed)
+    }
+
+    @Test fun `la scadenza in preparazione riguarda il download`() = runBlocking {
+        val flow = installer(prepare = { withTimeout(10) { awaitCancellation() } })
+        assertEquals(WatchAdbFailure.Download, flow.waitFor(Step.Failed).error)
+    }
+
+    @Test fun `la scadenza del codice è distinta dalla rete`() = runBlocking {
+        val flow = WatchAdbInstaller(this, found, { FakeSession() }, inputTimeout = 100)
+        flow.begin { StoreApk(apk, release) }
+        flow.waitFor(Step.Ready)
+        assertEquals(WatchAdbFailure.InputTimeout, flow.waitFor(Step.Failed).error)
+        assertTrue(calls.isEmpty())
+        assertFalse(apk.exists())
+    }
+
+    @Test fun `spegnimento fallito conserva il problema di AppOps`() = runBlocking {
+        ops = "No operations."
+        debugReply = "Permission denied"
+        val flow = installer()
+        flow.submit()
+        flow.waitFor(Step.Confirm)
+        flow.confirm(true)
+        val failed = flow.waitFor(Step.Failed)
+        assertEquals(WatchAdbFailure.AppOps, failed.error)
+        assertEquals(false, failed.debugDisabled)
+        assertEquals(1, calls.count { it.startsWith("settings") })
+    }
+
+    @Test fun `spegnimento bloccato non annulla lo Store avviato`() = runBlocking {
+        blocked = "settings put global adb_wifi_enabled 0"
+        val flow = installer(timeout = 150)
+        flow.submit()
+        flow.waitFor(Step.Confirm)
+        flow.confirm(true)
+        val result = flow.waitFor(Step.Done)
+        assertEquals(false, result.debugDisabled)
+        assertEquals(0L, aborted.count)
+    }
+
+    @Test fun `abbinamento bloccato riparte con nuova chiave senza download`() = runBlocking {
+        blocked = "pair"
+        val flow = installer(timeout = 150)
+        flow.submit()
+        val retry = withTimeout(2000) { flow.state.first { it.error != null } }
+        assertEquals(Step.Ready, retry.step)
+        assertEquals(WatchAdbFailure.Timeout, retry.error)
+        assertEquals(0L, aborted.count)
+        blocked = ""
+        flow.submit()
+        flow.waitFor(Step.Confirm)
+        flow.cancel()
+        flow.waitFor(Step.Cancelled)
+        assertEquals(listOf("apk", "pair", "close", "pair"), calls.take(4))
+    }
+
+    @Test fun `mDNS assente e prima porta manuale errata`() = runBlocking {
+        found.value = emptyList()
+        wrongPort = 5001
+        val flow = installer()
+        flow.submit()
+        assertEquals(WatchAdbFailure.NotFound, flow.waitFor(Step.Port).error)
+        flow.retryPort(wrongPort)
+        val retry = withTimeout(2000) { flow.state.first { it.error == WatchAdbFailure.Network } }
+        assertEquals(Step.Port, retry.step)
+        assertTrue(apk.exists())
+        flow.retryPort(4444)
+        flow.waitFor(Step.Confirm)
+        flow.cancel()
+        flow.waitFor(Step.Cancelled)
+        assertEquals(listOf("apk", "pair", "connect 192.168.1.40:4444"), calls.take(3))
+    }
+
+    @Test fun `GUID diverso termina prima di qualsiasi comando di installazione`() = runBlocking {
+        guid = "adb-24"
+        val flow = installer()
+        flow.submit()
+        assertEquals(WatchAdbFailure.Identity, flow.waitFor(Step.Failed).error)
+        assertFalse(calls.any { it.startsWith("pm ") })
+    }
+
+    @Test fun `mDNS può supplire solo sulla porta e host abbinati`() = runBlocking {
+        guid = ""
+        found.value += WatchAdbFound(connectHost = address.host, connectPort = 41634, serviceName = "adb-41")
+        val flow = installer()
+        flow.submit()
+        flow.waitFor(Step.Confirm)
+        flow.cancel()
+        flow.waitFor(Step.Cancelled)
+        assertEquals("connect 192.168.1.40:41633", calls[2])
+    }
+
+    @Test fun `cambiando porta non si riusa la precedente corrispondenza mDNS`() = runBlocking {
+        guid = ""
+        wrongPort = 41633
+        val flow = installer()
+        flow.submit()
+        flow.waitFor(Step.Port)
+        flow.retryPort(4444)
+        assertEquals(WatchAdbFailure.Identity, flow.waitFor(Step.Failed).error)
+        assertFalse(installed)
     }
 }

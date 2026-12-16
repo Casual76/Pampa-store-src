@@ -1,15 +1,15 @@
 <resources>
     <string name="watch_title">Prima installazione sull’orologio</string>
     <string name="watch_intro">Installa Pampa Store su Wear OS 4 o successivo. Il debug senza fili consente al telefono di eseguire comandi sull’orologio. Serve solo la prima volta.</string>
-    <string name="watch_network">Collega telefono e orologio alla stessa rete Wi-Fi fidata. Le reti ospiti possono impedire ai dispositivi di comunicare.</string>
+    <string name="watch_network">Collega telefono e orologio alla stessa rete Wi-Fi fidata. Tieni il Wi-Fi acceso sul polso anche se il Bluetooth è attivo. Le reti ospiti possono impedire ai dispositivi di comunicare.</string>
     <string name="watch_prepare">Prepara</string>
     <string name="watch_preparing">Preparazione e verifica dello Store per orologio…</string>
     <string name="watch_ready">APK verificato. Prepara l’orologio.</string>
     <string name="watch_galaxy">Galaxy Watch 7</string>
-    <string name="watch_galaxy_steps">Impostazioni › Info sull’orologio › Informazioni software › tocca 5 volte Versione software.</string>
-    <string name="watch_enable">Opzioni sviluppatore › Debug ADB, Debug wireless › Accoppia nuovo dispositivo. Attiva entrambe le opzioni di debug.</string>
+    <string name="watch_galaxy_steps">Apri Impostazioni, poi Info sull’orologio e Informazioni software. Tocca 5 volte Versione software.</string>
+    <string name="watch_enable">Su entrambi i modelli, apri Opzioni sviluppatore. Attiva Debug ADB e Debug wireless. Se appare «Consenti il debug wireless su questa rete?», controlla che sia la tua rete Wi-Fi e consenti. In Debug wireless scegli Accoppia nuovo dispositivo.</string>
     <string name="watch_pixel">Pixel Watch</string>
-    <string name="watch_pixel_steps">Impostazioni › Sistema › Informazioni › Versioni › tocca 7 volte Numero build. Poi apri Opzioni sviluppatore e attiva le due opzioni di debug come sopra.</string>
+    <string name="watch_pixel_steps">Apri Impostazioni, poi Sistema, Informazioni e Versioni. Tocca 7 volte Numero build.</string>
     <string name="watch_warning">Resta su «Accoppia nuovo dispositivo» fino alla conferma. Se esci, il codice viene annullato.</string>
     <string name="watch_address">Indirizzo IP e porta di abbinamento</string>
     <string name="watch_address_hint">Controlla che l’indirizzo sia quello sul polso. Se non appare, scrivilo qui.</string>
@@ -28,7 +28,7 @@
     <string name="watch_identity">Modello %1$s · %2$s</string>
     <string name="watch_permission">Con «Installa» autorizzi Pampa Store a installare e aggiornare le app sull’orologio. Si aprirà sul polso a fine installazione.</string>
     <string name="watch_disable">Spegni il debug</string>
-    <string name="watch_consent">Consento allo Store di spegnere il debug senza fili dell’orologio come ultimo passaggio.</string>
+    <string name="watch_consent">Autorizzo lo Store a spegnere il debug senza fili sul polso alla fine, anche in caso di errore.</string>
     <string name="watch_install">Installa</string>
     <string name="watch_installing">Installazione dello Store sul polso…</string>
     <string name="watch_checking">Controllo di versione e origine dell’installazione…</string>
@@ -41,10 +41,10 @@
     <string name="watch_wrong">Codice rifiutato. Riapri «Accoppia» e inserisci i nuovi dati.</string>
     <string name="watch_timeout">Tempo scaduto. Verifica che telefono e orologio siano sulla stessa rete Wi-Fi e che possano comunicare.</string>
     <string name="watch_unreachable">Orologio o rete irraggiungibile. Controlla indirizzo, porta e Wi-Fi. Evita le reti ospiti.</string>
-    <string name="watch_missing_port">Abbinamento riuscito, ma la porta non è stata annunciata.</string>
+    <string name="watch_missing_port">Abbinamento riuscito. Inserisci la porta di connessione.</string>
     <string name="watch_pair_failed">Abbinamento non riuscito. Riavvia il debug senza fili e riprova.</string>
     <string name="watch_no_release">Lo Store per orologio non è disponibile in questo canale.</string>
-    <string name="watch_download">Download dello Store non riuscito. Controlla la rete e lo spazio libero.</string>
+    <string name="watch_download">Preparazione dello Store non completata. Controlla i trasferimenti in pausa, la rete e lo spazio libero.</string>
     <string name="watch_invalid">APK non valido per questo Store. Controlla versione, firma e integrità del file.</string>
     <string name="watch_signature">Lo Store già presente sull’orologio ha una firma diversa. Usa la stessa variante sui due dispositivi.</string>
     <string name="watch_downgrade">La versione sul polso è più recente. Scegli un canale con una versione compatibile.</string>
@@ -57,6 +57,10 @@
     <string name="watch_mismatch">Impossibile confermare l’identità dell’orologio abbinato. Controlla indirizzo e porta.</string>
     <string name="watch_appops">Store installato. Non è stato possibile concedere o verificare il permesso di installare le app.</string>
     <string name="watch_launch">Store installato e autorizzato. Aprilo dal menu delle app sul polso.</string>
-    <string name="watch_debug">Store aperto. Controlla sul polso se il debug senza fili si è spento.</string>
+    <string name="watch_debug">Non è stato possibile confermare lo spegnimento del debug senza fili. Controlla sul polso.</string>
     <string name="watch_another">Altro orologio</string>
+    <string name="watch_phone_sdk">Serve un telefono con Android 12 o successivo.</string>
+    <string name="watch_debug_off">L’orologio ha accettato il comando di spegnimento del debug senza fili.</string>
+    <string name="watch_close_warning">Chiusura della connessione non confermata. L’installazione è riuscita.</string>
+    <string name="watch_input_timeout">Tempo a disposizione per inserire i dati o confermare scaduto. Avvia una nuova sessione.</string>
 </resources>

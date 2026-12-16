@@ -1,8 +1,8 @@
 package com.pampa.store.watch.adb
 
+import androidx.annotation.RequiresApi
 import io.github.muntashirakon.adb.AdbChannel
 import io.github.muntashirakon.adb.pairWatch
-import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -10,101 +10,86 @@ import java.security.Principal
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
-import org.conscrypt.Conscrypt
 
 /** SslUtils in libadb 3.0.0 conserva un SSLContext statico con la prima chiave. Qui dura una sola sessione. */
+@RequiresApi(31)
 internal class LibAdbSession : WatchAdbSession {
-    private val stopped = AtomicBoolean()
-    private val raw = AtomicReference<Socket?>()
     private val host = WatchAdbHost()
-    private var tls: SSLSocket? = null
-    private var channel: AdbChannel? = null
     private var paired: WatchAddress? = null
-    private var guid: String? = null
+    private var transport = Transport()
 
-    private fun open(address: WatchAddress): Socket {
-        require(WatchAdbRules.parseAddress(address.toString()) == address)
-        val socket = Socket()
-        raw.set(socket)
-        if (stopped.get()) {
-            socket.close()
-            throw IOException()
-        }
-        socket.tcpNoDelay = true
-        socket.soTimeout = 15_000
-        socket.connect(InetSocketAddress(address.host, address.port), 10_000)
-        return socket
-    }
-
-    private fun upgrade(socket: Socket, address: WatchAddress): SSLSocket {
-        val context = SSLContext.getInstance("TLSv1.3", Conscrypt.newProvider())
+    fun upgrade(socket: Socket): SSLSocket {
+        val context = SSLContext.getInstance("TLSv1.3")
         context.init(arrayOf(Identity(host)), arrayOf(WatchPeer), null)
-        val factory = context.socketFactory
-        Conscrypt.setUseEngineSocket(factory, true)
-        val secure = factory.createSocket(socket, address.host, address.port, true) as SSLSocket
-        tls = secure
+        val secure = context.socketFactory.createSocket(socket, socket.inetAddress.hostAddress, socket.port, true) as SSLSocket
         secure.enabledProtocols = arrayOf("TLSv1.3")
         secure.startHandshake()
         return secure
     }
 
-    override fun pair(address: WatchAddress, code: String): Boolean {
+    fun pairOverTls(socket: Socket, code: String): String? =
+        upgrade(socket).use { pairWatch(it, code, host.certificate.publicKey as RSAPublicKey) }
+
+    override fun pair(address: WatchAddress, code: String): String? {
         require(WatchAdbRules.isPairingCode(code))
-        val socket = open(address)
-        try {
-            guid = pairWatch(upgrade(socket, address), code, host.certificate.publicKey as RSAPublicKey)
-                ?: return false
-            paired = address
-            return true
-        } finally {
-            try {
-                tls?.close()
-            } finally {
-                socket.close()
-                raw.compareAndSet(socket, null)
-                tls = null
-            }
+        val guid = transport.socket.use {
+            transport.open(address)
+            pairOverTls(it, code)
+        } ?: return null
+        paired = address
+        return guid
+    }
+
+    // Ogni tentativo possiede il TCP già prima del dispatch. Un worker in ritardo può
+    // terminare solo sul proprio socket chiuso, senza toccare quello della porta successiva.
+    override fun newConnection(): WatchAdbConnection = Transport().also { transport = it }
+
+    private inner class Transport : WatchAdbConnection {
+        val socket = Socket()
+        private var tls: SSLSocket? = null
+        private var channel: AdbChannel? = null
+
+        fun open(address: WatchAddress) {
+            require(WatchAdbRules.parseAddress(address.toString()) == address)
+            socket.tcpNoDelay = true
+            socket.soTimeout = 15_000
+            socket.connect(InetSocketAddress(address.host, address.port), 10_000)
         }
-    }
 
-    override fun connect(address: WatchAddress) {
-        require(paired?.host == address.host && address.port != paired?.port)
-        val socket = open(address)
-        val connection = AdbChannel.connect(socket) { upgrade(socket, address) }
-        if (connection.exec("getprop persist.adb.wifi.guid") != guid) throw WatchFailure(WatchAdbFailure.Identity)
-        channel = connection
-    }
+        override fun connect(address: WatchAddress) {
+            require(paired?.host == address.host && address.port != paired?.port)
+            open(address)
+            channel = AdbChannel.connect(socket) { upgrade(socket).also { tls = it } }
+        }
 
-    override fun shell(command: String) = checkNotNull(channel).exec(command)
-    override fun install(command: String, input: InputStream) = checkNotNull(channel).exec(command, input)
+        override fun shell(command: String) = checkNotNull(channel).exec(command)
+        override fun install(command: String, input: InputStream) = checkNotNull(channel).exec(command, input)
 
-    /** Chiude il TCP sottostante anche se il livello TLS è bloccato in handshake, scrittura o close. */
-    override fun abort() {
-        stopped.set(true)
-        raw.get()?.let { socket ->
+        override fun abort() {
             runCatching { socket.shutdownInput() }
             runCatching { socket.shutdownOutput() }
             runCatching { socket.close() }
         }
+
+        fun close() {
+            try {
+                tls?.close()
+            } finally {
+                abort()
+            }
+        }
     }
+
+    override fun abort() = transport.abort()
 
     override fun close() {
         host.close()
-        channel = null
-        try {
-            tls?.close()
-        } finally {
-            abort()
-            tls = null
-            raw.set(null)
-        }
+        transport.close()
     }
 
     private class Identity(val host: WatchAdbHost) : X509ExtendedKeyManager() {
@@ -121,7 +106,8 @@ internal class LibAdbSession : WatchAdbSession {
     }
 
     // adbd usa certificati autofirmati distinti. L'abbinamento autentica il codice con SPAKE2
-    // e materiale esportato da TLS. Prima dei comandi si confronta anche il GUID sullo stesso host.
+    // e materiale esportato da TLS. Sulla porta di connessione né l’autofirma né il GUID
+    // pubblico autenticano il server. Il confronto riduce gli scambi accidentali.
     private object WatchPeer : X509TrustManager {
         override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) =

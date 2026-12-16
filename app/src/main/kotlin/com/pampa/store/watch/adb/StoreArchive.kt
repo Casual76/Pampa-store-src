@@ -3,12 +3,12 @@ package com.pampa.store.watch.adb
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.annotation.RequiresApi
 import com.pampa.store.BuildConfig
 import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
 import com.pampa.store.data.WatchReleaseResult
 import com.pampa.store.data.WearRelease
-import com.pampa.store.data.currentWatchTrust
 import com.pampa.store.platform.archivePackageInfo
 import com.pampa.store.platform.verifyApkFileMetadata
 import com.pampa.store.wear.protocol.MAX_APK_BYTES
@@ -39,13 +39,18 @@ internal fun WatchReleaseResult.requireStoreRelease() = when (this) {
 
 /** Il source set sceglie l'unica origine consentita. Si ispeziona sempre la copia nel deposito privato. */
 internal suspend fun prepareStore(context: Context, catalog: CachedCatalog, channel: Channel): StoreApk {
-    val file = File.createTempFile("watch-store-", ".apk", context.cacheDir)
+    if (Build.VERSION.SDK_INT < 31) throw WatchFailure(WatchAdbFailure.PhoneSdk)
+    // begin è serializzato dal coordinatore nell'Application, anche uscendo e rientrando.
+    val cache = context.cacheDir
+    cache.listFiles()?.filter { it.isFile && it.name.startsWith("watch-store-") && it.name.endsWith(".apk") }
+        ?.forEach { it.delete() }
+    val file = File.createTempFile("watch-store-", ".apk", cache)
     try {
         val release = obtainStore(context, catalog, channel, file)
         currentCoroutineContext().ensureActive()
         val valid = runCatching {
             release.sizeBytes in 1..MAX_APK_BYTES && verifyApkFileMetadata(file, release.sizeBytes, release.sha256) &&
-                inspect(context, file).matches(BuildConfig.APPLICATION_ID, release, currentWatchTrust)
+                inspect(context, file).matches(BuildConfig.APPLICATION_ID, release, adbStoreTrust)
         }.getOrDefault(false)
         if (!valid) throw WatchFailure(WatchAdbFailure.InvalidApk)
         return StoreApk(file, release)
@@ -55,14 +60,12 @@ internal suspend fun prepareStore(context: Context, catalog: CachedCatalog, chan
     }
 }
 
-@Suppress("DEPRECATION")
+@RequiresApi(31)
 private fun inspect(context: Context, file: File): StoreArchive {
-    val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-    val flags = if (modern) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-    val info = requireNotNull(context.packageManager.archivePackageInfo(file.path, flags))
+    val info = requireNotNull(context.packageManager.archivePackageInfo(file.path, PackageManager.GET_SIGNING_CERTIFICATES))
     val app = requireNotNull(info.applicationInfo)
     require(info.splitNames.isNullOrEmpty())
-    val signatures = if (modern) info.signingInfo?.apkContentsSigners else info.signatures
+    val signatures = info.signingInfo?.apkContentsSigners
     val abis = ZipFile(file).use { zip ->
         zip.entries().asSequence().map { it.name }
             .filter { it.startsWith("lib/") && it.endsWith(".so") }
@@ -71,7 +74,7 @@ private fun inspect(context: Context, file: File): StoreArchive {
     return StoreArchive(
         info.packageName,
         signatures.orEmpty().map { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).hex() },
-        if (modern) info.longVersionCode else info.versionCode.toLong(),
+        info.longVersionCode,
         app.minSdkVersion, app.targetSdkVersion, abis,
         info.reqFeatures.orEmpty().any { it.name == PackageManager.FEATURE_WATCH },
         app.metaData?.getBoolean("com.pampa.store.WEAR_APK") == true,

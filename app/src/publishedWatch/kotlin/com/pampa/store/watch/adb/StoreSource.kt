@@ -1,20 +1,23 @@
 package com.pampa.store.watch.adb
 
 import android.content.Context
+import com.pampa.store.R
 import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
 import com.pampa.store.data.WearRelease
-import java.io.File
-import com.pampa.store.R
 import com.pampa.store.data.watchRelease
 import com.pampa.store.engine.StoreInstallWork
+import com.pampa.store.wear.protocol.WatchTrust
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferFailure
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferState
 import dev.antigravity.fluidengine.transfer.FluidTransferRequest
 import dev.antigravity.fluidengine.transfer.FluidTransfers
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+
+internal val adbStoreTrust = WatchTrust.published
 
 internal suspend fun obtainStore(context: Context, catalog: CachedCatalog, channel: Channel, target: File): WearRelease {
     val release = catalog.storeReleases.watchRelease(channel).requireStoreRelease()
