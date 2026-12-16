@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import com.pampa.store.wear.protocol.Offer
 import com.pampa.store.wear.protocol.Reason
+import com.pampa.store.wear.protocol.ReleaseChannel
 import com.pampa.store.wear.protocol.WearIds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -102,6 +103,18 @@ class StoreUiTest {
         tap(hasContentDescription("Nascondi avviso per FluidWeather"))
         compose.onNode(alert).assertDoesNotExist()
         compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Installa FluidWeather 2.0"))
+    }
+
+    @Test fun laSchedaDistingueIlCanaleMostratoDallaSceltaEsplicita() {
+        val beta = weather.copy(version = "3-beta", channel = ReleaseChannel.BETA)
+        home(StoreState(allowed = true, catalog = Catalog(listOf(beta), "rev"),
+            channels = mapOf(beta.packageName to ReleaseChannel.STABLE)), {}, {})
+        tap(hasText("Catalogo"))
+        tap(hasText(beta.name))
+        val list = compose.onNode(hasScrollAction())
+        list.performScrollToNode(hasText("Versione 3-beta · Beta"))
+        list.performScrollToNode(hasContentDescription("Installa FluidWeather · Stabile"))
+        list.performScrollToNode(hasText("Canale") and hasText("Stabile"))
     }
 
     @Test fun esitoRimovibileAncheConTestoGrande() {

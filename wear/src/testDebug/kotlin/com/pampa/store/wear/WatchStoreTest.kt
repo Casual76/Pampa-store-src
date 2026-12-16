@@ -75,9 +75,9 @@ class WatchStoreTest {
     private fun scenario(check: suspend WatchStore.(Offer) -> Unit) = runBlocking(scope.coroutineContext.minusKey(Job)) {
         try {
             ready()
-            link.catalogs[Endpoint.CATALOG.path] = catalog
             val store = store()
             store.start()
+            link.catalogs[WearPaths.catalog(store.saved.watch)] = catalog
             store.send(hello)
             val id = waitFor<Hello>().watchInstallId
             store.check(Offer(id, WearIds.newOperationId(), entry.packageName, 2, "f".repeat(64), 123,
@@ -108,18 +108,128 @@ class WatchStoreTest {
     @Test fun unNuovoIdManualeSostituisceSoloLaStessaRichiesta() = scenario { offer ->
         request(entry)
         val pending = waitFor<InstallRequest>()
-        for (different in listOf(offer.copy(channel = ReleaseChannel.BETA), offer.copy(catalogRevision = "altra"),
-            offer.copy(manual = false), offer.copy(packageName = "dev.pampa.fluidify.e4"))) {
-            val other = different.copy(operationId = WearIds.newOperationId())
-            send(other)
-            assertEquals(Reason.BUSY, waitFor<Status> { it.operationId == other.operationId }.reason)
-            assertEquals(pending, state.value.request?.message)
-        }
         send(offer)
         assertEquals(WirePhase.ACCEPT, waitFor<Status> { it.operationId == offer.operationId }.phase)
         assertNull(state.value.request)
         send(Cancel(offer.watchInstallId, pending.operationId))
         assertEquals(offer, state.value.transfer?.offer)
+    }
+
+    @Test fun w1_unaRicezioneVivaNonScadeConLOfferta() = scenario { original ->
+        val offer = original.copy(sizeBytes = 40, expiresAtEpochMs = System.currentTimeMillis() + 2000)
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        channel(phone, path, { it.createNewFile() }, {})
+        repeat(40) {
+            delay(100)
+            offer.partial().appendBytes(byteArrayOf(1))
+        }
+        inputClosed(phone, path, true)
+        runInstall(offer.operationId)
+        assertEquals(Reason.SHA256, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+    }
+
+    @Test fun w2_laRichiestaPendenteNonBloccaUnaOffertaDelTelefonoConIdNuovo() = scenario { offer ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        for (different in listOf(offer.copy(channel = ReleaseChannel.BETA), offer.copy(catalogRevision = "altra"),
+            offer.copy(packageName = "dev.pampa.fluidify.e4"))) {
+            val other = different.copy(operationId = WearIds.newOperationId())
+            send(other)
+            assertEquals(WirePhase.ACCEPT, waitFor<Status> { it.operationId == other.operationId }.phase)
+            assertEquals(pending, state.value.request?.message)
+            cancel(other.operationId)
+            assertEquals(pending, state.value.request?.message)
+        }
+        send(offer.copy(manual = false))
+        assertEquals(Reason.AUTO_UPDATE_OFF, waitFor<Status> { it.operationId == offer.operationId }.reason)
+        assertEquals(pending, state.value.request?.message)
+    }
+
+    @Test fun w3_laPrimaRichiestaPortaIlCanaleDellaVoceMostrata() = scenario {
+        val beta = entry.copy(version = "3-beta", versionCode = 3, channel = ReleaseChannel.BETA)
+        data(phone, Endpoint.CATALOG.path, checkNotNull(WearCodec.encode(Catalog(listOf(beta), "rev"))))
+        val next = store()
+        next.start()
+        next.request(beta)
+        val first = waitFor<InstallRequest>()
+        assertEquals(ReleaseChannel.BETA, first.channel)
+        next.cancel(first.operationId)
+        next.channel(beta.packageName, ReleaseChannel.STABLE)
+        next.request(beta)
+        assertEquals(ReleaseChannel.STABLE, waitFor<InstallRequest> { it.operationId != first.operationId }.channel)
+    }
+
+    @Test fun loStessoIdNonPuoCambiareIlPacchettoRichiesto() = scenario { offer ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        send(offer.copy(operationId = pending.operationId, packageName = "dev.pampa.fluidify.e4"))
+        assertNull(state.value.transfer)
+        assertEquals(pending, state.value.request?.message)
+        send(offer.copy(operationId = pending.operationId))
+        assertEquals(pending.operationId, state.value.transfer?.offer?.operationId)
+    }
+
+    @Test fun laScadenzaDelTrasferimentoNonCancellaLaRichiesta() = scenario { original ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        val other = original.copy(packageName = "dev.pampa.fluidify.e4",
+            expiresAtEpochMs = System.currentTimeMillis() + 700)
+        send(other)
+        assertEquals(WirePhase.ACCEPT, waitFor<Status>().phase)
+        delay(1000)
+        assertNull(state.value.transfer)
+        assertEquals(Reason.EXPIRED, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertEquals(pending, state.value.request?.message)
+        send(original.copy(operationId = pending.operationId))
+        assertEquals(pending.operationId, state.value.transfer?.offer?.operationId)
+    }
+
+    @Test fun ilTimerDellaRichiestaRestaAttivoAncheDopoIlRiavvioConUnAltraOfferta() = scenario { original ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        val other = original.copy(packageName = "dev.pampa.fluidify.e4")
+        send(other)
+        assertEquals(other, state.value.transfer?.offer)
+        val record = File(app.noBackupFilesDir, "watch-store.json")
+        val json = org.json.JSONObject(record.readText())
+        json.getJSONObject("request").put("expires", System.currentTimeMillis() + 600)
+        record.writeText(json.toString())
+        val next = store()
+        next.start()
+        assertEquals(pending, next.state.value.request?.message)
+        delay(900)
+        assertNull(next.state.value.request)
+        assertEquals(pending.operationId, waitFor<Cancel>().operationId)
+        assertEquals(other, next.state.value.transfer?.offer)
+        next.cancel(other.operationId)
+    }
+
+    @Test fun chiudereIlCanaleDiUnAltraAppNonFermaLaRichiesta() = scenario { offer ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        val other = offer.copy(packageName = "dev.pampa.fluidify.e4")
+        send(other)
+        var closed = false
+        channel(phone, WearPaths.apk(other.operationId), { it.writeBytes(byteArrayOf(1)) }, { closed = true })
+        assertEquals(WirePhase.RECEIVING, state.value.transfer?.status?.phase)
+        cancel(other.operationId)
+        assertTrue(closed)
+        assertFalse(other.partial().exists())
+        assertEquals(pending, state.value.request?.message)
+    }
+
+    @Test fun rinunciaDelTelefonoDuranteUnAltroTrasferimento() = scenario { offer ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        val other = offer.copy(packageName = "dev.pampa.fluidify.e4")
+        send(other)
+        send(Cancel(pending.watchInstallId, pending.operationId))
+        assertNull(state.value.request)
+        assertEquals(Reason.UNAVAILABLE, state.value.notices[entry.packageName])
+        assertEquals(other, state.value.transfer?.offer)
+        send(offer)
+        assertEquals(Reason.BUSY, waitFor<Status> { it.operationId == offer.operationId }.reason)
     }
 
     @Test fun operazioneInCorsoNonSovrascrittaDaUnaSecondaOfferta() = scenario { offer ->
@@ -136,10 +246,11 @@ class WatchStoreTest {
         assertNull(state.value.transfer)
     }
 
-    @Test fun laRinunciaDelTelefonoVieneSpiegataSulPolso() = scenario { offer ->
+    @Test fun w4_ilCancelDelTelefonoChiudeLaRichiestaPendente() = scenario { offer ->
         request(entry)
         val request = waitFor<InstallRequest>()
         send(Cancel(offer.watchInstallId, request.operationId))
+        assertEquals(WirePhase.CANCELLED, waitFor<Status> { it.operationId == request.operationId }.phase)
         assertNull(state.value.request)
         assertEquals(Reason.UNAVAILABLE, state.value.notices[entry.packageName])
     }

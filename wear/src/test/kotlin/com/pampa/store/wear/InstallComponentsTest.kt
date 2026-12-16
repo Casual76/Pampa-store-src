@@ -405,6 +405,19 @@ class InstallComponentsTest {
         assertEquals(com.pampa.store.wear.protocol.Phase.INSTALLED, events.last().status().phase)
     }
 
+    @Test fun esitoVerificatoPrevaleAncheDopoUnErrore() = runBlocking {
+        val store = installer()
+        store.install(apk(), phone)
+        val session = events.last()
+        store.onResult(session.sessionId, result(PackageInstaller.STATUS_FAILURE))
+        assertEquals(Phase.FAILED, events.last().phase)
+        store.onResult(session.sessionId, result(PackageInstaller.STATUS_SUCCESS))
+        assertEquals(Phase.FAILED, events.last().phase)
+        shadowOf(app.packageManager).installPackage(info(a, 2))
+        store.onResult(session.sessionId, result(PackageInstaller.STATUS_SUCCESS))
+        assertEquals(Phase.INSTALLED, events.last().phase)
+    }
+
     @Test fun ilCertificatoCorrenteDeveEssereAmmessoAncheConUnAntenatoValido() {
         val verified = apk()
         val rotated = info(a, 2, Signature(byteArrayOf(7)))
