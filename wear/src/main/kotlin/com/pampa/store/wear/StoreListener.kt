@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 
 internal interface PhoneLink {
     fun nearby(node: String): Boolean
-    fun catalog(node: String): ByteArray?
+    fun catalog(node: String, path: String): ByteArray?
     fun send(node: String, path: String, bytes: ByteArray)
 }
 
@@ -28,8 +28,8 @@ internal class PlayLink(private val context: Context) : PhoneLink {
     override fun nearby(node: String) = Wearable.getNodeClient(context).connectedNodes.resultWithinLimit()
         .any { it.id == node && it.isNearby }
 
-    override fun catalog(node: String): ByteArray? {
-        val uri = Uri.Builder().scheme("wear").authority(node).path(Endpoint.CATALOG.path).build()
+    override fun catalog(node: String, path: String): ByteArray? {
+        val uri = Uri.Builder().scheme("wear").authority(node).path(path).build()
         return Wearable.getDataClient(context).getDataItem(uri).resultWithinLimit()?.data
     }
 
@@ -55,7 +55,7 @@ internal class StoreListener : WearableListenerService() {
             val item = event.dataItem
             val path = item.uri.path ?: continue
             val sender = item.uri.host ?: continue
-            if (path == Endpoint.CATALOG.path) app.enqueue { app.store.fetchCatalog(sender) }
+            app.enqueue { app.store.catalogChanged(sender, path) }
         }
     }
 

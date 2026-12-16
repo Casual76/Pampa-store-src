@@ -237,10 +237,17 @@ internal class WatchStore(
         }
     }
 
-    suspend fun fetchCatalog(node: String) {
+    private val catalogPath get() = WatchCatalogPath.forWatch(identity.id, saved.common)
+
+    suspend fun catalogChanged(node: String, path: String) {
+        if (Capabilities.CATALOG in saved.common && path == catalogPath) fetchCatalog(node)
+    }
+
+    private suspend fun fetchCatalog(node: String) {
         if (node != saved.node || Capabilities.CATALOG !in saved.common) return
         val ticket = ++fetch
-        val bytes = withContext(Dispatchers.IO) { runCatching { link.catalog(node) }.getOrNull() } ?: return
+        val path = catalogPath
+        val bytes = withContext(Dispatchers.IO) { runCatching { link.catalog(node, path) }.getOrNull() } ?: return
         if (ticket == fetch) data(node, Endpoint.CATALOG.path, bytes)
     }
 

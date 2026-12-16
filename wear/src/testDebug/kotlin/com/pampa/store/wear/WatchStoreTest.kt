@@ -28,8 +28,14 @@ class WatchStoreTest {
     private val link = object : PhoneLink {
         var online = true
         val messages = mutableListOf<WearMessage>()
+        val catalogs = mutableMapOf<String, Catalog>()
+        val reads = mutableListOf<String>()
         override fun nearby(node: String) = online && node == phone
-        override fun catalog(node: String): ByteArray? = null
+        override fun catalog(node: String, path: String): ByteArray? {
+            assertEquals(phone, node)
+            reads += path
+            return catalogs[path]?.let(WearCodec::encode)
+        }
         override fun send(node: String, path: String, bytes: ByteArray) {
             assertEquals(phone, node)
             synchronized(messages) { messages += (WearCodec.decode(path, bytes) as Decoded.Valid).message }
@@ -94,6 +100,52 @@ class WatchStoreTest {
             assertEquals(1, synchronized(link.messages) {
                 link.messages.filterIsInstance<Status>().count { it.phase == WirePhase.ACCEPT }
             })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun ilPolsoLeggeSoloIlProprioCatalogo() = runBlocking(scope.coroutineContext.minusKey(Job)) {
+        try {
+            ready()
+            val store = store()
+            store.start()
+            store.send(hello.copy(capabilities = hello.capabilities + WatchCatalogPath.CAPABILITY))
+            val greeting = waitFor<Hello>()
+            assertTrue(WatchCatalogPath.CAPABILITY in greeting.capabilities)
+            val shared = Endpoint.CATALOG.path
+            val mine = "$shared/${greeting.watchInstallId}"
+            val other = "$shared/${WearIds.newOperationId()}"
+            assertEquals(listOf(mine), link.reads)
+            link.catalogs += mapOf(shared to catalog.copy(revision = "comune"),
+                other to catalog.copy(revision = "altrui"), mine to catalog)
+            store.catalogChanged(phone, shared)
+            store.catalogChanged(phone, other)
+            store.catalogChanged("estraneo", mine)
+            assertNull(store.state.value.catalog)
+            store.catalogChanged(phone, mine)
+            assertEquals(catalog, store.state.value.catalog)
+            assertEquals(listOf(mine, mine), link.reads)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun conUnTelefonoPrecedenteRestaIlCatalogoComune() = runBlocking(scope.coroutineContext.minusKey(Job)) {
+        try {
+            ready()
+            val store = store()
+            store.start()
+            link.catalogs[Endpoint.CATALOG.path] = catalog
+            store.send(hello)
+            val mine = "${Endpoint.CATALOG.path}/${waitFor<Hello>().watchInstallId}"
+            assertEquals(catalog, store.state.value.catalog)
+            store.catalogChanged(phone, mine)
+            assertEquals(listOf(Endpoint.CATALOG.path), link.reads)
+            // Il telefono si aggiorna: al saluto seguente il polso passa al proprio percorso.
+            link.catalogs[mine] = catalog.copy(revision = "nuova")
+            store.send(hello.copy(capabilities = hello.capabilities + WatchCatalogPath.CAPABILITY))
+            assertEquals("nuova", store.state.value.catalog?.revision)
         } finally {
             scope.cancel()
         }

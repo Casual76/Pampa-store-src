@@ -44,7 +44,9 @@ Il saluto si richiede con `{"type":"hello-request","protocolVersion":1,"capabili
 `WearCodec.decode(path, bytes)` controlla il limite prima della lettura e restituisce `Valid`, `Unreadable`
 oppure `FutureVersion`. I campi aggiuntivi si ignorano. Le estensioni si usano solo se presenti
 nell'intersezione calcolata da `Capabilities.negotiate` sui due saluti. Le capacità v1 sono `inventory`,
-`catalog` e `install-request`. Anche **ogni nuovo valore di enum** (`phase`, `reason`, `channel`)
+`catalog` e `install-request`. Si aggiunge `catalog-per-watch`: quando è negoziata il catalogo si pubblica e si
+legge in `catalog/<watchInstallId>` (`WatchCatalogPath`), perché due DataItem sullo stesso percorso si
+sovrascrivono. Il corpo resta lo stesso e senza la capacità vale il percorso comune. Anche **ogni nuovo valore di enum** (`phase`, `reason`, `channel`)
 richiede una capacità specifica negoziata prima dell'invio. Senza di essa si invia un valore v1
 compatibile oppure si rinuncia all'estensione. Un enum sconosciuto resta illeggibile.
 
