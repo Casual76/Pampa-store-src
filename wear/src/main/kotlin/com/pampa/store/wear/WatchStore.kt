@@ -32,7 +32,6 @@ internal data class StoreRecord(
     val updated: Long = 0,
     val automatic: Boolean = false,
     val channels: Map<String, ReleaseChannel> = emptyMap(),
-    val inherited: Map<String, ReleaseChannel> = emptyMap(),
     val request: PendingRequest? = null,
     val transfer: Transfer? = null,
     val receipts: Map<String, Receipt> = emptyMap(),
@@ -49,7 +48,6 @@ internal data class StoreState(
     val notificationsAllowed: Boolean = false,
     val automatic: Boolean = false,
     val channels: Map<String, ReleaseChannel> = emptyMap(),
-    val inherited: Map<String, ReleaseChannel> = emptyMap(),
     val installed: List<InventoryEntry> = emptyList(),
     val request: PendingRequest? = null,
     val transfer: Transfer? = null,
@@ -125,7 +123,7 @@ internal class WatchStore(
         saved = record
         state.value = state.value.copy(
             catalog = saved.catalog, updated = saved.updated, automatic = saved.automatic,
-            channels = saved.channels, inherited = saved.inherited,
+            channels = saved.channels,
             notices = saved.notices, request = saved.request, transfer = state.value.transfer?.takeIf {
                 it.offer == saved.transfer?.offer && it.status.phase == WirePhase.RECEIVING &&
                     saved.transfer?.status?.phase == WirePhase.RECEIVING
@@ -277,7 +275,7 @@ internal class WatchStore(
         if (node == null || Capabilities.INSTALL_REQUEST !in saved.common || !nearby(node)) return problem(Reason.NETWORK)
         if (node != saved.node || app !in saved.catalog?.apps.orEmpty()) return problem(Reason.UNAVAILABLE)
         if (saved.request != null || saved.transfer != null || installer.sessions[app.packageName]?.phase?.active == true) return problem(Reason.BUSY)
-        val channel = saved.channels[app.packageName] ?: saved.inherited[app.packageName] ?: ReleaseChannel.STABLE
+        val channel = saved.channels[app.packageName] ?: app.channel
         val message = InstallRequest(identity.id, WearIds.newOperationId(), app.id, channel, saved.catalog?.revision.orEmpty())
         val pending = PendingRequest(message, app.packageName, now + 15 * 60_000)
         if (!save(saved.copy(request = pending, notices = saved.notices - app.packageName), durable = true))

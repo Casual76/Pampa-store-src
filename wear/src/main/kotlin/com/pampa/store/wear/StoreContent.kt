@@ -157,7 +157,10 @@ internal fun StoreContent(
                 Page.DETAIL -> {
                     installed?.let { item { Note(stringResource(R.string.installed_version, it.versionName)) } }
                     if (entry != null) {
-                        item { Note(stringResource(R.string.version, entry.version)) }
+                        item {
+                            val version = stringResource(R.string.version, entry.version)
+                            Note(stringResource(R.string.app_version, version, stringResource(entry.channel.label())))
+                        }
                         item { Note(stringResource(R.string.download_size, Formatter.formatShortFileSize(context, entry.sizeBytes))) }
                     }
                     when {
@@ -168,9 +171,11 @@ internal fun StoreContent(
                             state.allowed && session?.phase?.active != true && state.request == null && state.transfer == null ->
                                 item {
                                     val action = stringResource(if (installed == null) R.string.install else R.string.update)
-                                    Action(action, primary = true, label = "$action ${appName(selected)} ${entry.version}") {
-                                        request(entry)
-                                    }
+                                    val override = state.channels[selected]?.takeIf { it != entry.channel }
+                                    val target = if (override == null) null else stringResource(override.label())
+                                    val label = "$action ${appName(selected)}" +
+                                        if (target == null) " ${entry.version}" else " · $target"
+                                    Action(action, target, primary = true, label = label) { request(entry) }
                                 }
                         }
                     }

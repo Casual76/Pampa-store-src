@@ -94,7 +94,7 @@ internal class Transfers(private val store: WatchStore) {
         }
         val accepted = Status(saved.watch, id, WirePhase.ACCEPT)
         val next = store.replacingRequest(id).copy(transfer = Transfer(offer, accepted, store.now + MAX_DURATION),
-            notices = saved.notices - name, inherited = saved.inherited + (name to offer.channel))
+            notices = saved.notices - name)
         if (!store.save(next, durable = true)) {
             store.finish(offer, WirePhase.DECLINE, Reason.SPACE, replaceRequest = pending != null)
             return
