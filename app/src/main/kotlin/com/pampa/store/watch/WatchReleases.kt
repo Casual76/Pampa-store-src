@@ -58,7 +58,8 @@ internal class WatchReleases(
             }
             val valid = result as? WatchReleaseResult.Valid
             val existing = inventory.singleOrNull { it.packageName == pkg }
-            if (!store && existing == null && result == WatchReleaseResult.NotPublished && app?.wear == null) return
+            if (!store && existing == null && result == WatchReleaseResult.NotPublished && app?.wear == null &&
+                (variant == null || local!!.select(catalog, variant, Channel.BETA) !is WatchReleaseResult.Valid)) return
             val release = valid?.release
             val problem = when {
                 existing != null && !trust.matches(pkg, existing.signers) -> Reason.SIGNERS
@@ -82,7 +83,7 @@ internal class WatchReleases(
         for (entry in inventory) {
             val base = trust.catalogPackageName(entry.packageName) ?: continue
             if (base == WatchTrust.STORE_PACKAGE || apps.any { it.packageName == entry.packageName }) continue
-            apps += WatchApp(entry.packageName, base, entry.packageName, Channel.STABLE, null, entry.versionCode,
+            apps += WatchApp("installed:${entry.packageName}", base, entry.packageName, Channel.STABLE, null, entry.versionCode,
                 if (trust.matches(entry.packageName, entry.signers)) Reason.UNAVAILABLE else Reason.SIGNERS)
         }
         return apps

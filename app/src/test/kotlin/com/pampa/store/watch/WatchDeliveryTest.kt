@@ -475,4 +475,47 @@ class WatchDeliveryTest {
         }
         assertEquals(listOf("https://github.com/release", "https://github.com/file"), seen)
     }
+
+    @Test fun `il primo saluto spontaneo non perde la rigenerazione prima della scoperta`() = runTest {
+        peers = emptyList()
+        start()
+        receive("a", hello.copy(identityRegenerated = true))
+        peers = null
+        phone.refresh()
+        assertEquals(Connection.CONFIRM, phone.state.value.devices.single().connection)
+    }
+
+    @Test fun `beta locale raggiungibile anche senza una versione pubblicata`() = runTest {
+        val pkg = "${app.packageName}.dev"
+        val trust = WatchTrust.testing(setOf(".dev"), mapOf(pkg to setOf("b".repeat(64))))
+        val source = object : LocalReleases {
+            override val packages = setOf(pkg)
+            override fun select(catalog: CachedCatalog, pkg: String, channel: Channel) =
+                if (channel == Channel.BETA) WatchReleaseResult.Valid(app.wear!!.stable!!)
+                else WatchReleaseResult.NotPublished
+            override fun verifiedApk(catalog: CachedCatalog, pkg: String, channel: Channel): File? = null
+        }
+        data = WatchReleases(CachedCatalog(listOf(app.copy(wear = null))), trust, local = source)
+        start()
+        assertTrue(catalogs.values.single().apps.isEmpty())
+        phone.channel(id, app.id, Channel.BETA)
+        assertEquals(pkg, catalogs.values.single().apps.single().packageName)
+    }
+
+    @Test fun `la nuova offerta non eredita la revisione precedente`() = runTest {
+        watches = mapOf("a" to hello.copy(autoUpdate = true))
+        inventory = listOf(installed)
+        start(auto = true)
+        phone.runNext(id)
+        assertEquals(catalogs.values.single().revision, offers.single().catalogRevision)
+    }
+
+    @Test fun `una vecchia release firmata da altri non si aggiorna automaticamente`() = runTest {
+        watches = mapOf("a" to hello.copy(autoUpdate = true))
+        inventory = listOf(installed.copy(signers = listOf("c".repeat(64))))
+        start(auto = true)
+        assertTrue(scheduled.isEmpty())
+        assertTrue(catalogs.values.single().apps.isEmpty())
+        assertEquals(Reason.SIGNERS, phone.state.value.devices.single().apps.last().problem)
+    }
 }

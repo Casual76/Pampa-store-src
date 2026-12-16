@@ -126,8 +126,15 @@ internal class WatchDelivery(
             return
         }
         synchronized(this) {
-            val current = devices[node] ?: return
-            if (!current.node.nearby || !current.node.capable) return
+            val current = devices[node]
+            if (current == null || !current.node.nearby || !current.node.capable) {
+                // Il primo saluto può svegliare il processo. Conservare solo la richiesta di conferma,
+                // senza associare il nodo prima di averne verificato la capability.
+                if (message is Hello && message.identityRegenerated && message.watchInstallId !in book.confirmed) {
+                    save(book.copy(pendingIdentity = book.pendingIdentity + (node to message.watchInstallId)))
+                }
+                return
+            }
             when {
                 decoded is Decoded.FutureVersion && path.endsWith("/hello") -> {
                     devices[node] = WatchDevice(current.node, Connection.FUTURE)
@@ -419,8 +426,10 @@ internal class WatchDelivery(
                         finish(op, Status(id, op.operationId, Phase.FAILED, problem))
                         return
                     }
+                    val watch = requireNotNull(current)
+                    if (!op.fromWatch) op = op.copy(revision = book.revisions[path(watch)].orEmpty())
                     val currentOp = op
-                    val next = WatchAttempt(current!!.node.id, op, link, now) { step, phase, fraction ->
+                    val next = WatchAttempt(watch.node.id, op, link, now) { step, phase, fraction ->
                         progress(currentOp, step, phase, fraction)
                     }
                     active[id] = next

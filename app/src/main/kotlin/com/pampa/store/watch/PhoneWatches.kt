@@ -37,11 +37,11 @@ internal class PhoneWatches(private val context: Context, private val scope: Cor
         }
         dispatch {
             for ((node, path, bytes) in inbox) {
-                if (state.value.devices.none { it.node.id == node } && path == Endpoint.HELLO.path) {
-                    if (!state.value.checking) this@PhoneWatches.refresh()
-                    continue
+                val unknown = path == Endpoint.HELLO.path && state.value.devices.none {
+                    it.node.id == node && it.node.nearby && it.node.capable
                 }
                 receive(node, path, bytes)
+                if (unknown && !state.value.checking) this@PhoneWatches.refresh()
             }
         }
     }
@@ -142,7 +142,7 @@ class WatchWorker(context: Context, parameters: WorkerParameters) : CoroutineWor
 
     companion object {
         internal fun catalogChanged(context: Context) {
-            WorkManager.getInstance(context).enqueueUniqueWork("watch-catalog", ExistingWorkPolicy.KEEP,
+            WorkManager.getInstance(context).enqueueUniqueWork("watch-refresh", ExistingWorkPolicy.KEEP,
                 OneTimeWorkRequestBuilder<WatchWorker>().setInputData(workDataOf("auto" to true)).build())
         }
     }
