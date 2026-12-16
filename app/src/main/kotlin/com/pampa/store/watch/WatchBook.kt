@@ -44,6 +44,8 @@ internal data class WatchOp(
     val reason: Reason? = null,
     val progress: Float = 0f,
     val retries: Int = 0,
+    val fromWatch: Boolean = false,
+    val awaitingReceipt: Boolean = false,
 ) {
     val pending get() = step != Step.DONE
     fun job() = WatchJob.create(watchId, appId, release, channel, operationId)
@@ -79,7 +81,7 @@ internal data class WatchBook(
             return book.copy(operations = book.operations.mapNotNull { op ->
                 when {
                     op.job() == null -> null
-                    op.step == Step.CANCELLING -> op.copy(step = Step.DONE, phase = Phase.FAILED, reason = Reason.STALLED)
+                    op.step == Step.CANCELLING -> op.copy(step = Step.DONE, phase = Phase.FAILED, reason = Reason.STALLED, awaitingReceipt = true)
                     op.step == Step.WAITING && op.phase == Phase.AWAITING_CONFIRMATION -> op
                     op.pending && op.step != Step.QUEUED -> op.copy(operationId = WearIds.newOperationId(),
                         step = Step.QUEUED, phase = null, progress = 0f)

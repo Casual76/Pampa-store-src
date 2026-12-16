@@ -37,6 +37,7 @@ internal class WatchAttempt(
     @Volatile private var expires = 0L
     @Volatile private var phase: Phase? = null
     @Volatile private var sending = false
+    val received get() = final.isCompleted
     val cancelled get() = stop.isCompleted
     val committed get() = phase == Phase.INSTALLING || phase == Phase.AWAITING_CONFIRMATION
 

@@ -279,7 +279,7 @@ internal class WatchDelivery(
         val old = book.operations.singleOrNull { it.watchId == id && it.appId == app.id }
         if (!manual && old?.release?.versionCode == release.versionCode) return
         val op = WatchOp(id, app.id, app.packageName, request?.operationId ?: WearIds.newOperationId(), app.channel,
-            release, manual, request?.catalogRevision ?: book.revisions[path(device)].orEmpty())
+            release, manual, request?.catalogRevision ?: book.revisions[path(device)].orEmpty(), fromWatch = request != null)
         val result = queue().enqueue(op.job() ?: return)
         if (result.outcome != EnqueueOutcome.ADDED && result.outcome != EnqueueOutcome.REPLACED) return
         val ops = book.operations.filterNot { it == old }.toMutableList()
@@ -297,7 +297,7 @@ internal class WatchDelivery(
             is Cancel -> message.watchInstallId to message.operationId
             else -> return
         }
-        if (book.associations[node] != id) return
+        if (book.associations[node] != id || devices[node]?.connection == Connection.CONFIRM) return
         val attempt = active[id]
         if (attempt != null && attempt.node == node && attempt.op.operationId == operation) {
             if (message is Status) attempt.status(message) else attempt.cancel(false)
@@ -305,18 +305,33 @@ internal class WatchDelivery(
         }
         if (message is Status && message.phase in setOf(Phase.INSTALLED, Phase.CANCELLED, Phase.FAILED)) {
             val waiting = book.operations.singleOrNull { it.operationId == operation && it.watchId == id &&
-                it.phase == Phase.AWAITING_CONFIRMATION && it.pending } ?: return
+                (it.phase == Phase.AWAITING_CONFIRMATION && it.pending || it.awaitingReceipt) } ?: return
             finish(waiting, message)
         }
     }
 
-    @Synchronized fun cancel(id: String, appId: String) {
-        val current = book.operations.singleOrNull { it.watchId == id && it.appId == appId && it.pending } ?: return
-        val attempt = active[id]
-        if (attempt != null && attempt.op.operationId == current.operationId) {
-            attempt.cancel(true)
-        } else {
-            replace(current.copy(step = Step.DONE, phase = Phase.CANCELLED))
+    suspend fun cancel(id: String, appId: String) {
+        val (node, current) = synchronized(this) {
+            val op = book.operations.singleOrNull { it.watchId == id && it.appId == appId && it.pending } ?: return
+            val attempt = active[id]
+            if (attempt != null && attempt.op.operationId == op.operationId) {
+                attempt.cancel(true)
+                return
+            }
+            if (op.phase != Phase.AWAITING_CONFIRMATION) {
+                replace(op.copy(step = Step.DONE, phase = Phase.CANCELLED))
+                return
+            }
+            val watch = device(id) ?: return
+            replace(op.copy(step = Step.CANCELLING))
+            watch.node.id to op
+        }
+        try {
+            link.message(node, Cancel(id, current.operationId))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Anche se il messaggio non arriva, l'esito del commit può ancora tornare dal polso.
         }
     }
 
@@ -341,7 +356,7 @@ internal class WatchDelivery(
         }
     }
 
-    private fun finish(op: WatchOp, status: Status) {
+    private fun finish(op: WatchOp, status: Status, awaitingReceipt: Boolean = false) {
         if (status.phase == Phase.INSTALLED) {
             device(op.watchId)?.let { watch ->
                 devices[watch.node.id] = watch.copy(apps = watch.apps.map {
@@ -349,7 +364,7 @@ internal class WatchDelivery(
                 })
             }
         }
-        replace(op.copy(step = Step.DONE, phase = status.phase, reason = status.reason,
+        replace(op.copy(step = Step.DONE, phase = status.phase, reason = status.reason, awaitingReceipt = awaitingReceipt,
             progress = if (status.phase == Phase.INSTALLED) 1f else 0f))
     }
 
@@ -365,7 +380,9 @@ internal class WatchDelivery(
                     state.first { s -> s.operations.none { it.operationId == op.operationId && it.pending } }
                 }
                 synchronized(this) {
-                    if (book.operations.contains(op)) finish(op, Status(id, op.operationId, Phase.FAILED, Reason.EXPIRED))
+                    if (book.operations.any { it.operationId == op.operationId && it.pending }) {
+                        finish(op, Status(id, op.operationId, Phase.FAILED, Reason.EXPIRED), awaitingReceipt = true)
+                    }
                 }
                 return
             }
@@ -378,6 +395,7 @@ internal class WatchDelivery(
                     if (book.operations.none { it.watchId == id && it.operationId == op.operationId && it.pending }) return
                     val problem = when {
                         current == null || hello == null -> Reason.UNAVAILABLE
+                        op.fromWatch && (current.catalogError || book.revisions[path(current)] != op.revision) -> Reason.UNAVAILABLE
                         !hello.canRequestPackageInstalls -> Reason.PERMISSION
                         !op.manual && !hello.autoUpdate -> Reason.AUTO_UPDATE_OFF
                         !op.manual && item?.installed == null -> Reason.POLICY
@@ -401,7 +419,7 @@ internal class WatchDelivery(
                     active.remove(id)
                     if (attempt.cancelled || attempt.committed || op.retries >= 1 ||
                         result.reason != Reason.NETWORK && result.reason != Reason.STALLED) {
-                        finish(op, result)
+                        finish(op, result, awaitingReceipt = !attempt.received && (attempt.committed || attempt.cancelled))
                         return
                     }
                     op = op.copy(operationId = WearIds.newOperationId(), retries = op.retries + 1,

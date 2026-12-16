@@ -365,4 +365,54 @@ class WatchDeliveryTest {
         assertArrayEquals(bytes, compactCatalog(rows))
         assertNull(compactCatalog(rows + rows.first()))
     }
+
+    @Test fun `il cambio di revisione invalida la richiesta del polso ancora in coda`() = runTest {
+        start()
+        val request = InstallRequest(id, WearIds.newOperationId(), app.id, catalogRevision = catalogs.values.single().revision)
+        receive("a", request)
+        data = WatchReleases(CachedCatalog(listOf(app.copy(name = "Altro"))), WatchTrust.published)
+        phone.refresh()
+        phone.runNext(id)
+        assertTrue(offers.isEmpty())
+        assertEquals(Reason.UNAVAILABLE, last().reason)
+    }
+
+    @Test fun `una conferma ripristinata si annulla solo con ricevuta`() = runTest {
+        start()
+        phone.install(id, app.id)
+        onSend = { answer(it, Phase.AWAITING_CONFIRMATION) }
+        val worker = launch { phone.runNext(id) }
+        runCurrent()
+        worker.cancelAndJoin()
+        start()
+        var sent = false
+        onCancel = {
+            sent = true
+            receive("a", Status(id, it.operationId, Phase.INSTALLED))
+        }
+        val resumed = launch { phone.runNext(id) }
+        runCurrent()
+        phone.cancel(id, app.id)
+        resumed.join()
+        assertTrue(sent)
+        assertEquals(Phase.INSTALLED, last().phase)
+        assertEquals(1, offers.size)
+    }
+
+    @Test fun `il nuovo id non può rispondere alla vecchia offerta`() = runTest {
+        onSend = {
+            receive("a", hello.copy(watchInstallId = other))
+            answer(it, Phase.INSTALLED)
+        }
+        runOne()
+        assertNotEquals(Phase.INSTALLED, last().phase)
+        assertEquals(Connection.CONFIRM, phone.state.value.devices.single().connection)
+    }
+
+    @Test fun `dopo il timeout della conferma conta ancora la ricevuta definitiva`() = runTest {
+        onSend = { answer(it, Phase.AWAITING_CONFIRMATION) }
+        runOne()
+        answer(offers.single(), Phase.INSTALLED)
+        assertEquals(Phase.INSTALLED, last().phase)
+    }
 }
