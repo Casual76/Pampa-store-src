@@ -11,6 +11,7 @@ import com.pampa.store.wear.protocol.Reason
 import com.pampa.store.wear.protocol.WatchTrust
 import java.io.File
 
+internal const val AdbStorePackage = WatchTrust.STORE_PACKAGE
 internal val adbStoreTrust = WatchTrust.published
 
 internal suspend fun obtainStore(context: Context, catalog: CachedCatalog, channel: Channel, target: File): WearRelease {

@@ -11,18 +11,18 @@ import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-private const val StoreTest = "com.pampa.store.debug"
+internal const val AdbStorePackage = "com.pampa.store.debug"
 
 // Profilo dedicato alla prima installazione. Il catalogo pubblico della QA resta in anteprima.
 internal val adbStoreTrust = WatchTrust.testing(
     suffixes = setOf(".debug"),
-    pins = mapOf(StoreTest to setOf(WATCH_VM_SIGNER)),
+    pins = mapOf(AdbStorePackage to setOf(WATCH_VM_SIGNER)),
 )
 
 internal suspend fun obtainStore(context: Context, catalog: CachedCatalog, channel: Channel, target: File): WearRelease {
     val local = LocalWatchCatalog.load(context, adbStoreTrust)
-    val release = local.select(catalog, StoreTest, channel).requireStoreRelease()
-    val source = local.verifiedApk(catalog, StoreTest, channel) ?: throw WatchFailure(WatchAdbFailure.InvalidApk)
+    val release = local.select(catalog, AdbStorePackage, channel).requireStoreRelease()
+    val source = local.verifiedApk(catalog, AdbStorePackage, channel) ?: throw WatchFailure(WatchAdbFailure.InvalidApk)
     source.inputStream().use { input ->
         target.outputStream().use { output ->
             val buffer = ByteArray(64 * 1024)
