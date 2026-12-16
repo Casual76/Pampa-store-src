@@ -52,9 +52,10 @@ internal data class WatchOp(
 @Serializable
 internal data class WatchBook(
     val associations: Map<String, String> = emptyMap(),
+    val pendingIdentity: Map<String, String> = emptyMap(),
     val confirmed: Set<String> = emptySet(),
     val channels: Map<String, Map<String, Channel>> = emptyMap(),
-    val requests: List<String> = emptyList(),
+    val seenIds: List<String> = emptyList(),
     val operations: List<WatchOp> = emptyList(),
     val revisions: Map<String, String> = emptyMap(),
 ) {

@@ -30,16 +30,20 @@ class WatchDeliveryTest {
     private val catalogs = mutableMapOf<String, Catalog>()
     private var published = 0
     private var watches = mapOf("a" to hello)
+    private var peers: List<WatchNode>? = null
+    private var noServices = false
+    private var silent = false
     private var inventory = listOf<InventoryEntry>()
     private var onOffer: suspend (Offer) -> Unit = { answer(it, Phase.ACCEPT) }
     private var onSend: suspend (Offer) -> Unit = { answer(it, Phase.INSTALLED) }
     private var onCancel: suspend (Cancel) -> Unit = { receive("a", Status(id, it.operationId, Phase.CANCELLED)) }
     private val link = object : WatchLink {
-        override suspend fun nodes() = watches.keys.map { WatchNode(it, "Watch $it", true, true) }
+        override suspend fun nodes() = if (noServices) throw IOException() else peers ?: watches.keys.map { WatchNode(it, "Watch $it", true, true) }
         override suspend fun nearby(node: String) = node in watches
         override suspend fun send(node: String, path: String, bytes: ByteArray) {
             when (val message = (WearCodec.decode(path, bytes) as Decoded.Valid).message) {
                 is HelloRequest -> {
+                    if (silent) return
                     val reply = watches.getValue(node)
                     receive(node, reply)
                     receive(node, Inventory(reply.watchInstallId, inventory))
@@ -274,5 +278,91 @@ class WatchDeliveryTest {
             }
         }
         assertEquals(listOf(safe, cdn), seen)
+    }
+
+    @Test fun `assenza lontananza timeout vecchio futuro e Play services distinti`() = runTest {
+        peers = listOf(WatchNode("a", "A", true, false), WatchNode("b", "B", false, true))
+        start()
+        assertEquals(listOf(Connection.ABSENT, Connection.FAR), phone.state.value.devices.map { it.connection })
+        peers = null
+        silent = true
+        phone.refresh()
+        assertEquals(Connection.TIMEOUT, phone.state.value.devices.single().connection)
+        phone.receive("a", "/pampa-store/v2/hello", byteArrayOf())
+        assertEquals(Connection.FUTURE, phone.state.value.devices.single().connection)
+        silent = false
+        watches = mapOf("a" to hello.copy(versionCode = 1, capabilities = emptyList()))
+        phone.refresh()
+        assertEquals(Connection.OLD, phone.state.value.devices.single().connection)
+        noServices = true
+        phone.refresh()
+        assertTrue(phone.state.value.unavailable)
+    }
+
+    @Test fun `un saluto rigenerato resta da confermare anche se il processo muore`() = runTest {
+        watches = mapOf("a" to hello.copy(identityRegenerated = true))
+        start()
+        watches = mapOf("a" to hello)
+        start()
+        assertEquals(Connection.CONFIRM, phone.state.value.devices.single().connection)
+        phone.confirm("a", id)
+        start()
+        assertEquals(Connection.READY, phone.state.value.devices.single().connection)
+    }
+
+    @Test fun `la scelta beta è persistente e distinta tra gli orologi`() = runTest {
+        val info = requireNotNull(app.wear)
+        val beta = info.stable!!.copy(version = "3", versionCode = 5_000_000_000)
+        data = WatchReleases(CachedCatalog(listOf(app.copy(wear = info.copy(beta = beta)))), WatchTrust.published)
+        watches = watches + ("b" to hello.copy(watchInstallId = other))
+        start()
+        phone.channel(other, app.id, Channel.BETA)
+        start()
+        assertEquals(listOf(info.stable, beta), phone.state.value.devices.map { it.apps.last().available?.release })
+        assertEquals(3, published)
+    }
+
+    @Test fun `una ricevuta di installazione impedisce nuove offerte identiche prima del prossimo inventario`() = runTest {
+        runOne()
+        phone.install(id, app.id)
+        phone.runNext(id)
+        assertEquals(1, offers.size)
+    }
+
+    @Test fun `un annullamento senza ricevuta non diventa annullato e non genera tentativi`() = runTest {
+        onSend = { phone.cancel(id, app.id); awaitCancellation() }
+        onCancel = {}
+        runOne()
+        assertEquals(Reason.STALLED, last().reason)
+        assertEquals(1, offers.size)
+    }
+
+    @Test fun `una nuova operazione non può usare un id già apparso in una offerta del telefono`() = runTest {
+        onOffer = { answer(it, Phase.DECLINE, Reason.BATTERY) }
+        runOne()
+        val offer = offers.single()
+        receive("a", InstallRequest(id, offer.operationId, app.id, catalogRevision = catalogs.values.single().revision))
+        phone.runNext(id)
+        assertEquals(1, offers.size)
+    }
+
+    @Test fun `due orologi senza estensione ricevono il sottoinsieme comune`() = runTest {
+        val legacy = hello.copy(capabilities = caps.dropLast(1))
+        watches = mapOf("a" to legacy, "b" to legacy.copy(watchInstallId = other, sdkInt = 32))
+        start()
+        assertTrue(catalogs.getValue(Endpoint.CATALOG.path).apps.isEmpty())
+        assertEquals(1, published)
+    }
+
+    @Test fun `la riduzione delle descrizioni precede la rimozione delle icone`() {
+        val rows = List(64) {
+            CatalogEntry("id$it", "com.pampa.app$it", "Nome", "1", 1, 25, "字".repeat(512),
+                "https://github.com/app.png")
+        }
+        val bytes = requireNotNull(compactCatalog(rows))
+        val decoded = (WearCodec.decode(Endpoint.CATALOG.path, bytes) as Decoded.Valid).message as Catalog
+        assertTrue(decoded.apps.all { it.iconUrl.isNotBlank() && it.description.length in 1..511 })
+        assertArrayEquals(bytes, compactCatalog(rows))
+        assertNull(compactCatalog(rows + rows.first()))
     }
 }

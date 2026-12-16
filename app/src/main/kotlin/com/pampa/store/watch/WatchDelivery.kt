@@ -163,15 +163,17 @@ internal class WatchDelivery(
         val another = devices.values.any { it.node.id != node && it.ready && it.hello?.watchInstallId == id }
         val needsConfirmation = another || !confirmed && (
             old != null && old != id || hello.identityRegenerated && id !in book.confirmed ||
-                current.connection == Connection.CONFIRM && current.hello?.watchInstallId == id)
+                book.pendingIdentity[node] == id)
         if (needsConfirmation) {
+            if (book.pendingIdentity[node] != id) save(book.copy(pendingIdentity = book.pendingIdentity + (node to id)))
             active[old]?.cancel(false)
             devices[node] = WatchDevice(current.node, Connection.CONFIRM, hello)
             return
         }
         if (old != id || confirmed) {
             val bindings = book.associations.filterValues { it != id } + (node to id)
-            save(book.copy(associations = bindings, confirmed = if (confirmed) book.confirmed + id else book.confirmed))
+            save(book.copy(associations = bindings, pendingIdentity = book.pendingIdentity - node,
+                confirmed = if (confirmed) book.confirmed + id else book.confirmed))
         }
         val status = if (Capabilities.INVENTORY !in hello.common || hello.versionCode <= 1) Connection.OLD else Connection.READY
         val inventory = current.inventory.takeIf { current.hello?.watchInstallId == id }
@@ -229,7 +231,7 @@ internal class WatchDelivery(
     private fun request(device: WatchDevice, request: InstallRequest) {
         val hello = device.hello ?: return
         val path = path(device) ?: return
-        if (request.watchInstallId != hello.watchInstallId || request.operationId in book.requests ||
+        if (request.watchInstallId != hello.watchInstallId || request.operationId in book.seenIds ||
             Capabilities.INSTALL_REQUEST !in hello.common || device.catalogError ||
             request.catalogRevision != book.revisions[path]) return
         val bytes = catalogs().toMap()[path] ?: return
@@ -285,8 +287,7 @@ internal class WatchDelivery(
             it.watchId == id && it.step == Step.QUEUED && it.operationId != active[id]?.op?.operationId
         } else -1
         ops.add(if (position < 0) ops.size else position, op)
-        val requests = if (request == null) book.requests else (book.requests + request.operationId).takeLast(256)
-        save(book.copy(operations = ops, requests = requests))
+        save(book.copy(operations = ops, seenIds = (book.seenIds + op.operationId).takeLast(256)))
         schedule(id)
     }
 
@@ -320,7 +321,10 @@ internal class WatchDelivery(
     }
 
     private fun replace(op: WatchOp, persist: Boolean = true) {
-        val next = book.copy(operations = book.operations.map { if (it.watchId == op.watchId && it.appId == op.appId) op else it })
+        val next = book.copy(
+            operations = book.operations.map { if (it.watchId == op.watchId && it.appId == op.appId) op else it },
+            seenIds = if (op.operationId in book.seenIds) book.seenIds else (book.seenIds + op.operationId).takeLast(256),
+        )
         if (persist) save(next) else {
             book = next
             render()
@@ -338,6 +342,13 @@ internal class WatchDelivery(
     }
 
     private fun finish(op: WatchOp, status: Status) {
+        if (status.phase == Phase.INSTALLED) {
+            device(op.watchId)?.let { watch ->
+                devices[watch.node.id] = watch.copy(apps = watch.apps.map {
+                    if (it.packageName == op.pkg) it.copy(installed = maxOf(op.release.versionCode, it.installed ?: 0)) else it
+                })
+            }
+        }
         replace(op.copy(step = Step.DONE, phase = status.phase, reason = status.reason,
             progress = if (status.phase == Phase.INSTALLED) 1f else 0f))
     }
