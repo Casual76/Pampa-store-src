@@ -72,7 +72,8 @@ import dev.antigravity.fluidengine.qr.ProvideFluidQr
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicyProvider
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHealthPage
-import dev.antigravity.fluidengine.ui.fluid.FluidNotificationSettingsPage
+import dev.antigravity.fluidengine.ui.fluid.FluidNotifyPageTags
+import com.pampa.store.platform.StoreNotifyChannels
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.transfer.FluidTransfersPage
 import dev.antigravity.fluidengine.ui.glass.backdrop.FluidGlassDiagnostics
@@ -373,8 +374,7 @@ class StoreAccessibilityMatrixTest {
                                         }
                                         composable(Routes.Notifications) {
                                             PushedPage(shell) {
-                                                FluidNotificationSettingsPage(
-                                                    center = remember(context) { FluidNotify.get(context).center },
+                                                StoreNotificationSettingsPage(
                                                     onBack = { navController.popBackStack() },
                                                     onOpenHealth = { navController.navigate(Routes.NotificationHealth) },
                                                 )
@@ -505,11 +505,14 @@ class StoreAccessibilityMatrixTest {
         }
         settle(frames = 16)
 
+        show(Routes.Notifications)
+        checkPushedPage()
+        val watch = reachable(hasTestTag(FluidNotifyPageTags.channel(StoreNotifyChannels.WATCH)),
+            allowTallerThanViewport = true).fetchSemanticsNode()
+        assertNoTextTruncation("notifications-watch", watch, checkHeight = true)
+
         if (fullHubSweep) {
             show(Routes.Transfers)
-            checkPushedPage()
-
-            show(Routes.Notifications)
             checkPushedPage()
 
             show(Routes.NotificationHealth)

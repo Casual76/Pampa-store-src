@@ -18,7 +18,10 @@
     <string name="wrist_installed">Installed apps</string>
     <string name="wrist_current">Up to date</string>
     <string name="wrist_build">Installed · version %1$s</string>
-    <string name="wrist_notifications">Transfers, installation confirmations and results on your watch.</string>
+    <string name="wrist_notifications">Transfers, confirmations and results</string>
+    <string name="notify_delivery_urgent">Urgent</string>
+    <string name="notify_delivery_now">Now</string>
+    <string name="notify_delivery_later">Later</string>
     <string name="wrist_time_limit">The transfer reached the time limit. Check your watch before trying again.</string>
     <string name="wrist_dismiss">Dismiss message</string>
     <string name="wrist_none">No version available for this watch on the selected channel.</string>

@@ -18,7 +18,10 @@
     <string name="wrist_installed">App installate</string>
     <string name="wrist_current">Già aggiornata</string>
     <string name="wrist_build">Installata · versione %1$s</string>
-    <string name="wrist_notifications">Trasferimenti, conferme ed esiti delle installazioni sull’orologio.</string>
+    <string name="wrist_notifications">Invii, conferme ed esiti</string>
+    <string name="notify_delivery_urgent">Urgente</string>
+    <string name="notify_delivery_now">Ora</string>
+    <string name="notify_delivery_later">Dopo</string>
     <string name="wrist_time_limit">Il trasferimento ha raggiunto il limite di tempo. Controlla il polso prima di riprovare.</string>
     <string name="wrist_dismiss">Nascondi messaggio</string>
     <string name="wrist_none">Nessuna versione disponibile per questo orologio sul canale scelto.</string>
