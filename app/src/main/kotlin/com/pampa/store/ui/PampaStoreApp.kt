@@ -99,6 +99,7 @@ import dev.antigravity.fluidengine.ui.page.FluidPeerMove
 import dev.antigravity.fluidengine.ui.page.rememberFluidPageHostState
 import dev.antigravity.fluidengine.ui.theme.FluidScreenSurface
 import kotlin.math.roundToInt
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -110,6 +111,9 @@ internal object Routes {
     val Account = StoreDestination.Tab.Account.route
     const val Detail = "detail/{appId}"
     const val WatchSetup = "watch"
+    const val WatchInstall = "watch-install"
+    const val WatchPage = "watch?pkg={pkg}"
+    fun watch(pkg: String) = "watch?pkg=${Uri.encode(pkg)}"
     const val Transfers = "transfers"
     const val Notifications = "notifications"
     const val NotificationHealth = "notifications/health"
@@ -181,6 +185,12 @@ internal fun storeTabItems(pendingUpdates: Int): List<FluidTabItem> {
 
 /** Gli aggiornamenti in attesa, il segno sulla scheda: le app più lo Store stesso. */
 internal val StoreUiState.pendingUpdates: Int get() = updateCount + if (storeUpdate != null) 1 else 0
+
+internal suspend fun Flow<StoreUiState>.watchRoute(target: StoreDestination.App): String {
+    val pkg = requireNotNull(target.watchPackageName)
+    val app = withTimeoutOrNull(15_000) { awaitCatalogAppId(target.packageName, pkg) }
+    return Routes.watch(if (app == null) "unknown" else pkg)
+}
 
 internal suspend fun Flow<StoreUiState>.awaitCatalogAppId(
     packageName: String,
@@ -264,6 +274,7 @@ internal fun PampaStoreApp(
                         }
                         when (target) {
                             StoreDestination.WatchSetup -> navController.push(Routes.WatchSetup)
+                            is StoreDestination.UnknownWatch -> navController.push(Routes.watch("unknown"))
                             is StoreDestination.Tab -> navController.selectTab(target.route)
                             is StoreDestination.AccountSection -> {
                                 navController.selectTab(Routes.Account)
@@ -279,9 +290,13 @@ internal fun PampaStoreApp(
                                 }
                             }
                             is StoreDestination.App -> {
-                                val appId = viewModel.uiState.awaitCatalogAppId(target.packageName, target.watchPackageName)
-                                navController.selectTab(Routes.Catalog)
-                                if (appId != null) navController.push(Routes.detail(appId))
+                                if (target.watchPackageName != null) {
+                                    navController.push(viewModel.uiState.watchRoute(target))
+                                } else {
+                                    val appId = viewModel.uiState.awaitCatalogAppId(target.packageName)
+                                    navController.selectTab(Routes.Catalog)
+                                    if (appId != null) navController.push(Routes.detail(appId))
+                                }
                             }
                         }
                         onRouteConsumed()
@@ -435,6 +450,7 @@ internal fun PampaStoreApp(
                                         prerequisites = state.prerequisites,
                                         onBack = { navController.popBackStack() },
                                         onInstall = { channel -> viewModel.installApp(appId, channel) },
+                                        onWatch = { navController.push(Routes.watch(it)) },
                                         onInstallVersion = { version -> viewModel.installVersion(appId, version) },
                                         onRetryApp = { viewModel.retryApp(appId) },
                                         onOpen = viewModel::openApp,
@@ -447,7 +463,24 @@ internal fun PampaStoreApp(
                                     )
                                 }
                             }
-                            composable(Routes.WatchSetup) {
+                            composable(
+                                route = Routes.WatchPage,
+                                arguments = listOf(navArgument("pkg") { type = NavType.StringType; nullable = true }),
+                            ) { entry ->
+                                PushedPage(shell) {
+                                    val watches = (context.applicationContext as PampaStoreApplication).watches
+                                    val snapshot by watches.state.collectAsStateWithLifecycle()
+                                    val focus = entry.arguments?.getString("pkg")
+                                    val base = focus?.let { currentWatchTrust.catalogPackageName(it) ?: it }
+                                    val name = state.apps.singleOrNull { it.entry.packageName == base }?.entry?.name
+                                    LaunchedEffect(watches) { watches.refresh() }
+                                    WatchScreen(snapshot, focus, name, { navController.popBackStack() },
+                                        { watches.refresh() }, { navController.push(Routes.WatchInstall) },
+                                        watches::associate, watches::installApp, watches::installUpdates,
+                                        watches::cancelApp, watches::choose)
+                                }
+                            }
+                            composable(Routes.WatchInstall) {
                                 PushedPage(shell) {
                                     val app = context.applicationContext as PampaStoreApplication
                                     val installer = app.watchInstaller

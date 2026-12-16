@@ -64,8 +64,9 @@ class WatchDebugTest {
             val invalid = flowOf(StoreUiState(apps = apps, isLoading = false))
             assertNull(invalid.awaitCatalogAppId(app.packageName, app.watchPackageName))
         }
-        for (invalid in listOf("dev.pampa.fluidify", "$pkg.dev", "$pkg/x", "dev.pampa.altra.debug")) {
-            assertNull(target(invalid))
+        assertNull(target("$pkg/x"))
+        for (invalid in listOf("dev.pampa.fluidify", "$pkg.dev", "dev.pampa.altra.debug")) {
+            assertEquals(StoreDestination.UnknownWatch(invalid), target(invalid))
         }
     }
 

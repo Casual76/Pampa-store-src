@@ -271,7 +271,7 @@ fun AccountScreen(
                 )
                 if (onWatchSetup != null) {
                     FluidListDivider()
-                    HubRow(R.string.watch_title, icon = FluidIcons.Schedule, onClick = onWatchSetup)
+                    HubRow(R.string.wrist_title, icon = FluidIcons.Schedule, onClick = onWatchSetup)
                 }
             }
         }

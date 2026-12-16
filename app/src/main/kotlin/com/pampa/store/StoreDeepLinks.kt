@@ -33,6 +33,7 @@ internal sealed interface StoreDestination {
     data class PeopleContact(val pid: String) : StoreDestination
 
     data object WatchSetup : StoreDestination
+    data class UnknownWatch(val packageName: String) : StoreDestination
 
     data class App(val packageName: String, val watchPackageName: String? = null) : StoreDestination
 }
@@ -53,8 +54,11 @@ internal object StoreDeepLinks {
         if (intent.action == Intent.ACTION_VIEW && uri?.scheme == Scheme) {
             return when {
                 uri.toString() == "pampastore://watch" -> StoreDestination.WatchSetup
-                uri.encodedAuthority == "watch" -> uri.pathSegments.singleOrNull()?.let { variant ->
+                uri.encodedAuthority == "watch" -> uri.pathSegments.singleOrNull()?.takeIf {
+                    it.length <= 255 && packagePattern.matches(it) && uri.toString() == "pampastore://watch/$it"
+                }?.let { variant ->
                     currentWatchTrust.catalogPackageName(variant)?.let { StoreDestination.App(it, variant) }
+                        ?: StoreDestination.UnknownWatch(variant)
                 }
                 uri.host == AiAssistClientConfig.StoreSectionApp -> app(uri.pathSegments.singleOrNull())
                 uri.host == AccountSections.ACCOUNT && uri.pathSegments.size == 1 -> section(uri.pathSegments.single())
@@ -97,6 +101,7 @@ internal object StoreDeepLinks {
     fun uri(destination: StoreDestination): Uri = Uri.Builder().scheme(Scheme).apply {
         when (destination) {
             StoreDestination.WatchSetup -> authority("watch")
+            is StoreDestination.UnknownWatch -> authority("watch").appendPath(destination.packageName)
             is StoreDestination.Tab -> authority(destination.route)
             is StoreDestination.AccountSection -> authority(AccountSections.ACCOUNT).appendPath(destination.section)
             is StoreDestination.PeopleContact -> authority(AccountSections.ACCOUNT)
