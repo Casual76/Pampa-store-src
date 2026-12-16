@@ -3,30 +3,28 @@ package com.pampa.store.wear
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.BatteryManager
 import android.os.Build
 import android.util.AtomicFile
 import androidx.core.util.writeText
 import com.pampa.store.wear.protocol.*
 import com.pampa.store.wear.protocol.Phase as WirePhase
 import java.io.File
-import java.io.InputStream
+import java.io.IOException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
 @Serializable
-internal data class Transfer(val offer: Offer, val status: Status)
-
-@Serializable
 internal data class PendingRequest(val message: InstallRequest, val packageName: String, val expires: Long)
 
 @Serializable
-private data class Receipt(val node: String, val status: Status, val expires: Long, val sent: Boolean = false)
+internal data class Receipt(val node: String, val status: Status, val expires: Long, val sent: Boolean = false)
 
 @Serializable
-private data class StoreRecord(
+internal data class StoreRecord(
     val watch: String,
     val node: String? = null,
     val common: Set<String> = emptySet(),
@@ -75,52 +73,41 @@ internal fun InstallSession.status(): Status {
 
 /** Tutte le transizioni passano sulla coda IO seriale dell'Application, anche ad app chiusa. */
 internal class WatchStore(
-    private val context: Context,
-    private val scope: CoroutineScope,
+    val context: Context,
+    val scope: CoroutineScope,
     private val link: PhoneLink,
-    private val trust: WatchTrust = watchTrust,
+    val trust: WatchTrust = watchTrust,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     val state = MutableStateFlow(StoreState())
     val installer by lazy { WearPackageInstaller(context, trust, ::installedEvent) }
     private val directory get() = context.noBackupFilesDir
     private val identity by lazy { WearIds.watchInstallId(directory) }
     private val registry by lazy { AtomicFile(File(directory, "watch-store.json")) }
-    private lateinit var saved: StoreRecord
-    private lateinit var delivery: Delivery
+    lateinit var saved: StoreRecord
+        private set
+    private val transfers = Transfers(this)
+    private val incoming = Mutex()
     private val outgoing = Dispatchers.IO.limitedParallelism(1)
     private var sent: Job? = null
-    private var timeout: Job? = null
     private var confirmations: Job? = null
-    private var receiving: Job? = null
     private var fetch = 0
-    private val now get() = System.currentTimeMillis()
+    val now get() = clock()
 
     fun start() {
         saved = runCatching { diskJson.decodeFromString<StoreRecord>(registry.readFully().decodeToString()) }
             .getOrNull()?.takeIf { it.watch == identity.id && it.schema == 1 } ?: StoreRecord(identity.id)
-        delivery = Delivery(identity, saved.node, saved.common, saved.catalog)
+        saved.transfer?.let { current ->
+            val offer = current.offer
+            if (saved.node == null || offer.watchInstallId != identity.id || WearCodec.encode(offer) == null ||
+                offer.packageName !in installable || current.status.operationId != offer.operationId ||
+                current.status.watchInstallId != identity.id) saved = saved.copy(transfer = null)
+        }
         installer.sessions.values.filter { it.phase.active && it.offer.watchInstallId != identity.id }
             .forEach { installer.cancel(it.offer.operationId) }
-        directory.listFiles().orEmpty().filter { it.name.endsWith("-part.apk") }.forEach { it.delete() }
         refresh()
-        val previous = saved.transfer
-        if (previous != null) {
-            val offer = previous.offer
-            val session = installer.sessions[offer.packageName]
-            when {
-                session?.offer?.operationId == offer.operationId -> installedEvent(session)
-                offer.expiresAtEpochMs <= now -> finish(offer, WirePhase.FAILED, Reason.EXPIRED)
-                previous.status.phase in listOf(WirePhase.VERIFYING, WirePhase.INSTALLING) &&
-                    offer.watchInstallId == identity.id && WearCodec.encode(offer) != null &&
-                    offer.packageName in installable && cached(offer).isFile && saved.node != null -> {
-                    delivery.restoreVerified(offer)
-                    schedule(offer.expiresAtEpochMs)
-                    receiving = scope.launch { verifyAndInstall(offer, cached(offer)) }
-                }
-                else -> finish(offer, WirePhase.FAILED, Reason.NETWORK)
-            }
-        }
-        saved.request?.let { schedule(it.expires) }
+        transfers.restore()
+        if (saved.request != null) transfers.schedule()
         for (session in installer.sessions.values) {
             if (session.offer.watchInstallId == identity.id && saved.receipts[session.offer.operationId]?.status != session.status()) {
                 installedEvent(session)
@@ -128,29 +115,40 @@ internal class WatchStore(
         }
     }
 
-    private fun save(record: StoreRecord) {
-        registry.writeText(diskJson.encodeToString(record))
+    fun save(record: StoreRecord, durable: Boolean = false): Boolean {
+        try {
+            registry.writeText(diskJson.encodeToString(record))
+        } catch (error: IOException) {
+            android.util.Log.w("PampaStore", "Registro non scrivibile (${error.javaClass.simpleName})")
+            if (durable) return false
+        }
         saved = record
         state.value = state.value.copy(
             catalog = saved.catalog, updated = saved.updated, automatic = saved.automatic,
             channels = saved.channels, inherited = saved.inherited,
             notices = saved.notices, request = saved.request, transfer = state.value.transfer?.takeIf {
-                it.offer == saved.transfer?.offer && saved.transfer?.status?.phase == WirePhase.ACCEPT
+                it.offer == saved.transfer?.offer && it.status.phase == WirePhase.RECEIVING &&
+                    saved.transfer?.status?.phase == WirePhase.RECEIVING
             } ?: saved.transfer,
             news = saved.news.values.filter { offer ->
                 state.value.installed.any { it.packageName == offer.packageName && it.versionCode == offer.versionCode }
             },
         )
+        return true
     }
 
     fun refresh(announcePermission: Boolean = false) {
-        installer.reconcile()
+        installer.reconcile(retry = saved.transfer?.offer)
+        transfers.checkTime()
         val changed = state.value.allowed != installer.allowed
         val installed = visiblePackages.mapNotNull(installer::installed)
-        state.value = state.value.copy(allowed = installer.allowed, installed = installed,
-            notificationsAllowed = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED,
+        val notifications = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        val newlyGranted = notifications && !state.value.notificationsAllowed
+        state.value = state.value.copy(allowed = installer.allowed, installed = installed, notificationsAllowed = notifications,
             sessions = installer.sessions.values.filter { it.offer.watchInstallId == identity.id })
+        if (newlyGranted) state.value.sessions.filter { it.phase == Phase.CONFIRM || it.phase == Phase.RESUMABLE }
+            .forEach { runCatching { notifyInstall(context, it) } }
         save(saved.copy(receipts = saved.receipts.filterValues { it.expires > now }))
         if (changed && announcePermission) saved.node?.let(::greet)
         scheduleConfirmations()
@@ -166,19 +164,7 @@ internal class WatchStore(
         }
     }
 
-    private fun schedule(expires: Long) {
-        timeout?.cancel()
-        timeout = scope.launch {
-            delay((expires - now).coerceAtLeast(1))
-            saved.request?.let { cancel(it.message.operationId, reason = Reason.EXPIRED) }
-            saved.transfer?.offer?.let { offer ->
-                receiving?.cancel()
-                finish(offer, WirePhase.FAILED, Reason.EXPIRED)
-            }
-        }
-    }
-
-    private fun send(node: String, message: WearMessage) {
+    fun send(node: String, message: WearMessage) {
         val bytes = WearCodec.encode(message) ?: return
         sent = scope.launch(outgoing) {
             val ok = runCatching { link.send(node, message.endpoint.path, bytes) }.isSuccess
@@ -206,19 +192,23 @@ internal class WatchStore(
         runCatching { link.nearby(node) }.getOrDefault(false)
     }
 
-    suspend fun message(node: String, path: String, bytes: ByteArray) {
+    suspend fun message(node: String, path: String, bytes: ByteArray): Unit = incoming.withLock {
         if (path == Endpoint.HELLO_REQUEST.path && saved.node != null && saved.node != node &&
             (saved.request != null || saved.transfer != null || nearby(checkNotNull(saved.node)))) return
-        when (val message = delivery.message(node, path, bytes, nearby(node))) {
+        val near = nearby(node)
+        transfers.checkTime()
+        when (val message = saved.message(node, path, bytes, near)) {
             is HelloRequest -> {
-                save(saved.copy(node = node, common = delivery.common, catalog = delivery.catalog,
-                    updated = if (delivery.catalog == null) 0 else saved.updated))
+                val same = saved.node == node
+                save(saved.copy(node = node, common = Capabilities.negotiate(capabilities, message.capabilities),
+                    catalog = if (same) saved.catalog else null, updated = if (same) saved.updated else 0))
                 refresh()
                 greet(node)
+                state.value.transfer?.let { send(node, it.status) }
                 saved.receipts.values.filter { it.node == node && !it.sent }.forEach { send(node, it.status) }
                 fetchCatalog(node)
             }
-            is Offer -> accept(node, message)
+            is Offer -> transfers.accept(node, message)
             is Cancel -> cancel(message.operationId, from = node)
             else -> Unit
         }
@@ -254,10 +244,10 @@ internal class WatchStore(
     }
 
     fun data(node: String, path: String, bytes: ByteArray) {
-        val catalog = delivery.data(node, path, bytes) ?: return
+        val catalog = saved.data(node, path, bytes) ?: return
         val visible = catalog.apps.filter { it.packageName in installable || it.packageName in appNames }
-        delivery.catalog = catalog.copy(apps = visible)
-        if (saved.catalog != delivery.catalog) save(saved.copy(catalog = delivery.catalog, updated = now))
+        val next = catalog.copy(apps = visible)
+        if (saved.catalog != next) save(saved.copy(catalog = next, updated = now))
     }
 
     fun automatic(enabled: Boolean) {
@@ -282,133 +272,58 @@ internal class WatchStore(
         fun problem(reason: Reason) {
             save(saved.copy(notices = saved.notices + (app.packageName to reason)))
         }
+        transfers.checkTime()
         val node = saved.node
         if (app !in saved.catalog?.apps.orEmpty() || app.packageName !in installable) return problem(Reason.POLICY)
         if (!installer.allowed) return problem(Reason.PERMISSION)
         if (node == null || Capabilities.INSTALL_REQUEST !in saved.common || !nearby(node)) return problem(Reason.NETWORK)
         if (node != saved.node || app !in saved.catalog?.apps.orEmpty()) return problem(Reason.UNAVAILABLE)
-        if (saved.request != null || saved.transfer != null || busy(app.packageName)) return problem(Reason.BUSY)
+        if (saved.request != null || saved.transfer != null || installer.sessions[app.packageName]?.phase?.active == true) return problem(Reason.BUSY)
         val channel = saved.channels[app.packageName] ?: saved.inherited[app.packageName] ?: ReleaseChannel.STABLE
         val message = InstallRequest(identity.id, WearIds.newOperationId(), app.id, channel, saved.catalog?.revision.orEmpty())
         val pending = PendingRequest(message, app.packageName, now + 15 * 60_000)
-        save(saved.copy(request = pending, notices = saved.notices - app.packageName))
-        schedule(pending.expires)
+        if (!save(saved.copy(request = pending, notices = saved.notices - app.packageName), durable = true))
+            return problem(Reason.SPACE)
+        transfers.schedule()
         send(node, message)
     }
 
-    private fun busy(name: String) = installer.sessions[name]?.phase?.active == true
-
-    private fun accept(node: String, offer: Offer) {
-        val id = offer.operationId
-        if (saved.transfer?.offer?.operationId == id || id in saved.receipts ||
-            installer.sessions.values.any { it.offer.operationId == id }) return
-        val pending = saved.request
-        if (saved.receipts.size >= 256 && saved.receipts.values.none { it.expires <= now }) {
-            send(node, Status(identity.id, id, WirePhase.DECLINE, Reason.BUSY))
-            return
-        }
-        val name = offer.packageName
-        if (pending?.message?.operationId == id && (!offer.manual || pending.packageName != name ||
-                pending.message.channel != offer.channel || pending.message.catalogRevision != offer.catalogRevision)) return
-        if (name !in installable) return finish(offer, WirePhase.DECLINE, Reason.PACKAGE)
-        val battery = checkNotNull(context.getSystemService(BatteryManager::class.java))
-        val policy = OfferPolicy(now, installer.allowed, saved.automatic, directory.usableSpace,
-            battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY), battery.isCharging,
-            installer.installed(name)?.versionCode, saved.channels[name])
-        val reason = when {
-            saved.transfer != null || busy(name) || pending != null && pending.message.operationId != id -> Reason.BUSY
-            pending != null && pending.expires <= now -> Reason.EXPIRED
-            else -> policy.decline(offer)
-        }
-        if (reason != null) {
-            finish(offer, WirePhase.DECLINE, reason)
-            return
-        }
-        val accepted = Status(identity.id, id, WirePhase.ACCEPT)
-        save(saved.copy(transfer = Transfer(offer, accepted), request = null,
-            inherited = saved.inherited + (name to offer.channel)))
-        dismiss(name)
-        delivery.offer = offer
-        schedule(offer.expiresAtEpochMs)
-        send(node, accepted)
-    }
-
-    private fun update(offer: Offer, phase: WirePhase, progress: Float = 0f) {
-        val current = saved.transfer ?: return
-        if (offer != current.offer || phase == WirePhase.RECEIVING &&
-            current.status.phase !in listOf(WirePhase.ACCEPT, WirePhase.RECEIVING)) return
-        val status = Status(identity.id, offer.operationId, phase, progress = progress)
-        val next = current.copy(status = status)
-        if (phase != WirePhase.RECEIVING) save(saved.copy(transfer = next))
-        else state.value = state.value.copy(transfer = next)
-        send(checkNotNull(saved.node), status)
-    }
-
-    suspend fun channel(node: String, path: String, open: () -> InputStream, close: () -> Unit) {
-        val offer = if (nearby(node)) delivery.claim(node, path, now) else null
-        if (offer == null) {
+    suspend fun channel(node: String, path: String, receive: (File) -> Unit, close: () -> Unit, key: Any? = null) {
+        if (!nearby(node)) {
             runCatching(close)
             return
         }
-        val file = File(directory, "${offer.operationId}-part.apk")
-        receiving = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                update(offer, WirePhase.RECEIVING)
-                receiveApk(file, offer.sizeBytes, open, close) { progress ->
-                    scope.launch { update(offer, WirePhase.RECEIVING, progress) }
-                }
-                verifyAndInstall(offer, file)
-            } catch (error: Exception) {
-                if (isActive && saved.transfer?.offer == offer)
-                    finish(offer, WirePhase.FAILED, (error as? Rejected)?.reason ?: Reason.NETWORK)
-            } finally {
-                file.delete()
-            }
-        }
+        transfers.checkTime()
+        transfers.open(node, path, key, receive, close)
     }
 
-    private fun cached(offer: Offer) = File(directory, "verified-${offer.packageName}-${offer.sha256.lowercase()}.apk")
+    fun inputClosed(node: String, path: String, normal: Boolean, key: Any? = null) =
+        transfers.inputClosed(node, path, normal, key)
 
-    private suspend fun verifyAndInstall(offer: Offer, file: File) {
-        try {
-            update(offer, WirePhase.VERIFYING)
-            val apk = withContext(Dispatchers.IO) {
-                VerifiedApk.verify(context, file, offer, trust)
-            }
-            if (saved.transfer?.offer != offer) return
-            val verified = if (file == cached(offer)) apk else apk.keep(cached(offer))
-            directory.listFiles().orEmpty().filter {
-                it.name.startsWith("verified-${offer.packageName}-") && it != verified.file
-            }.forEach { it.delete() }
-            if (!offer.manual && !saved.automatic) throw Rejected(Reason.AUTO_UPDATE_OFF)
-            installer.install(verified, checkNotNull(saved.node))
-        } catch (error: Exception) {
-            if (currentCoroutineContext().isActive && saved.transfer?.offer == offer)
-                finish(offer, WirePhase.FAILED, (error as? Rejected)?.reason ?: Reason.PACKAGE)
-        }
-    }
+    suspend fun runInstall(id: String) = transfers.runInstall(id)
 
-    private fun finish(offer: Offer, phase: WirePhase, reason: Reason? = null) {
+    fun finish(offer: Offer, phase: WirePhase, reason: Reason? = null, replaceRequest: Boolean = false) {
         val node = saved.node ?: return
         val status = Status(identity.id, offer.operationId, phase, reason)
+        if (saved.transfer?.offer == offer) transfers.removeCopy(offer)
         val show = offer.packageName in installable && (offer.manual || phase != WirePhase.DECLINE)
         val notices = if (show) saved.notices + (offer.packageName to reason) else saved.notices
-        remember(node, status, offer.expiresAtEpochMs, notices)
+        remember(node, status, offer.expiresAtEpochMs, notices, replaceRequest)
         send(node, status)
     }
 
-    private fun remember(node: String, status: Status, expires: Long, notices: Map<String, Reason?>) {
+    private fun remember(node: String, status: Status, expires: Long, notices: Map<String, Reason?>,
+        replaceRequest: Boolean = false) {
         val id = status.operationId
-        val request = saved.request?.takeUnless { it.message.operationId == id }
+        val request = saved.request?.takeUnless { replaceRequest || it.message.operationId == id }
         val transfer = saved.transfer?.takeUnless { it.offer.operationId == id }
-        if (request == null && transfer == null) timeout?.cancel()
-        if (delivery.offer?.operationId == id) delivery.offer = null
+        if (transfer == null && request == null) transfers.end(saved.transfer?.offer)
         val receipt = Receipt(node, status, maxOf(expires, now + CONFIRM_WINDOW))
         save(saved.copy(transfer = transfer, request = request, notices = notices,
             receipts = saved.receipts.filterValues { it.expires > now } + (id to receipt)))
     }
 
-    private fun installedEvent(session: InstallSession) {
+    fun installedEvent(session: InstallSession) {
         val offer = session.offer
         if (offer.watchInstallId != identity.id) return
         val status = session.status()
@@ -421,12 +336,12 @@ internal class WatchStore(
             save(saved.copy(news = saved.news + (offer.packageName to offer.copy(versionName = session.version))))
         }
         if (session.phase == Phase.WRITING) {
-            timeout?.cancel()
-            update(offer, WirePhase.INSTALLING)
+            if (!transfers.update(offer, WirePhase.INSTALLING)) throw Rejected(Reason.SPACE)
             return
         }
         val old = saved.receipts[status.operationId]?.status
-        if (status != old) {
+        if (!session.phase.active) transfers.removeCopy(offer)
+        if (status != old || saved.transfer?.offer == offer) {
             val announced = saved.transfer?.status == status
             val notices = when {
                 session.phase.active || session.phase == Phase.INSTALLED -> saved.notices - offer.packageName
@@ -452,11 +367,11 @@ internal class WatchStore(
         if (from == null) send(node, Cancel(identity.id, id))
         when {
             session != null -> {
-                if (session.phase == Phase.WRITING) receiving?.cancel()
+                if (session.phase == Phase.WRITING) transfers.stop()
                 installer.cancel(id)
             }
             transfer != null -> {
-                receiving?.cancel()
+                transfers.stop()
                 finish(transfer, WirePhase.CANCELLED)
             }
             request != null -> {

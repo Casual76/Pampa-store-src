@@ -14,8 +14,6 @@ import com.pampa.store.wear.protocol.WatchTrust
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipFile
@@ -104,11 +102,6 @@ internal class VerifiedApk private constructor(
     val lineage: Set<String>,
     val version: String,
 ) {
-    fun keep(target: File): VerifiedApk {
-        Files.move(file.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        return VerifiedApk(target, offer, signers, lineage, version)
-    }
-
     companion object {
         fun verify(context: Context, file: File, offer: Offer, trust: WatchTrust): VerifiedApk {
             if (offer.sizeBytes !in 1..MAX_APK_BYTES || file.length() != offer.sizeBytes) throw Rejected(Reason.SIZE)
