@@ -10,24 +10,28 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import androidx.core.content.IntentCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-internal open class WearApplication : Application() {
-    // Comandi dell'interfaccia, scritture e callback passano tutti dalla stessa coda.
+internal class WearApplication : Application() {
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    val installer by lazy { WearPackageInstaller(this, ::onEvent) }
+    val installer by lazy { WearPackageInstaller(this, watchTrust) {} }
 
-    open fun onEvent(event: InstallEvent) = Unit
+    override fun onCreate() {
+        super.onCreate()
+        enqueue { installer.reconcile() }
+    }
 
-    fun enqueue(done: () -> Unit = {}, work: () -> Unit) {
+    fun enqueue(done: () -> Unit = {}, work: suspend () -> Unit) {
         io.launch {
             try {
                 work()
             } catch (error: Exception) {
-                onEvent(InstallEvent("errore", message = error.toString()))
+                android.util.Log.w("PampaStore", error.javaClass.name)
             } finally {
                 done()
             }
@@ -68,11 +72,11 @@ internal class InstallConfirmationActivity : Activity() {
         super.onCreate(savedInstanceState)
         val app = application as WearApplication
         val id = intent.getIntExtra(ID, -1)
-        val confirmation = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-        if (savedInstanceState == null && confirmation != null) {
+        val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
+        if (savedInstanceState == null) {
             try {
+                check(confirmation?.validConfirmation(this) == true)
                 startActivity(confirmation)
-                app.enqueue { app.installer.confirmationStep(id, "apertura conferma") }
             } catch (error: RuntimeException) {
                 app.enqueue { app.installer.confirmationFailed(id, error) }
             }
@@ -82,6 +86,7 @@ internal class InstallConfirmationActivity : Activity() {
 
     companion object {
         private const val ID = "sessionId"
+        private var lastOpen: Long = -1000
 
         private fun intent(context: Context, id: Int) =
             Intent(context, InstallConfirmationActivity::class.java).putExtra(ID, id)
@@ -97,6 +102,9 @@ internal class InstallConfirmationActivity : Activity() {
 
         @Suppress("DEPRECATION")
         fun open(activity: Activity, id: Int) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastOpen < 1000) return
+            lastOpen = now
             val app = activity.application as WearApplication
             try {
                 val token = checkNotNull(find(activity, id)) { "Conferma non più disponibile" }

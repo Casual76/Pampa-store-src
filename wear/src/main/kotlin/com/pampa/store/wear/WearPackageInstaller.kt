@@ -6,230 +6,275 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageInstaller.SessionParams
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.AtomicFile
+import androidx.core.content.IntentCompat
 import androidx.core.util.writeText
+import com.pampa.store.wear.protocol.InventoryEntry
+import com.pampa.store.wear.protocol.Offer
+import com.pampa.store.wear.protocol.Reason
+import com.pampa.store.wear.protocol.WatchTrust
+import com.pampa.store.wear.protocol.WearCodec
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
-internal data class WearApk(val name: String, val packageName: String, val versionCode: Long, val signerSha256: String)
+internal enum class InstallKind { FIRST, ADOPTION, UPDATE }
 
 @Serializable
 internal data class InstallSession(
     val sessionId: Int,
-    val apk: WearApk,
-    val flags: InstallFlags,
+    val node: String,
+    val offer: Offer,
+    val version: String,
+    val kind: InstallKind,
     val bootCount: Int,
+    val bootEpoch: Long,
     val phase: Phase,
-    val bootEpoch: Long? = null,
+    val expires: Long,
+    val lastSilent: Long,
+    val reason: Reason? = null,
+    val schema: Int = 1,
 )
 
-internal data class Installed(
-    val versionCode: Long,
-    val signerSha256: String?,
-    val initiatingPackageName: String?,
-    val installingPackageName: String?,
-    val updateOwnerPackageName: String?,
-    val packageSource: Int?,
-    val sourceError: String?,
-)
+internal const val CONFIRM_ACTION = "android.content.pm.action.CONFIRM_INSTALL"
+internal const val CONFIRM_WINDOW = 24 * 60 * 60 * 1000L
+internal val diskJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-internal data class InstallEvent(
-    val step: String,
-    val session: InstallSession? = null,
-    val status: Int? = null,
-    val message: String? = null,
-    val installed: Installed? = null,
-    val file: String? = session?.apk?.name,
-    val sessionId: Int? = session?.sessionId,
-    val sessionInfo: PackageInstaller.SessionInfo? = null,
-    val sessionInfoError: String? = null,
-    val extras: Bundle? = null,
-)
+internal fun Intent.validConfirmation(context: Context): Boolean =
+    action == CONFIRM_ACTION && component?.packageName != context.packageName &&
+        `package` != context.packageName && selector == null
 
-
-/** Un solo scrittore, sulla coda IO dell'app. Il chiamante verifica l'APK prima di consegnarlo qui. */
-internal class WearPackageInstaller(private val context: Context, private val report: (InstallEvent) -> Unit) {
+/** Chiamato sulla coda seriale del processo. Solo la copia dei byte lascia la coda. */
+internal class WearPackageInstaller(
+    private val context: Context,
+    private val trust: WatchTrust,
+    private val report: (InstallSession) -> Unit,
+) {
     private val pm = context.packageManager
     private val manager = pm.packageInstaller
-    private val registry = AtomicFile(File(context.noBackupFilesDir, "install-session.json"))
-    val bootCount get() = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
-    val bootEpoch get() = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+    private val directory = context.noBackupFilesDir
+    private val bootCount get() = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    private val bootEpoch get() = System.currentTimeMillis() - SystemClock.elapsedRealtime()
     val allowed get() = pm.canRequestPackageInstalls()
+    private val records = mutableMapOf<String, InstallSession>()
+    val sessions: Map<String, InstallSession> get() = records
+    private val writing = mutableSetOf<Int>()
 
-    private fun saved(): InstallSession? =
-        if (registry.baseFile.exists()) Json.decodeFromString<InstallSession>(registry.readFully().decodeToString()) else null
-
-    private fun record(event: InstallEvent) {
-        val session = checkNotNull(event.session)
-        registry.writeText(Json.encodeToString(session))
-        if (!session.phase.active) InstallConfirmationActivity.find(context, session.sessionId)?.cancel()
-        report(event)
+    init {
+        directory.listFiles().orEmpty().filter { it.name.startsWith("session-") && it.extension == "json" }
+            .forEach { file ->
+                val saved = runCatching {
+                    val text = AtomicFile(file).readFully().decodeToString()
+                    diskJson.decodeFromString<InstallSession>(text)
+                }.getOrNull()
+                if (saved != null && saved.schema == 1 && WearCodec.encode(saved.offer) != null &&
+                    file == registry(saved.offer.packageName).baseFile && trust.catalogPackageName(saved.offer.packageName) != null
+                ) records[saved.offer.packageName] = saved
+            }
     }
 
-    fun installed(name: String): Installed? {
+    private fun registry(name: String) = AtomicFile(File(directory, "session-$name.json"))
+
+    private fun record(session: InstallSession) {
+        val name = session.offer.packageName
+        registry(name).writeText(diskJson.encodeToString(session))
+        records[name] = session
+        if (!session.phase.active) InstallConfirmationActivity.find(context, session.sessionId)?.cancel()
+        report(session)
+    }
+
+    fun installed(name: String): InventoryEntry? {
         val info = try {
             pm.getPackageInfo(name, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
         } catch (_: PackageManager.NameNotFoundException) {
             return null
         }
-        // Un errore di provenienza non rende assente un pacchetto altrimenti visibile.
-        val source = runCatching { pm.getInstallSourceInfo(name) }
-        return Installed(
-            info.longVersionCode,
-            info.signingInfo?.apkContentsSigners?.singleOrNull()?.sha256(),
-            source.getOrNull()?.initiatingPackageName,
-            source.getOrNull()?.installingPackageName,
-            if (Build.VERSION.SDK_INT >= 34) source.getOrNull()?.updateOwnerPackageName else null,
-            source.getOrNull()?.packageSource,
-            source.exceptionOrNull()?.toString(),
-        )
+        val source = runCatching { pm.getInstallSourceInfo(name) }.getOrNull()
+        return InventoryEntry(name, info.longVersionCode,
+            info.versionName?.take(128)?.takeIf(String::isNotBlank) ?: info.longVersionCode.toString(),
+            info.signingInfo?.apkContentsSigners.orEmpty().map { it.sha256() },
+            source?.installingPackageName, if (Build.VERSION.SDK_INT >= 34) source?.updateOwnerPackageName else null)
     }
 
-    fun install(file: File, apk: WearApk) {
-        require(apk.packageName != context.packageName) { "Autoaggiornamento escluso" }
-        check(allowed) { "Origine non autorizzata" }
-        check(saved()?.phase?.active != true) { "Sessione già attiva" }
-        val previous = installed(apk.packageName)
-        if (previous != null) {
-            require(previous.signerSha256 == apk.signerSha256) { "Firma installata diversa" }
-            require(previous.versionCode < apk.versionCode) { "Versione uguale o più recente già installata" }
+    private fun checkTarget(apk: VerifiedApk): InstallKind {
+        if (!allowed) throw Rejected(Reason.PERMISSION)
+        val offer = apk.offer
+        if (System.currentTimeMillis() >= offer.expiresAtEpochMs) throw Rejected(Reason.EXPIRED)
+        val name = offer.packageName
+        if (!trust.matches(name, apk.signers)) throw Rejected(Reason.SIGNERS)
+        val previous = installed(name) ?: return if (offer.manual) InstallKind.FIRST else throw Rejected(Reason.POLICY)
+        if (previous.versionCode > offer.versionCode) throw Rejected(Reason.DOWNGRADE)
+        if (previous.versionCode == offer.versionCode) throw Rejected(Reason.ALREADY_INSTALLED)
+        if (previous.signers.toSet() != apk.signers.toSet()) {
+            val old = previous.signers.singleOrNull()
+            if (old == null || apk.signers.size != 1 || old !in apk.lineage ||
+                !pm.hasSigningCertificate(name, old.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
+                    PackageManager.CERT_INPUT_SHA256)
+            ) throw Rejected(Reason.SIGNERS)
         }
-        val flags = InstallRules.flags(Build.VERSION.SDK_INT, update = previous != null)
+        return if (name == context.packageName || (previous.updateOwner ?: previous.installer) == context.packageName)
+            InstallKind.UPDATE else InstallKind.ADOPTION
+    }
+
+    suspend fun install(apk: VerifiedApk, node: String) {
+        val offer = apk.offer
+        val name = offer.packageName
+        val saved = records[name]
+        if (saved?.phase?.active == true) throw Rejected(Reason.BUSY)
+        val kind = checkTarget(apk)
+        val now = System.currentTimeMillis()
+        val lastSilent = saved?.lastSilent ?: 0L
+        val silent = kind == InstallKind.UPDATE && now - lastSilent >= 60_000
+        val flags = InstallRules.flags(Build.VERSION.SDK_INT, kind != InstallKind.FIRST)
         val params = SessionParams(SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(apk.packageName)
+            setAppPackageName(name)
             setPackageSource(PackageInstaller.PACKAGE_SOURCE_STORE)
-            setSize(file.length())
+            setSize(offer.sizeBytes)
             if (Build.VERSION.SDK_INT >= 34 && flags.requestOwnership) setRequestUpdateOwnership(true)
-            if (flags.noUserAction) setRequireUserAction(SessionParams.USER_ACTION_NOT_REQUIRED)
+            if (silent && flags.noUserAction) setRequireUserAction(SessionParams.USER_ACTION_NOT_REQUIRED)
+            else if (kind != InstallKind.FIRST) setRequireUserAction(SessionParams.USER_ACTION_REQUIRED)
         }
         val id = manager.createSession(params)
-        val session = InstallSession(id, apk, flags, bootCount, Phase.WRITING, bootEpoch)
+        val session = InstallSession(id, node, offer, apk.version, kind, bootCount, bootEpoch, Phase.WRITING,
+            now + CONFIRM_WINDOW, if (silent) now else lastSilent)
+        writing.add(id)
         try {
-            val info = runCatching { checkNotNull(manager.getSessionInfo(id)) { "SessionInfo assente" } }
-            record(InstallEvent(
-                "creazione", session, installed = previous, sessionInfo = info.getOrNull(),
-                sessionInfoError = info.exceptionOrNull()?.toString(),
-            ))
+            record(session)
             manager.openSession(id).use { opened ->
-                file.inputStream().use { input ->
-                    opened.openWrite("base.apk", 0, file.length()).use { output ->
-                        input.copyTo(output)
-                        opened.fsync(output)
+                withContext(Dispatchers.IO) {
+                    apk.file.inputStream().use { input ->
+                        opened.openWrite("base.apk", 0, offer.sizeBytes).use { output ->
+                            writeChecked(input, output, offer) { isActive }
+                            opened.fsync(output)
+                        }
                     }
                 }
-                report(InstallEvent("fsync", session))
-                opened.commit(InstallResultReceiver.callback(context, id).intentSender)
+                if (records[name] != session) return
+                if (checkTarget(apk) != kind) throw Rejected(Reason.POLICY)
+                commit(opened, session)
             }
         } catch (error: Exception) {
-            fail(session, error)
-            return
+            if (records[name]?.sessionId != id) {
+                abandon(id)
+                throw error
+            }
+            if (records[name]?.phase?.active == true) fail(session, (error as? Rejected)?.reason ?: Reason.INSTALLER)
+        } finally {
+            writing.remove(id)
         }
-        record(InstallEvent("commit", session.copy(phase = Phase.COMMITTED)))
+    }
+
+    private fun commit(opened: PackageInstaller.Session, session: InstallSession) {
+        // L'aggiornamento dello Store può chiudere il processo dentro commit.
+        record(session.copy(phase = Phase.COMMITTED, bootCount = bootCount, bootEpoch = bootEpoch))
+        opened.commit(InstallResultReceiver.callback(context, session.sessionId).intentSender)
+    }
+
+    private fun observed(session: InstallSession): Phase? {
+        val actual = installed(session.offer.packageName) ?: return null
+        return when {
+            actual.versionCode < session.offer.versionCode -> null
+            !trust.matches(actual.packageName, actual.signers) -> Phase.FAILED
+            actual.versionCode == session.offer.versionCode -> Phase.INSTALLED
+            else -> Phase.SUPERSEDED
+        }
     }
 
     fun onResult(id: Int, result: Intent) {
+        val session = records.values.singleOrNull { it.sessionId == id } ?: return
         val status = result.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        val message = result.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-        // getExtras restituisce una copia. L'intent di conferma non finisce nel rapporto.
-        val extras = result.extras?.apply { remove(Intent.EXTRA_INTENT) }
-        val session = saved()
-        if (session == null || session.sessionId != id) {
-            report(InstallEvent("esito di altra sessione", status = status, message = message, sessionId = id, extras = extras))
-            return
-        }
-        val confirmation = result.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-        val outcome = InstallRules.outcome(status, confirmation != null)
-        // Il ritorno in primo piano può osservare la rimozione della sessione prima del broadcast.
-        if (!session.phase.active && !(session.phase == Phase.INTERRUPTED && !outcome.active)) {
-            report(InstallEvent("esito tardivo", session, status, message, installed(session.apk.packageName), extras = extras))
-            return
-        }
-        if (outcome == Phase.CONFIRM) {
-            try {
-                InstallConfirmationActivity.save(context, id, checkNotNull(confirmation))
-            } catch (error: Exception) {
-                fail(session, error, status, extras)
-                return
+        val confirmation = IntentCompat.getParcelableExtra(result, Intent.EXTRA_INTENT, Intent::class.java)
+        val phase = InstallRules.outcome(status, confirmation?.validConfirmation(context) == true)
+        if (!session.phase.active && !(session.phase == Phase.INTERRUPTED && !phase.active)) return
+        when (phase) {
+            Phase.CONFIRM -> {
+                if (session.phase == Phase.CONFIRM) return
+                if (System.currentTimeMillis() >= session.expires) return fail(session, Reason.EXPIRED)
+                try {
+                    InstallConfirmationActivity.save(context, id, checkNotNull(confirmation))
+                    record(session.copy(phase = Phase.CONFIRM))
+                } catch (_: Exception) {
+                    fail(session)
+                }
             }
-        } else if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            fail(session, IllegalStateException("Conferma senza intent di sistema"), status, extras)
-            return
+            Phase.INSTALLED -> if (observed(session) == Phase.INSTALLED) record(session.copy(phase = phase))
+                else fail(session)
+            Phase.ABORTED -> record(session.copy(phase = phase, reason = Reason.USER_DECLINED))
+            else -> fail(session, when (status) {
+                PackageInstaller.STATUS_FAILURE_STORAGE -> Reason.SPACE
+                PackageInstaller.STATUS_FAILURE_BLOCKED -> Reason.POLICY
+                else -> Reason.INSTALLER
+            })
         }
-        val actual = installed(session.apk.packageName)
-        val verified = outcome != Phase.INSTALLED ||
-            (actual?.versionCode == session.apk.versionCode && actual.signerSha256 == session.apk.signerSha256)
-        val phase = if (verified) outcome else Phase.FAILED
-        val detail = if (verified) message else "Versione o firma installata diversa da quella attesa"
-        record(InstallEvent("esito", session.copy(phase = phase), status, detail, actual, extras = extras))
     }
 
-    fun confirmationStep(id: Int, step: String) {
-        val session = saved()?.takeIf { it.sessionId == id && it.phase == Phase.CONFIRM } ?: return
-        report(InstallEvent(step, session))
+    private fun abandon(id: Int) = runCatching { manager.abandonSession(id) }.isSuccess
+
+    fun cancel(operationId: String) {
+        val session = records.values.find { it.offer.operationId == operationId && it.phase.active } ?: return
+        val abandoned = abandon(session.sessionId)
+        if (!abandoned) {
+            reconcile()
+            return
+        }
+        record(session.copy(phase = observed(session) ?: Phase.ABORTED))
+    }
+
+    fun reconcile() {
+        val system = manager.mySessions.associateBy { it.sessionId }
+        val known = records.values.filter { it.phase.active }.associateBy { it.sessionId }
+        for (orphan in system.keys - known.keys) {
+            abandon(orphan)
+            InstallConfirmationActivity.find(context, orphan)?.cancel()
+        }
+        for ((id, session) in known) {
+            if (id in writing) continue
+            val info = system[id]?.takeIf { it.appPackageName == session.offer.packageName }
+            val token = InstallConfirmationActivity.find(context, id)
+            val rebooted = InstallRules.rebooted(session.bootCount, bootCount, session.bootEpoch, bootEpoch)
+            val expired = System.currentTimeMillis() >= session.expires
+            val phase = observed(session) ?: if (expired) Phase.FAILED else InstallRules.restore(
+                session.phase, session.offer.versionCode, null, info?.let { it.isSealed || it.isCommitted },
+                token != null, rebooted,
+            )
+            if (phase != session.phase) {
+                if (!phase.active && info != null && phase != Phase.INSTALLED) abandon(id)
+                record(session.copy(phase = phase, reason = when (phase) {
+                    Phase.FAILED -> if (expired) Reason.EXPIRED else Reason.SIGNERS
+                    Phase.SUPERSEDED -> Reason.DOWNGRADE
+                    Phase.INTERRUPTED -> Reason.INSTALLER
+                    else -> null
+                }))
+            }
+        }
+    }
+
+    fun resume(id: Int) {
+        reconcile()
+        val session = records.values.find { it.sessionId == id && it.phase == Phase.RESUMABLE } ?: return
+        if (!allowed) return fail(session, Reason.PERMISSION)
+        try {
+            manager.openSession(id).use { commit(it, session) }
+        } catch (_: Exception) {
+            fail(session)
+        }
     }
 
     fun confirmationFailed(id: Int, error: Exception) {
-        val session = saved()?.takeIf { it.sessionId == id && it.phase == Phase.CONFIRM } ?: return
-        fail(session, error)
+        val session = records.values.find { it.sessionId == id && it.phase == Phase.CONFIRM } ?: return
+        android.util.Log.w("PampaStore", "Conferma $id: ${error.javaClass.name}")
+        fail(session)
     }
 
-    fun cancel(id: Int) {
-        val session = saved()?.takeIf { it.sessionId == id && it.phase.active } ?: return
-        manager.abandonSession(id)
-        record(InstallEvent("annullamento", session.copy(phase = Phase.ABORTED), installed = installed(session.apk.packageName)))
-    }
-
-    fun reconcile(): InstallSession? {
-        val session = saved() ?: return null
-        if (!session.phase.active) return session
-        val id = session.sessionId
-        val info = manager.getSessionInfo(id)?.takeIf {
-            it.installerPackageName == context.packageName && it.appPackageName == session.apk.packageName
-        }
-        val actual = installed(session.apk.packageName)
-        val token = InstallConfirmationActivity.find(context, id)
-        val rebooted = InstallRules.rebooted(session.bootCount, bootCount, session.bootEpoch, bootEpoch)
-        val sealed = info?.let { it.isSealed || it.isCommitted }
-        val phase = if (actual != null && actual.signerSha256 != session.apk.signerSha256) {
-            Phase.FAILED
-        } else {
-            InstallRules.restore(session.phase, session.apk.versionCode, actual?.versionCode, sealed, token != null, rebooted)
-        }
-        val restored = session.copy(phase = phase)
-        val detail = buildString {
-            append("sigillata=$sealed, conferma=${token != null}, riavvio=$rebooted")
-            if (info != null && !phase.active && phase != Phase.INSTALLED) {
-                runCatching { manager.abandonSession(id) }.onFailure { append(", abbandono fallito: $it") }
-            }
-        }
-        record(InstallEvent("riconciliazione", restored, message = detail, installed = actual))
-        return restored
-    }
-
-    /** Android consente un nuovo commit sulla stessa sessione non finalizzata dopo un riavvio. */
-    fun resume(id: Int) {
-        val session = reconcile()?.takeIf { it.sessionId == id && it.phase == Phase.RESUMABLE } ?: return
-        check(allowed) { "Origine non autorizzata" }
-        try {
-            manager.openSession(id).use { it.commit(InstallResultReceiver.callback(context, id).intentSender) }
-        } catch (error: Exception) {
-            fail(session, error)
-            return
-        }
-        record(InstallEvent("ripresa", session.copy(phase = Phase.COMMITTED, bootCount = bootCount, bootEpoch = bootEpoch)))
-    }
-
-    private fun fail(session: InstallSession, error: Exception, status: Int? = null, extras: Bundle? = null) {
-        val abandon = runCatching { manager.abandonSession(session.sessionId) }
-        val message = listOfNotNull(error, abandon.exceptionOrNull()).joinToString()
-        record(InstallEvent(
-            "errore", session.copy(phase = Phase.FAILED), status, message, installed(session.apk.packageName), extras = extras,
-        ))
+    private fun fail(session: InstallSession, reason: Reason = Reason.INSTALLER) {
+        abandon(session.sessionId)
+        record(session.copy(phase = Phase.FAILED, reason = reason))
     }
 }

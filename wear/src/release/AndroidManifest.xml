@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="dev.antigravity.classevivaexpressive" />
+        <package android:name="dev.pampa.fluidify" />
+        <package android:name="dev.pampa.fluidweather" />
+        <package android:name="dev.pampa.pampai" />
+    </queries>
+</manifest>
