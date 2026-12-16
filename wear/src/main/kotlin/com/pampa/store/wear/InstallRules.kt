@@ -14,8 +14,8 @@ internal enum class Phase(val active: Boolean = false) {
 internal object InstallRules {
     // Alcuni dispositivi non espongono BOOT_COUNT. Tolleriamo piccoli riallineamenti dell'orologio.
     fun rebooted(previous: Int, current: Int, previousEpoch: Long?, currentEpoch: Long): Boolean =
-        (previous >= 0 && current >= 0 && previous != current) ||
-            (previousEpoch != null && kotlin.math.abs(currentEpoch - previousEpoch) > 60_000L)
+        if (previous >= 0 && current >= 0) previous != current
+        else previousEpoch != null && kotlin.math.abs(currentEpoch - previousEpoch) > 60_000L
 
     fun flags(sdk: Int, update: Boolean) = InstallFlags(
         requestOwnership = sdk >= 34 && !update,

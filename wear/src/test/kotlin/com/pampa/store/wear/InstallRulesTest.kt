@@ -51,7 +51,7 @@ class InstallRulesTest {
         for (sign in listOf(-1, 1)) {
             assertFalse(InstallRules.rebooted(-1, -1, epoch, epoch + sign * 60_000))
             assertTrue(InstallRules.rebooted(-1, -1, epoch, epoch + sign * 60_001))
-            assertTrue(InstallRules.rebooted(1, 1, epoch, epoch + sign * 60_001))
+            assertFalse(InstallRules.rebooted(1, 1, epoch, epoch + sign * 60_001))
         }
     }
 

@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageInstaller.SessionParams
 import android.content.pm.PackageManager
-import android.content.pm.Signature
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -13,7 +12,6 @@ import android.provider.Settings
 import android.util.AtomicFile
 import androidx.core.util.writeText
 import java.io.File
-import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -54,8 +52,6 @@ internal data class InstallEvent(
     val extras: Bundle? = null,
 )
 
-internal fun Signature.sha256(): String =
-    MessageDigest.getInstance("SHA-256").digest(toByteArray()).joinToString("") { "%02x".format(it) }
 
 /** Un solo scrittore, sulla coda IO dell'app. Il chiamante verifica l'APK prima di consegnarlo qui. */
 internal class WearPackageInstaller(private val context: Context, private val report: (InstallEvent) -> Unit) {

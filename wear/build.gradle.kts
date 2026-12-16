@@ -82,6 +82,7 @@ android {
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 dependencies {
+    implementation(project(":wear-protocol"))
     implementation(project(":engine-wear")) {
         // Per FluidWearList basta Refresh del set base, anche nell'APK debug.
         exclude(group = "androidx.compose.material", module = "material-icons-extended")
