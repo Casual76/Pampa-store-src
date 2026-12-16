@@ -37,8 +37,9 @@ class WatchScreenTest {
     private fun checkScreen(rtl: Boolean) {
         val app = watchFixture()
         val hello = Hello(WearIds.newOperationId(), "2", 2, 36, listOf("arm64-v8a"), true)
-        val rows = WatchReleases(CachedCatalog(listOf(app)), WatchTrust.published).apps(hello, emptyList(), emptyMap())
-        val device = WatchDevice(WatchNode("node", "Galaxy", true, true), Connection.READY, hello, rows, emptyList())
+        val inventory = listOf(InventoryEntry(app.packageName, 1234567, "1.5", listOf(PUBLIC_SIGNER)))
+        val rows = WatchReleases(CachedCatalog(listOf(app)), WatchTrust.published).apps(hello, inventory, emptyMap())
+        val device = WatchDevice(WatchNode("node", "Galaxy", true, true), Connection.CHECKING, hello, rows, inventory)
         val op = WatchOp(hello.watchInstallId, app.id, app.packageName, WearIds.newOperationId(), Channel.STABLE,
             app.wear!!.stable!!, true, "r", Step.WAITING, Phase.AWAITING_CONFIRMATION)
         var cancelled = false
@@ -63,6 +64,7 @@ class WatchScreenTest {
             return compose.onNode(matcher).performScrollTo().assertIsDisplayed()
         }
         show(hasText("Galaxy")).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        show(hasText("1.5", substring = true))
         show(hasText(compose.activity.getString(R.string.wrist_awaiting_confirmation)))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         val label = compose.activity.getString(R.string.wrist_action,
