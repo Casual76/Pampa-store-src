@@ -29,7 +29,9 @@ try {
 - Sul polso lo Store di prova **installa o aggiorna solo** APK da una fonte locale di prova, con suffisso
   ammesso e certificato di prova già autorizzato nel codice per quel pacchetto completo. Non deve mai
   diventare installer o proprietario degli aggiornamenti di un pacchetto release. Lo stesso vale per
-  l'aggiornamento dello Store. La release QA minificata con ID di prova consente solo la consultazione.
+  l'aggiornamento dello Store. Nella release QA minificata con ID di prova l'unica eccezione alla
+  sola consultazione è la prima installazione ADB di `:wear` con nome esatto `com.pampa.store.debug`,
+  firma VM e catalogo locale di prova. Restano esclusi tutti i pacchetti release e le altre app.
 - Lo Store release accetta solo nomi e firme pubblicati. Nessun manifest può autorizzare una chiave nuova.
   Ogni app comunica allo Store l'impronta SHA-256 del certificato delle proprie build di prova.
 - La pagina di download apre l'ultima release stabile dello Store. Le beta restano escluse.
@@ -50,7 +52,9 @@ adb push fluidify-wear.apk "$dir/fluidify-wear.apk"
 adb push watch-catalog.json "$dir/watch-catalog.json"
 ```
 
-Per ripristinare il manifest incluso basta togliere la copia esterna. Il file locale non autorizza
+La release QA del telefono (`-Ppampa.qaReleaseAsDebugId=true`) legge solo la copia esterna per
+la prima installazione dello Store. Richiede Android 12 o successivo sul telefono, come in debug
+e in produzione. Per ripristinare il manifest incluso in debug basta togliere la copia esterna. Il file locale non autorizza
 download da URL né sostituisce le verifiche sui byte a destinazione.
 
 ## 2. L'APK per orologio

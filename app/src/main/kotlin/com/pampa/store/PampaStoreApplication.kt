@@ -5,13 +5,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.work.Configuration
 import com.pampa.store.account.PeoplePollWorker
 import com.pampa.store.account.StoreAccountHost
 import com.pampa.store.platform.StoreNotifyChannels
 import com.pampa.store.watch.adb.LibAdbSession
+import com.pampa.store.watch.adb.WatchAdbFailure
 import com.pampa.store.watch.adb.WatchAdbInstaller
+import com.pampa.store.watch.adb.WatchFailure
 import com.pampa.store.watch.adb.watchDiscovery
 import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.host.backup.AccountHostOwner
@@ -55,7 +58,10 @@ open class PampaStoreApplication :
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val watchInstaller by lazy {
-        WatchAdbInstaller(appScope, watchDiscovery(this, appScope), ::LibAdbSession)
+        WatchAdbInstaller(appScope, watchDiscovery(this, appScope), factory = {
+            if (Build.VERSION.SDK_INT < 31) throw WatchFailure(WatchAdbFailure.PhoneSdk)
+            LibAdbSession()
+        })
     }
     private val foregroundMutex = Mutex()
     @Volatile private var foregroundRequested = false

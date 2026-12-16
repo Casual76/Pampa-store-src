@@ -1,5 +1,6 @@
 package com.pampa.store.ui
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +48,12 @@ internal fun WatchInstallScreen(
     onCancel: () -> Unit,
     onBack: () -> Unit,
 ) {
+    if (Build.VERSION.SDK_INT < 31) {
+        FluidScreen(title = stringResource(R.string.watch_title), onBack = onBack) {
+            item { Text(stringResource(R.string.watch_phone_sdk)) }
+        }
+        return
+    }
     val step = state.step
     val list = rememberLazyListState()
     val cancel = stringResource(R.string.action_cancel)
@@ -80,6 +87,10 @@ internal fun WatchInstallScreen(
                 color = if (step == Step.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
         }
+        if (state.closeWarning) item { Text(stringResource(R.string.watch_close_warning)) }
+        state.debugDisabled?.let { disabled ->
+            item { Text(stringResource(if (disabled) R.string.watch_debug_off else R.string.watch_debug)) }
+        }
         when (step) {
             Step.Idle, Step.Cancelled, Step.Failed -> {
                 if (step != Step.Idle) item { Text(stringResource(R.string.watch_cleanup)) }
@@ -92,9 +103,9 @@ internal fun WatchInstallScreen(
             Step.Ready -> {
                 item { GuideTitle(R.string.watch_galaxy) }
                 item { Text(stringResource(R.string.watch_galaxy_steps)) }
-                item { Text(stringResource(R.string.watch_enable)) }
                 item { GuideTitle(R.string.watch_pixel) }
                 item { Text(stringResource(R.string.watch_pixel_steps)) }
+                item { Text(stringResource(R.string.watch_enable)) }
                 item { Text(stringResource(R.string.watch_warning), style = MaterialTheme.typography.titleMedium) }
                 item("pair") {
                     val ipFocus = remember { FocusRequester() }
@@ -136,11 +147,7 @@ internal fun WatchInstallScreen(
                     val focus = remember { FocusRequester() }
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         WatchField("watch-port", R.string.watch_port, port, focus,
-                            when {
-                                portError -> R.string.watch_port_error
-                                port.isEmpty() -> R.string.watch_missing_port
-                                else -> null
-                            },
+                            if (portError) R.string.watch_port_error else null,
                         ) {
                             port = it.take(6)
                             portError = false
@@ -156,18 +163,18 @@ internal fun WatchInstallScreen(
                 }
             }
             Step.Confirm -> {
-                item { Text(stringResource(R.string.watch_identity, state.model.orEmpty(), "\u2066${state.host}\u2069")) }
+                item { Text(stringResource(R.string.watch_identity, "\u2066${state.model.orEmpty()}\u2069", "\u2066${state.host}\u2069")) }
                 item { Text(stringResource(R.string.watch_permission)) }
                 item {
                     FluidListGroup(glass = true) {
                         FluidToggleRow(
                             title = stringResource(R.string.watch_disable),
+                            subtitle = stringResource(R.string.watch_consent),
                             checked = consent, onCheckedChange = { consent = it },
                             modifier = Modifier.testTag("watch-consent"),
                         )
                     }
                 }
-                item { Text(stringResource(R.string.watch_consent)) }
                 item {
                     FluidButton(stringResource(R.string.watch_install), { onConfirm(consent) },
                         Modifier.testTag("watch-confirm"), fillWidth = true)
@@ -233,7 +240,8 @@ private fun AdbState.statusText() = when (error) {
     WatchAdbFailure.Identity -> R.string.watch_mismatch
     WatchAdbFailure.AppOps -> R.string.watch_appops
     WatchAdbFailure.Launch -> R.string.watch_launch
-    WatchAdbFailure.Debug -> R.string.watch_debug
+    WatchAdbFailure.InputTimeout -> R.string.watch_input_timeout
+    WatchAdbFailure.PhoneSdk -> R.string.watch_phone_sdk
     null -> when (step) {
         Step.Idle -> R.string.watch_intro
         Step.Preparing -> R.string.watch_preparing

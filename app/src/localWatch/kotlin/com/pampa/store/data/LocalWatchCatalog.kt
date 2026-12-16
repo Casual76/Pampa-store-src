@@ -11,7 +11,9 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.serialization.json.Json
 
-/** Solo debug, su un thread di I/O. Il manifest locale può scegliere una build, mai aggiungere fiducia. */
+internal const val WATCH_VM_SIGNER = "f95bf6c3858e4730f4fe9d46a0958a4c3083d568ab67bc5c649d5336277ed1fe"
+
+/** Solo debug e collaudo, su un thread di I/O. Il manifest locale può scegliere una build, mai aggiungere fiducia. */
 internal class LocalWatchCatalog private constructor(
     private val context: Context,
     private val directory: File?,
@@ -42,7 +44,7 @@ internal class LocalWatchCatalog private constructor(
         return runCatching {
             val file = dir.resolve(release.apkAsset).canonicalFile
             require(file.parentFile == dir.canonicalFile)
-            verifyApkFileMetadata(file, release.sizeBytes, release.sha256)
+            require(verifyApkFileMetadata(file, release.sizeBytes, release.sha256))
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 PackageManager.GET_SIGNING_CERTIFICATES
             } else PackageManager.GET_SIGNATURES

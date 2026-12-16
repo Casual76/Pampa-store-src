@@ -38,12 +38,8 @@ class WatchAdbRulesTest {
 
   @Test
   fun `solo il rifiuto vero del codice e' un codice sbagliato`() {
-    // Le chiavi SPAKE2 non coincidono: libadb non riesce a scambiare le informazioni dei due lati.
-    assertEquals(WatchAdbFailure.WrongCode, WatchAdbRules.pairingFailure(IOException("Could not exchange peer info.")))
-    assertEquals(
-      WatchAdbFailure.WrongCode,
-      WatchAdbRules.pairingFailure(RuntimeException(IOException("Exchanging message wasn't successful."))),
-    )
+    // Il codice errato è segnalato da pairWatch con null, mai dal testo dell'eccezione.
+    assertEquals(WatchAdbFailure.PairingFailed, WatchAdbRules.pairingFailure(IOException("Could not exchange peer info.")))
     // La libreria nativa che non si carica, il TLS che manca, un errore che non si conosce: non e' colpa del codice.
     assertEquals(WatchAdbFailure.PairingFailed, WatchAdbRules.pairingFailure(UnsatisfiedLinkError("libspake2.so")))
     assertEquals(WatchAdbFailure.PairingFailed, WatchAdbRules.pairingFailure(javax.net.ssl.SSLException("TLSv1.3 isn't supported")))
@@ -114,5 +110,17 @@ class WatchAdbRulesTest {
     first.close()
     assertNull(first.privateKey)
     second.close()
+  }
+
+  @Test
+  fun `fra annunci concorrenti conta il GUID sullo stesso host`() {
+    val watch = WatchAddress("192.168.1.40", 37145)
+    val right = WatchAdbFound(connectHost = watch.host, connectPort = 41633, serviceName = "adb-42")
+    val other = right.copy(connectPort = 41800, serviceName = "adb-41")
+    val services = listOf(other, right.copy(connectHost = "192.168.1.41", connectPort = 41900),
+        right.copy(connectPort = watch.port), right)
+    assertEquals(41633, WatchAdbRules.discoveredPort(services, watch, "adb-42"))
+    assertNull(WatchAdbRules.discoveredPort(services, watch, "adb-44"))
+    assertNull(WatchAdbRules.discoveredPort(services + right.copy(connectPort = 41999), watch, "adb-42"))
   }
 }

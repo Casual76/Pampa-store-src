@@ -37,6 +37,33 @@ class WatchInstallScreenTest {
     @Test @Config(qualifiers = "ar-ldrtl-w360dp-h800dp-mdpi")
     fun `testo doppio campi e consenso in scuro RTL`() = verify(true)
 
+    @Test @Config(sdk = [30])
+    fun `prima di Android 12 mostra il requisito e non offre la preparazione`() {
+        compose.setContent {
+            PampaTheme(StorePreferences()) {
+                FluidScreenSurface {
+                    WatchInstallScreen(AdbState(), emptyList(), {}, { _, _ -> }, {}, {}, {}, {})
+                }
+            }
+        }
+        compose.onNodeWithText("Serve un telefono con Android 12 o successivo", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Prepara").assertDoesNotExist()
+    }
+
+    @Test @Config(sdk = [31])
+    fun `Android 12 offre la preparazione`() {
+        var started = false
+        compose.setContent {
+            PampaTheme(StorePreferences()) {
+                FluidScreenSurface {
+                    WatchInstallScreen(AdbState(), emptyList(), { started = true }, { _, _ -> }, {}, {}, {}, {})
+                }
+            }
+        }
+        compose.onNodeWithText("Prepara").performClick()
+        assertTrue(started)
+    }
+
     private fun verify(rtl: Boolean) {
         val state = mutableStateOf(AdbState(Step.Ready))
         var consent: Boolean? = null
@@ -66,12 +93,13 @@ class WatchInstallScreenTest {
         show("watch-address")
         show("watch-code")
         compose.runOnIdle { state.value = AdbState(Step.Port, WatchAdbFailure.NotFound, "192.168.1.40") }
-        show("watch-port")
+        show("watch-port").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
         compose.onNodeWithTag("watch-code").assertDoesNotExist()
         compose.runOnIdle { state.value = AdbState(Step.Confirm, model = "Watch7") }
         show("watch-confirm").performClick()
         assertEquals(false, consent)
-        show("watch-consent").performClick()
+        val message = compose.activity.getString(com.pampa.store.R.string.watch_consent)
+        show("watch-consent").assert(hasContentDescription(message, substring = true)).performClick()
         show("watch-confirm").performClick()
         assertEquals(true, consent)
         compose.runOnIdle { state.value = AdbState(Step.Installing) }

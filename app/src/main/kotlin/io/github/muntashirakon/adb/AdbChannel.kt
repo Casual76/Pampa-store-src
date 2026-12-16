@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause
+// Adattatore per libadb-android 3.0.0, Muntashir Al-Islam, e AdbProtocol, © 2013 Cameron Gutman.
+// Canale sincrono a operazione singola con STLS obbligatorio. Avvisi in LICENSES/adb.
 package io.github.muntashirakon.adb
 
 import java.io.ByteArrayOutputStream

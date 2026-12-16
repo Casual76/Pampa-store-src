@@ -63,6 +63,8 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
+val qaRelease = providers.gradleProperty("pampa.qaReleaseAsDebugId").orNull == "true"
+
 android {
     namespace = "com.pampa.store"
     compileSdk = 36
@@ -104,7 +106,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            if (providers.gradleProperty("pampa.qaReleaseAsDebugId").orNull == "true") {
+            if (qaRelease) {
+                proguardFiles("watch-qa.pro")
                 applicationIdSuffix = ".debug"
                 versionNameSuffix = "-r8qa"
                 signingConfig = signingConfigs.getByName("debug")
@@ -116,6 +119,16 @@ android {
                 "proguard-rules.pro",
             )
         }
+    }
+
+    // La release pubblica non compila la fonte locale. Nella QA manca del tutto il download ADB.
+    sourceSets.getByName("debug").java.srcDir("src/localWatch/kotlin")
+    sourceSets.getByName("release").java.srcDir(if (qaRelease) "src/localWatch/kotlin" else "src/publishedWatch/kotlin")
+    sourceSets.getByName("test").java.srcDir("src/watchTest/kotlin")
+    sourceSets.getByName("androidTest").java.srcDir("src/watchTest/kotlin")
+    if (qaRelease) {
+        testBuildType = "release"
+        sourceSets.getByName("testRelease").java.srcDir("src/testQa/kotlin")
     }
 
     buildFeatures {
@@ -163,11 +176,6 @@ configurations.configureEach {
     exclude(group = "androidx.compose.material", module = "material-icons-extended")
 }
 
-// Il provider nativo è per Android, non per la JVM di Robolectric.
-configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
-    exclude(group = "org.conscrypt", module = "conscrypt-android")
-}
-
 dependencies {
     implementation(project(":wear-protocol"))
     // Solo sul telefono. SPAKE2 2.2.1 ha i segmenti ELF a 16 KiB, bcprov è comune con engine-account.
@@ -176,7 +184,6 @@ dependencies {
         exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
     }
     implementation("com.github.MuntashirAkon.spake2-java:spake2-android:2.2.1")
-    implementation("org.conscrypt:conscrypt-android:2.9.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.85.2")
     implementation(project(":engine-foundation"))
     implementation(project(":engine-ui"))
@@ -243,6 +250,7 @@ dependencies {
     testImplementation(libs.ktor.client.mock)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
+    if (qaRelease) add("testReleaseImplementation", "com.android.tools.build:apksig:${libs.versions.agp.get()}")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 
     androidTestImplementation(platform(libs.compose.bom))
@@ -252,6 +260,16 @@ dependencies {
 
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
+}
+
+if (qaRelease) {
+    // Solo la QA firmata VM richiede per questa prova anche l'APK Wear minificato.
+    val wearApk = rootProject.file("wear/build/outputs/apk/release/wear-release.apk")
+    tasks.withType<Test>().matching { it.name == "testReleaseUnitTest" }.configureEach {
+        dependsOn(":wear:assembleRelease")
+        inputs.file(wearApk)
+        systemProperty("pampa.watchTestApk", wearApk.absolutePath)
+    }
 }
 
 tasks.register("verifyReleaseSigning") {

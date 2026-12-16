@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** La ricerca vive dalla preparazione completata alla scelta della porta, anche fuori pagina. */
+/** La ricerca vive dalla preparazione completata alla verifica del dispositivo, anche fuori pagina. */
 @Suppress("DEPRECATION")
 internal fun watchDiscovery(context: Context, scope: CoroutineScope) = callbackFlow<List<WatchAdbFound>> {
     val manager = context.getSystemService(NsdManager::class.java)
@@ -40,8 +40,8 @@ internal fun watchDiscovery(context: Context, scope: CoroutineScope) = callbackF
                     if (WatchAdbRules.parseAddress(WatchAddress(host, port).toString()) == null) return
                     synchronized(services) {
                         if (services[key] !== info) return
-                        results[key] = if (pairing) WatchAdbFound(pairingHost = host, pairingPort = port)
-                            else WatchAdbFound(connectHost = host, connectPort = port)
+                        results[key] = if (pairing) WatchAdbFound(pairingHost = host, pairingPort = port, serviceName = info.serviceName)
+                            else WatchAdbFound(connectHost = host, connectPort = port, serviceName = info.serviceName)
                         trySend(results.values.toList())
                     }
                 }

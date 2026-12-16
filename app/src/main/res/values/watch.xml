@@ -1,15 +1,15 @@
 <resources>
     <string name="watch_title">First installation on your watch</string>
     <string name="watch_intro">Install Pampa Store on Wear OS 4 or later. Wireless debugging lets your phone run commands on the watch. You only need it once.</string>
-    <string name="watch_network">Connect both devices to the same trusted Wi-Fi network. Guest networks can block communication between devices.</string>
+    <string name="watch_network">Connect both devices to the same trusted Wi-Fi network. Keep Wi-Fi on your watch turned on even when Bluetooth is connected. Guest networks can block communication between devices.</string>
     <string name="watch_prepare">Prepare</string>
     <string name="watch_preparing">Preparing and checking the watch version of the Store…</string>
     <string name="watch_ready">APK verified. Set up your watch.</string>
     <string name="watch_galaxy">Galaxy Watch 7</string>
-    <string name="watch_galaxy_steps">Settings › About watch › Software information › tap Software version 5 times.</string>
-    <string name="watch_enable">Developer options › ADB debugging, Wireless debugging › Pair new device. Turn on both debugging options.</string>
+    <string name="watch_galaxy_steps">Open Settings, then About watch, then Software information. Tap Software version 5 times.</string>
+    <string name="watch_enable">On either model, open Developer options. Turn on ADB debugging and Wireless debugging. If you see “Allow wireless debugging on this network?”, check that it is your Wi-Fi network and allow it. In Wireless debugging, choose Pair new device.</string>
     <string name="watch_pixel">Pixel Watch</string>
-    <string name="watch_pixel_steps">Settings › System › About › Versions › tap Build number 7 times. Then open Developer options and turn on both debugging options as above.</string>
+    <string name="watch_pixel_steps">Open Settings, then System, About and Versions. Tap Build number 7 times.</string>
     <string name="watch_warning">Stay on “Pair new device” until pairing is confirmed. Leaving this screen cancels the code.</string>
     <string name="watch_address">Pairing IP address and port</string>
     <string name="watch_address_hint">Check that this matches the watch. If it does not appear, enter it here.</string>
@@ -28,7 +28,7 @@
     <string name="watch_identity">Model %1$s · %2$s</string>
     <string name="watch_permission">By tapping Install you allow Pampa Store to install and update apps on your watch. The Store will open on your watch when installation finishes.</string>
     <string name="watch_disable">Turn debugging off</string>
-    <string name="watch_consent">I allow the Store to turn off wireless debugging on the watch as the last step.</string>
+    <string name="watch_consent">Allow the Store to turn off wireless debugging on the watch at the end, even if an error occurs.</string>
     <string name="watch_install">Install</string>
     <string name="watch_installing">Installing the Store on your watch…</string>
     <string name="watch_checking">Checking the installed version and installer…</string>
@@ -41,10 +41,10 @@
     <string name="watch_wrong">Code rejected. Open the pairing screen again and enter the new details.</string>
     <string name="watch_timeout">Timed out. Check that the phone and watch are on the same Wi-Fi network and can communicate.</string>
     <string name="watch_unreachable">Cannot reach the watch or network. Check the address, port and Wi-Fi. Avoid guest networks.</string>
-    <string name="watch_missing_port">Paired, but no connection port was advertised.</string>
+    <string name="watch_missing_port">Paired. Enter the connection port.</string>
     <string name="watch_pair_failed">Pairing failed. Restart wireless debugging and try again.</string>
     <string name="watch_no_release">The watch Store is unavailable on this channel.</string>
-    <string name="watch_download">Store download failed. Check your connection and free space.</string>
+    <string name="watch_download">Store preparation did not finish. Check paused transfers, your connection and free space.</string>
     <string name="watch_invalid">Invalid APK for this Store. Check its version, signature and file integrity.</string>
     <string name="watch_signature">The Store on the watch has a different signature. Use the same variant on both devices.</string>
     <string name="watch_downgrade">The watch already has a newer version. Choose a channel with a compatible version.</string>
@@ -57,6 +57,10 @@
     <string name="watch_mismatch">Cannot confirm the paired watch identity. Check the address and port.</string>
     <string name="watch_appops">Store installed. Could not grant or verify permission to install apps.</string>
     <string name="watch_launch">Store installed and authorized. Open it from the apps menu on your watch.</string>
-    <string name="watch_debug">Store opened. Check your watch to see whether wireless debugging turned off.</string>
+    <string name="watch_debug">Could not confirm that wireless debugging turned off. Check your watch.</string>
     <string name="watch_another">Another watch</string>
+    <string name="watch_phone_sdk">You need a phone running Android 12 or later.</string>
+    <string name="watch_debug_off">The watch accepted the command to turn off wireless debugging.</string>
+    <string name="watch_close_warning">Could not confirm the connection closed. Installation succeeded.</string>
+    <string name="watch_input_timeout">Time to enter the details or confirm has expired. Start a new session.</string>
 </resources>

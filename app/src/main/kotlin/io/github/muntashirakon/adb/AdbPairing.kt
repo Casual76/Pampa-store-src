@@ -1,14 +1,18 @@
-// Adattato da PairingConnectionCtx, libadb-android 3.0.0 (GPL-3.0-or-later).
+// SPDX-License-Identifier: Apache-2.0
+// Adattato da PairingConnectionCtx, libadb-android 3.0.0, Muntashir Al-Islam.
+// Socket di sessione, API Android pubblica, controllo delle cornici e restituzione del GUID.
 package io.github.muntashirakon.adb
 
+import android.net.ssl.SSLSockets
+import androidx.annotation.RequiresApi
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.security.interfaces.RSAPublicKey
 import javax.net.ssl.SSLSocket
-import org.conscrypt.Conscrypt
 
 /** Usa il socket della sessione anche durante lo scambio iniziale. Il GUID arriva nel messaggio autenticato. */
+@RequiresApi(31)
 internal fun pairWatch(socket: SSLSocket, code: String, key: RSAPublicKey): String? {
     val input = DataInputStream(socket.inputStream)
     val output = DataOutputStream(socket.outputStream)
@@ -18,13 +22,11 @@ internal fun pairWatch(socket: SSLSocket, code: String, key: RSAPublicKey): Stri
         output.writeInt(bytes.size)
         output.write(bytes)
         output.flush()
-        if (input.readUnsignedByte() != 1 || input.readUnsignedByte() != type) throw IOException()
-        val size = input.readInt()
-        if (size !in 1..16384) throw IOException()
-        return ByteArray(size).also { input.readFully(it) }
+        return readPairingFrame(input, type, bytes.size)
     }
 
-    val material = Conscrypt.exportKeyingMaterial(socket, "adb-label\u0000", null, 64) ?: throw IOException()
+    if (!SSLSockets.isSupportedSocket(socket)) throw IOException()
+    val material = SSLSockets.exportKeyingMaterial(socket, "adb-label\u0000", null, 64) ?: throw IOException()
     val password = ByteArray(6 + material.size)
     for (i in 0..5) password[i] = code[i].code.toByte()
     material.copyInto(password, 6)
@@ -37,7 +39,6 @@ internal fun pairWatch(socket: SSLSocket, code: String, key: RSAPublicKey): Stri
     var release = true
     try {
         val reply = exchange(0, auth.msg)
-        if (reply.size != auth.msg.size) throw IOException()
         try {
             if (!auth.initCipher(reply)) throw IOException()
         } catch (error: IllegalStateException) {
@@ -48,11 +49,17 @@ internal fun pairWatch(socket: SSLSocket, code: String, key: RSAPublicKey): Stri
         val peer = ByteArray(8192)
         AndroidPubkey.encodeWithName(key, "PampaStore").copyInto(peer, 1)
         val message = exchange(1, auth.encrypt(peer) ?: throw IOException())
-        if (message.size != peer.size + 16) throw IOException()
         val response = auth.decrypt(message) ?: return null
         if (response.size != peer.size || response[0].toInt() != 1) throw IOException()
         return response.decodeToString(1).substringBefore('\u0000').takeIf { it.isNotBlank() } ?: throw IOException()
     } finally {
         if (release) auth.destroy()
     }
+}
+
+internal fun readPairingFrame(input: DataInputStream, type: Int, expectedSize: Int): ByteArray {
+    if (input.readUnsignedByte() != 1 || input.readUnsignedByte() != type) throw IOException()
+    val size = input.readInt()
+    if (size !in 1..16384 || size != expectedSize) throw IOException()
+    return ByteArray(size).also { input.readFully(it) }
 }

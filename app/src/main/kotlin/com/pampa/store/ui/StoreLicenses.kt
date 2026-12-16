@@ -17,6 +17,7 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
         author = "Alessio Pampaloni",
         licence = "GPL-3.0 with section 7 additional permission",
         url = "https://www.gnu.org/licenses/gpl-3.0.html",
+        sourceUrl = "https://github.com/Casual76/fluid-engine/tree/2f13ea06dbc5c6c8df4698e2e7cc7b3566fdca45",
         role = "Le fondamenta condivise delle app Pampa: design system, vetro, pagine, trasferimenti, account e notifiche.",
     ),
     FluidLicense(
@@ -24,6 +25,7 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
         author = "Alessio Pampaloni",
         licence = "GPL-3.0 section 7 additional permission",
         url = "https://github.com/Casual76/Pampa-store-src/blob/master/LICENSES/Permesso-librerie-Google.md",
+        sourceUrl = "https://github.com/Casual76/Pampa-store-src",
         role = "Permette di combinare Pampa Store e Fluid Engine (codice di Alessio Pampaloni) con Google Play services, " +
             "Google Identity, Credential Manager per Play services e Firebase Cloud Messaging. Esclude il codice di " +
             "LibrePods dentro engine-ui.",
@@ -33,6 +35,7 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
         author = "Alessio Pampaloni",
         licence = "GPL-3.0 with section 7 additional permission",
         url = "https://github.com/Casual76/Pampa-store-src/blob/master/LICENSES/Permesso-librerie-Google.md",
+        sourceUrl = "https://github.com/Casual76/fluid-engine/tree/2f13ea06dbc5c6c8df4698e2e7cc7b3566fdca45/engine-auth-google",
         role = "Accesso opzionale con Google, disponibile solo con un OAuth client ID configurato esternamente.",
     ),
     FluidLicense(
@@ -40,6 +43,7 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
         author = "Alessio Pampaloni",
         licence = "GPL-3.0 with section 7 additional permission",
         url = "https://github.com/Casual76/Pampa-store-src/blob/master/LICENSES/Permesso-librerie-Google.md",
+        sourceUrl = "https://github.com/Casual76/fluid-engine/tree/2f13ea06dbc5c6c8df4698e2e7cc7b3566fdca45/engine-push-fcm",
         role = "Campanello push opzionale, acceso dopo l’accesso all’account solo con una configurazione Firebase completa.",
     ),
     FluidLicense(
@@ -66,23 +70,18 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
     FluidLicense(
         name = "libadb-android 3.0.0",
         author = "Muntashir Al-Islam, Cameron Gutman",
-        licence = "GPL-3.0, BSD-3-Clause",
+        licence = "Apache-2.0 (dual GPL-3.0-or-later), BSD-3-Clause",
+        sourceUrl = "https://github.com/Casual76/Pampa-store-src/tree/master/LICENSES/adb",
         url = "https://github.com/MuntashirAkon/libadb-android/tree/3.0.0",
         role = "Protocollo ADB per la prima installazione dello Store sull’orologio.",
     ),
     FluidLicense(
         name = "SPAKE2 Android 2.2.1",
-        author = "Muntashir Al-Islam e collaboratori",
-        licence = "LGPL-3.0",
+        author = "Muntashir Al-Islam, Google e collaboratori",
+        licence = "LGPL-3.0, ISC",
+        sourceUrl = "https://github.com/Casual76/Pampa-store-src/blob/master/LICENSES/adb/spake2-android-2.2.1-src.tar.gz",
         url = "https://github.com/Casual76/Pampa-store-src/tree/master/LICENSES/adb",
         role = "Abbinamento con codice. Sorgenti e istruzioni per la sostituzione nel repository dello Store.",
-    ),
-    FluidLicense(
-        name = "Conscrypt 2.9.0 e BoringSSL",
-        author = "Android Open Source Project e collaboratori di BoringSSL",
-        licence = "Apache License 2.0",
-        url = "https://github.com/Casual76/Pampa-store-src/tree/master/LICENSES/adb",
-        role = "Connessione TLS 1.3 per il debug senza fili.",
     ),
     FluidLicense(
         name = "Bouncy Castle",

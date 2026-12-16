@@ -37,10 +37,11 @@ e `.debug` per la variante di prova), stessa firma, `minSdk 33`, cioè Wear OS 4
 - Dopo la prima volta ADB non serve più.
 
 **2. La prima installazione via ADB senza fili**, una volta per orologio, dalla sezione «Orologio» del telefono.
+Richiede Android 12 o successivo sul telefono. Lo Store mantiene `minSdk 26`.
 - La sequenza: scoperta mDNS, abbinamento col codice a 6 cifre, installazione del solo `:wear` dello Store
   (APK verificato prima dell'abbinamento), `appops REQUEST_INSTALL_PACKAGES allow`, controllo dal polso che
   l'autorizzazione sia davvero attiva, apertura.
-- Alla fine lo Store **spegne il debug senza fili** e **cancella la chiave ADB**: l'orologio non resta autorizzato.
+- Lo Store tenta lo spegnimento del debug senza fili solo con il consenso e cancella sempre la chiave privata ADB.
 - Via ADB passa solo lo Store per orologio. Le app si installano poi dallo Store sul polso, con le sue verifiche.
 
 **3. La fiducia.** I certificati ammessi per ogni pacchetto sono **scritti nello Store** (`WatchTrust`), non presi
@@ -71,7 +72,7 @@ app per orologio non contengono codice di consegna né di aggiornamento.
 
 | Pezzo | Base | Cosa cambia |
 |---|---|---|
-| ADB e abbinamento | ClasseViva (`WatchAdbInstaller`, `WatchAdbRules`) | Corretti i difetti B1–B5 trovati da ClasseViva:<br>• certificato riletto con la factory di sistema e prova R8 a dati puliti;<br>• limiti veri su ogni I/O di libadb e «Annulla» a ogni passo;<br>• errori distinti;<br>• al «Riprova» si chiede solo la porta;<br>• guida Galaxy e Pixel.<br>Inoltre: chiave effimera, niente `-g`, Conscrypt **2.9.0** (la 2.5.3 di Fluidify porta le vecchie licenze OpenSSL). |
+| ADB e abbinamento | ClasseViva (`WatchAdbInstaller`, `WatchAdbRules`) | Corretti i difetti B1–B5 trovati da ClasseViva:<br>• certificato riletto con la factory di sistema e prova R8 a dati puliti;<br>• limiti veri su ogni I/O di libadb e «Annulla» a ogni passo;<br>• errori distinti;<br>• al «Riprova» si chiede solo la porta;<br>• guida Galaxy e Pixel.<br>Inoltre: chiave effimera, niente `-g`, TLS 1.3 ed esportazione del materiale di chiave della piattaforma da API 31. |
 | Manifest e versioni | ClasseViva (`WatchManifest`, `WatchVersions`) | Esiti distinti (pubblicata, non pubblicata, rotta, irraggiungibile), «più nuovo» per `versionCode`, beta per codice massimo, solo HTTPS verso origini ammesse. |
 | Verifica APK | ClasseViva + controlli di Fluidify | Verificatore puro con rifiuti tipizzati. In più: nome del pacchetto, feature, SDK minimo, ABI, firmatari per app. |
 | Installer sull'orologio | ClasseViva per stati ed esiti, Fluidify per la conferma | Diventa un installer per molte app. Il registro delle sessioni è persistente e si recupera dal sistema dopo un riavvio. |
@@ -195,16 +196,15 @@ Sonnet o Haiku, revisioni a un modello diverso dall'autore.
   Wear OS una conferma di sistema usabile per un pacchetto diverso da sé. È il motivo di O1.
 - **R8 e Bouncy Castle sulla prima chiave ADB** in release. Rischio strutturale anche in Fluidify, non ancora
   riprodotto.
-- **libadb senza timeout veri.** Può servire una piccola modifica alla dipendenza.
+- **Timeout di libadb.** Gli adattatori O6 conservano il controllo del socket per interrompere le attese.
 - **Reti che isolano i dispositivi** (Wi-Fi ospiti, access point con isolamento): l'ADB senza fili non passa.
   Lo diciamo chiaro.
 - **Android 15 e 16.** I servizi `dataSync` in background hanno un limite di 6 ore al giorno, il `PendingIntent`
   dell'esito deve essere mutabile e la protezione della rete locale va provata con mDNS.
-- **Peso.** Le librerie native di Conscrypt 2.9.0 e SPAKE2 pesano circa 10,5 MB non compressi su quattro ABI e
-  2,8 MB solo arm64. Si misura sulla release vera senza togliere ABI per comodità.
+- **Peso.** Rimosso Conscrypt, resta SPAKE2 per l’abbinamento. Si misurano APK e allineamento a 16 KB sulle quattro ABI.
 - **Licenze.**
-  - Si usa libadb sotto GPL-3.0 e SPAKE2 sotto LGPL-3.0, con testi e sorgenti.
-  - Conscrypt 2.9.0 è sotto Apache-2.0 e Bouncy Castle sotto MIT.
+  - Per libadb si sceglie Apache-2.0 con AdbProtocol BSD-3-Clause. SPAKE2 è LGPL-3.0 con nucleo C ISC.
+  - Bouncy Castle è sotto MIT. Vedi [testi e sorgenti](../../LICENSES/adb/README.md).
   - `play-services-wearable` rientra nell'eccezione § 7 dello Store, da aggiornare nell'inventario.
   - Resta il limite LibrePods in `engine-ui`, nota A1, che decidi tu.
 - **Varianti di prova.** Lo Store `.debug` parla solo col suo `:wear` `.debug` e installa solo le varianti di
