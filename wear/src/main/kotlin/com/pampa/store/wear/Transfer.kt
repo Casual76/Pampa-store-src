@@ -1,0 +1,277 @@
+package com.pampa.store.wear
+
+import android.os.BatteryManager
+import android.os.SystemClock
+import com.pampa.store.wear.protocol.*
+import com.pampa.store.wear.protocol.Phase as WirePhase
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.*
+import kotlinx.serialization.Serializable
+
+private const val MAX_DURATION = 30 * 60_000L
+private const val STALL = 30_000L
+
+@Serializable
+internal data class Transfer(
+    val offer: Offer,
+    val status: Status,
+    val deadline: Long = System.currentTimeMillis() + MAX_DURATION,
+    val elapsedDeadline: Long = SystemClock.elapsedRealtime() + MAX_DURATION,
+) {
+    fun remaining(now: Long): Long {
+        val remaining = minOf(deadline - now, elapsedDeadline - SystemClock.elapsedRealtime())
+        return if (status.phase == WirePhase.ACCEPT) minOf(remaining, offer.expiresAtEpochMs - now) else remaining
+    }
+}
+
+internal class Transfers(private val store: WatchStore) {
+    private val saved get() = store.saved
+    private val directory get() = store.context.noBackupFilesDir
+    private val installer get() = store.installer
+    private var timer: Job? = null
+    private var closeChannel: (() -> Unit)? = null
+    private var channelKey: Any? = null
+    private var lastBytes = 0L
+    private var lastProgress = SystemClock.elapsedRealtime()
+    private var worker: Job? = null
+
+    private fun Offer.partial() = File(directory, "${operationId}-part.apk")
+    private fun Offer.copyFile() = File(directory, "verified-$operationId.apk")
+
+    fun restore() {
+        val current = saved.transfer
+        val offer = current?.offer
+        if (offer != null) {
+            // L'ultima versione usava il nome del pacchetto e l'impronta come chiave.
+            val old = File(directory, "verified-${offer.packageName}-${offer.sha256.lowercase()}.apk")
+            if (!offer.copyFile().exists() && old.isFile) old.renameTo(offer.copyFile())
+        }
+        directory.listFiles().orEmpty().filter {
+            (it.name.endsWith("-part.apk") || it.name.startsWith("verified-") && it.extension == "apk") &&
+                (it != offer?.partial() && it != offer?.copyFile())
+        }.forEach { it.delete() }
+        if (current == null || offer == null) return
+        val session = installer.sessions[offer.packageName]
+        when {
+            session?.offer?.operationId == offer.operationId -> store.installedEvent(session)
+            current.remaining(store.now) <= 0 -> fail(offer, Reason.EXPIRED)
+            current.status.phase == WirePhase.ACCEPT -> {
+                offer.partial().delete()
+                schedule()
+            }
+            current.status.phase == WirePhase.RECEIVING -> monitor()
+            current.status.phase in listOf(WirePhase.VERIFYING, WirePhase.INSTALLING) -> queue(offer)
+            else -> fail(offer, Reason.NETWORK)
+        }
+    }
+
+    fun accept(node: String, offer: Offer) {
+        val id = offer.operationId
+        if (saved.transfer?.offer?.operationId == id || id in saved.receipts ||
+            installer.sessions.values.any { it.offer.operationId == id }) return
+        val pending = saved.request
+        val name = offer.packageName
+        if (saved.receipts.size >= 256 && saved.receipts.values.none { it.expires <= store.now }) {
+            store.send(node, Status(saved.watch, id, WirePhase.DECLINE, Reason.BUSY))
+            return
+        }
+        val matches = pending != null && offer.manual && pending.packageName == name &&
+            pending.message.channel == offer.channel && pending.message.catalogRevision == offer.catalogRevision
+        if (!matches && pending?.message?.operationId == id) return
+        if (saved.transfer != null || installer.sessions[name]?.phase?.active == true)
+            return store.finish(offer, WirePhase.DECLINE, Reason.BUSY)
+        if (name !in installable) return store.finish(offer, WirePhase.DECLINE, Reason.PACKAGE)
+        val battery = checkNotNull(store.context.getSystemService(BatteryManager::class.java))
+        val policy = OfferPolicy(store.now, installer.allowed, saved.automatic, directory.usableSpace,
+            battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY), battery.isCharging,
+            installer.installed(name)?.versionCode, saved.channels[name])
+        policy.decline(offer)?.let {
+            store.finish(offer, WirePhase.DECLINE, it, replaceRequest = matches)
+            return
+        }
+        val accepted = Status(saved.watch, id, WirePhase.ACCEPT)
+        val base = if (matches) store.replacingRequest(id) else saved
+        val next = base.copy(transfer = Transfer(offer, accepted, store.now + MAX_DURATION),
+            notices = base.notices - name)
+        if (!store.save(next, durable = true)) {
+            store.finish(offer, WirePhase.DECLINE, Reason.SPACE, replaceRequest = matches)
+            return
+        }
+        schedule()
+        store.send(node, accepted)
+    }
+
+    private fun schedule() {
+        timer?.cancel()
+        val time = saved.transfer?.remaining(store.now) ?: return
+        val wait = if (saved.transfer?.status?.phase == WirePhase.RECEIVING) minOf(time, 1000L) else time
+        timer = store.scope.launch {
+            delay(wait.coerceAtLeast(1))
+            checkTime()
+            schedule()
+        }
+    }
+
+    fun checkTime() {
+        val current = saved.transfer ?: return
+        val offer = current.offer
+        if (current.remaining(store.now) <= 0) {
+            stop()
+            if (installer.sessions[offer.packageName]?.let { it.offer == offer && it.phase == Phase.WRITING } == true)
+                installer.cancel(offer.operationId, Reason.EXPIRED)
+            else fail(offer, Reason.EXPIRED)
+            return
+        }
+        if (current.status.phase != WirePhase.RECEIVING) return
+        val bytes = offer.partial().length()
+        when {
+            bytes > offer.sizeBytes -> fail(offer, Reason.SIZE)
+            bytes > lastBytes -> {
+                lastBytes = bytes
+                lastProgress = SystemClock.elapsedRealtime()
+                val status = current.status.copy(progress = bytes.toFloat() / offer.sizeBytes)
+                store.state.value = store.state.value.copy(transfer = current.copy(status = status))
+                store.send(checkNotNull(saved.node), status)
+            }
+            SystemClock.elapsedRealtime() - lastProgress >= STALL -> fail(offer, Reason.STALLED)
+        }
+    }
+
+    private fun monitor() {
+        lastProgress = SystemClock.elapsedRealtime()
+        lastBytes = 0
+        checkTime()
+        schedule()
+    }
+
+    fun open(node: String, path: String, key: Any?, receive: (File) -> Unit, close: () -> Unit) {
+        val offer = saved.claim(node, path, store.now)
+        if (offer == null) {
+            runCatching(close)
+            return
+        }
+        closeChannel = close
+        channelKey = key
+        val file = offer.partial()
+        file.delete()
+        if (!update(offer, WirePhase.RECEIVING)) return
+        monitor()
+        if (saved.transfer?.offer != offer) return
+        try {
+            receive(file)
+        } catch (_: Exception) {
+            fail(offer, Reason.NETWORK)
+        }
+    }
+
+    fun inputClosed(node: String, path: String, normal: Boolean, key: Any?, closeAfterRestart: () -> Unit) {
+        val offer = saved.channelOffer(node, path, WirePhase.RECEIVING) ?: run {
+            val id = WearPaths.apkOperationId(path) ?: return
+            if (saved.transfer?.offer?.operationId != id && saved.receipts[id]?.node == node) {
+                File(directory, "$id-part.apk").delete()
+            }
+            return
+        }
+        if (channelKey != null && key != channelKey) return
+        val bytes = offer.partial().length()
+        if (closeChannel == null) closeChannel = closeAfterRestart
+        close()
+        when {
+            bytes > offer.sizeBytes -> fail(offer, Reason.SIZE)
+            bytes < offer.sizeBytes || !normal -> fail(offer, Reason.NETWORK)
+            checkNotNull(saved.transfer).remaining(store.now) <= 0 -> fail(offer, Reason.EXPIRED)
+            update(offer, WirePhase.VERIFYING) -> queue(offer)
+        }
+    }
+
+    private fun queue(offer: Offer) {
+        schedule()
+        val scheduled = runCatching { scheduleInstall(store.context, offer.operationId) }.getOrDefault(false)
+        if (!scheduled) fail(offer, Reason.INSTALLER)
+    }
+
+    fun update(offer: Offer, phase: WirePhase): Boolean {
+        val current = saved.transfer?.takeIf { it.offer == offer } ?: return false
+        val status = Status(saved.watch, offer.operationId, phase)
+        if (!store.save(saved.copy(transfer = current.copy(status = status)), durable = true)) {
+            fail(offer, Reason.SPACE)
+            return false
+        }
+        store.send(checkNotNull(saved.node), status)
+        return true
+    }
+
+    suspend fun runInstall(id: String) {
+        val current = saved.transfer ?: return
+        if (current.offer.operationId != id || current.status.phase !in listOf(WirePhase.VERIFYING, WirePhase.INSTALLING)) return
+        val offer = current.offer
+        checkTime()
+        if (saved.transfer?.offer != offer) return
+        worker?.join()
+        if (saved.transfer?.offer != offer) return
+        worker = currentCoroutineContext().job
+        try {
+            val apk = withContext(Dispatchers.IO) {
+                val file = offer.copyFile()
+                val partial = offer.partial()
+                // Play Services può avere ancora un descrittore aperto. La copia privata ha un altro inode.
+                if (partial.exists()) {
+                    file.delete()
+                    if (!file.createNewFile()) throw Rejected(Reason.SPACE)
+                    file.outputStream().use { output ->
+                        if (!file.setReadOnly()) throw Rejected(Reason.SPACE)
+                        partial.inputStream().use { input -> writeChecked(input, output, offer) { isActive } }
+                        output.fd.sync()
+                    }
+                    partial.delete()
+                }
+                try {
+                    VerifiedApk.verify(store.context, file, offer, store.trust)
+                } catch (_: IOException) {
+                    throw Rejected(Reason.PACKAGE)
+                }
+            }
+            if (saved.transfer?.offer != offer) return
+            installer.install(apk, checkNotNull(saved.node)) {
+                if (current.remaining(store.now) <= 0) throw Rejected(Reason.EXPIRED)
+                if (!offer.manual && !saved.automatic) throw Rejected(Reason.AUTO_UPDATE_OFF)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (saved.transfer?.offer == offer) fail(offer, when (error) {
+                is Rejected -> error.reason
+                is IOException -> Reason.SPACE
+                else -> Reason.PACKAGE
+            })
+        } finally {
+            if (saved.transfer?.offer != offer && installer.sessions[offer.packageName]?.let {
+                    it.offer == offer && it.phase.active
+                } != true) removeCopy(offer)
+            if (worker == currentCoroutineContext().job) worker = null
+        }
+    }
+
+    private fun fail(offer: Offer, reason: Reason) = store.finish(offer, WirePhase.FAILED, reason)
+
+    private fun close() {
+        closeChannel?.let { runCatching(it) }
+        closeChannel = null
+        channelKey = null
+    }
+
+    fun removeCopy(offer: Offer) {
+        offer.copyFile().delete()
+    }
+
+    fun stop() {
+        worker?.cancel()
+    }
+
+    fun end(offer: Offer) {
+        timer?.cancel()
+        close()
+        offer.partial().delete()
+    }
+}

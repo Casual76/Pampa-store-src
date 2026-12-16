@@ -21,9 +21,39 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowPackageInstaller
+import org.robolectric.util.ReflectionHelpers
+
+// Robolectric 4.17 copia packageSource ma perde questi due campi di SessionParams.
+@Implements(PackageInstaller::class)
+class SessionFlagsShadow : ShadowPackageInstaller() {
+    @Implementation
+    override fun createSession(params: SessionParams): Int {
+        val id = super.createSession(params)
+        val info = requireNotNull(getSessionInfo(id))
+        for (field in listOf("requireUserAction", "installFlags")) {
+            ReflectionHelpers.setField(info, field, ReflectionHelpers.getField<Int>(params, field))
+        }
+        return id
+    }
+}
+
+@Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
+class SigningShadow : org.robolectric.shadows.ShadowApplicationPackageManager() {
+    @Implementation
+    fun hasSigningCertificate(name: String, digest: ByteArray, type: Int): Boolean {
+        val installed = getPackageInfo(name, PackageManager.GET_SIGNING_CERTIFICATES)
+        val current = installed?.signingInfo?.apkContentsSigners?.singleOrNull() ?: return false
+        return type == PackageManager.CERT_INPUT_SHA256 &&
+            java.security.MessageDigest.getInstance("SHA-256").digest(current.toByteArray()).contentEquals(digest)
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], application = Application::class, shadows = [SessionFlagsShadow::class])
 class InstallComponentsTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val manager = app.packageManager.packageInstaller
@@ -39,18 +69,15 @@ class InstallComponentsTest {
 
     private fun info(name: String, code: Long, signature: Signature = key) = watchPackageInfo(name, code, signature)
 
-    private fun apk(name: String = a): VerifiedApk {
+    private fun apk(name: String = a, expires: Long = System.currentTimeMillis() + 60_000): VerifiedApk {
         val file = File(app.cacheDir, "$name.apk")
-        ZipOutputStream(file.outputStream()).use {
-            it.putNextEntry(ZipEntry("classes.dex"))
-            it.write(1)
-        }
+        file.writeWatchApk()
         shadowOf(app.packageManager).apply {
             setCanRequestPackageInstalls(true)
             setPackageArchiveInfo(file.absolutePath, info(name, 2))
         }
         val offer = Offer(watch, WearIds.newOperationId(), name, 2, file.digest(), file.length(),
-            System.currentTimeMillis() + 60_000, manual = true)
+            expires, manual = true)
         return VerifiedApk.verify(app, file, offer, trust)
     }
 
@@ -86,6 +113,8 @@ class InstallComponentsTest {
         val id = session.sessionId
         val params = requireNotNull(manager.getSessionInfo(id))
         assertEquals(PackageInstaller.PACKAGE_SOURCE_STORE, params.packageSource)
+        assertNotEquals(SessionParams.USER_ACTION_NOT_REQUIRED, params.requireUserAction)
+        if (android.os.Build.VERSION.SDK_INT >= 34) assertTrue(params.isRequestUpdateOwnership)
         store.onResult(id + 1, pending())
         assertNull(InstallConfirmationActivity.find(app, id + 1))
         store.onResult(id, pending())
@@ -125,6 +154,15 @@ class InstallComponentsTest {
         assertTrue(manager.mySessions.isEmpty())
     }
 
+    @Test fun registroDellaSessioneNonScrivibileRifiutaPrimaDelCommit() {
+        val verified = apk()
+        assertTrue(File(app.noBackupFilesDir, "session-$a.json.new").mkdir())
+        val error = assertThrows(Rejected::class.java) { runBlocking { installer().install(verified, phone) } }
+        assertEquals(Reason.SPACE, error.reason)
+        assertTrue(manager.mySessions.isEmpty())
+        assertTrue(events.isEmpty())
+    }
+
     @Test fun successoSenzaFirmaOVersioneCorrettaNonBasta() = runBlocking {
         for (installed in listOf(info(a, 2, Signature(byteArrayOf(7))), info(a, 3))) {
             shadowOf(app.packageManager).removePackage(a)
@@ -135,6 +173,110 @@ class InstallComponentsTest {
             store.onResult(session.sessionId, result(0))
             assertEquals(Phase.FAILED, events.last().phase)
         }
+    }
+
+    @Test fun laScadenzaNonInterrompeUnApkGiaVerificato() = runBlocking {
+        installer().install(apk(expires = 1), phone)
+        assertEquals(Phase.COMMITTED, events.last().phase)
+    }
+
+    @Test fun unaFirmaInstallataEstraneaNonCompareNellaStoriaDelNuovoApk() {
+        val verified = apk()
+        shadowOf(app.packageManager).installPackage(info(a, 1, Signature(byteArrayOf(8))))
+        val error = assertThrows(Rejected::class.java) { runBlocking { installer().install(verified, phone) } }
+        assertEquals(Reason.SIGNERS, error.reason)
+        assertTrue(manager.mySessions.isEmpty())
+    }
+
+    @Test @Config(shadows = [SigningShadow::class])
+    fun laRotazioneRichiedeIlCertificatoInstallatoNellaStoriaDelFirmatarioAmmesso() = runBlocking {
+        val initial = apk()
+        val previous = Signature(byteArrayOf(8))
+        val rotated = info(a, 2)
+        shadowOf(requireNotNull(rotated.signingInfo)).setPastSigningCertificates(arrayOf(previous, key))
+        shadowOf(app.packageManager).apply {
+            installPackage(info(a, 1, previous))
+            setPackageArchiveInfo(initial.file.path, rotated)
+        }
+        val update = VerifiedApk.verify(app, initial.file, initial.offer, trust)
+        assertTrue(previous.sha256() in update.lineage)
+        installer().install(update, phone)
+        assertEquals(Phase.COMMITTED, events.last().phase)
+    }
+
+    @Test fun ricontrollaLaDestinazioneFraScritturaECommit() = runBlocking {
+        val store = WearPackageInstaller(app, trust) {
+            events += it
+            if (it.phase == Phase.WRITING) shadowOf(app.packageManager).installPackage(info(a, 3))
+        }
+        store.install(apk(), phone)
+        assertEquals(listOf(Phase.WRITING, Phase.FAILED), events.map { it.phase })
+        assertEquals(Reason.DOWNGRADE, events.last().reason)
+        assertTrue(manager.mySessions.isEmpty())
+    }
+
+    @Test fun unSaltoIndietroNonBloccaGliAggiornamentiSilenziosi() = runBlocking {
+        val pm = shadowOf(app.packageManager)
+        pm.installPackage(info(a, 1))
+        pm.setInstallSourceInfo(a, app.packageName, null, null, app.packageName, null, PackageInstaller.PACKAGE_SOURCE_STORE)
+        val store = installer()
+        store.install(apk(), phone)
+        store.cancel(events.last().offer.operationId)
+        val future = events.last().copy(lastSilent = System.currentTimeMillis() + 86_400_000)
+        File(app.noBackupFilesDir, "session-$a.json").writeText(diskJson.encodeToString(InstallSession.serializer(), future))
+        installer().install(apk(), phone)
+        val params = requireNotNull(manager.getSessionInfo(events.last().sessionId))
+        assertEquals(SessionParams.USER_ACTION_NOT_REQUIRED, params.requireUserAction)
+        assertTrue(events.last().lastSilent <= System.currentTimeMillis())
+    }
+
+    @Test fun registraFlagEdEsitoSenzaCopiareGliExtraPrivati() = runBlocking {
+        val store = installer()
+        store.install(apk(), phone)
+        val id = events.last().sessionId
+        store.onResult(id, result(4).putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, "INSTALL_FAILED_INVALID_APK")
+            .putExtra("altro", "dato riservato"))
+        val log = ShadowLog.getLogsForTag("PampaStore").joinToString { it.msg }
+        for (field in listOf("id=$id", "FIRST", "requireUserAction=", "ownership=", "status=4", "INSTALL_FAILED_INVALID_APK")) {
+            assertTrue(field, log.contains(field))
+        }
+        assertFalse(log.contains("dato riservato"))
+    }
+
+    @Test fun ilManifestMancanteOSplitObbligatoriBloccanoLaVerifica() {
+        val verified = apk()
+        val info = info(a, 2)
+        requireNotNull(info.applicationInfo).metaData!!.putBoolean("com.android.vending.splits.required", true)
+        shadowOf(app.packageManager).setPackageArchiveInfo(verified.file.path, info)
+        fun checkRejected() {
+            val offer = verified.offer.copy(sizeBytes = verified.file.length(), sha256 = verified.file.digest())
+            assertEquals(Reason.PACKAGE, assertThrows(Rejected::class.java) {
+                VerifiedApk.verify(app, verified.file, offer, trust)
+            }.reason)
+        }
+        checkRejected()
+        shadowOf(app.packageManager).setPackageArchiveInfo(verified.file.path, info(a, 2))
+        ZipOutputStream(verified.file.outputStream()).use { it.putNextEntry(ZipEntry("classes.dex")) }
+        checkRejected()
+    }
+
+    @Test fun fermareIlJobDuranteWritingPermetteUnaNuovaSessione() = runBlocking {
+        val verified = apk()
+        val interrupted = kotlinx.coroutines.Job()
+        val store = WearPackageInstaller(app, trust) {
+            events += it
+            if (it.phase == Phase.WRITING) interrupted.cancel()
+        }
+        try {
+            kotlinx.coroutines.withContext(interrupted) { store.install(verified, phone) }
+            fail("Il job era stato fermato")
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            assertTrue(manager.mySessions.isEmpty())
+            assertTrue(verified.file.exists())
+        }
+        assertEquals(listOf(Phase.WRITING), events.map { it.phase })
+        installer().install(verified, phone)
+        assertEquals(Phase.COMMITTED, events.last().phase)
     }
 
     @Test fun nonSostituisceUnaVersioneSuperiore() {
@@ -193,6 +335,11 @@ class InstallComponentsTest {
         val recovered = installer()
         recovered.reconcile()
         assertEquals(Phase.RESUMABLE, events.last().phase)
+        shadowOf(app.packageManager).setCanRequestPackageInstalls(false)
+        recovered.resume(session.sessionId)
+        assertEquals(Phase.RESUMABLE, recovered.sessions.getValue(a).phase)
+        assertNotNull(manager.getSessionInfo(session.sessionId))
+        shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
         recovered.resume(session.sessionId)
         assertEquals(Phase.COMMITTED, events.last().phase)
         assertEquals(1, events.last().bootCount)
@@ -220,6 +367,9 @@ class InstallComponentsTest {
         val store = installer()
         store.install(apk(), phone)
         assertEquals(InstallKind.ADOPTION, events.last().kind)
+        val params = requireNotNull(manager.getSessionInfo(events.last().sessionId))
+        assertEquals(SessionParams.USER_ACTION_REQUIRED, params.requireUserAction)
+        assertFalse(params.isRequestUpdateOwnership)
         assertEquals(0L, events.last().lastSilent)
         store.onResult(events.last().sessionId, pending())
         assertEquals(Phase.CONFIRM, events.last().phase)
@@ -232,6 +382,9 @@ class InstallComponentsTest {
         val store = installer()
         store.install(apk(), phone)
         assertEquals(InstallKind.UPDATE, events.last().kind)
+        val params = requireNotNull(manager.getSessionInfo(events.last().sessionId))
+        assertEquals(SessionParams.USER_ACTION_NOT_REQUIRED, params.requireUserAction)
+        assertFalse(params.isRequestUpdateOwnership)
         val whenSilent = events.last().lastSilent
         assertTrue(whenSilent > 0)
         store.onResult(events.last().sessionId, pending())
@@ -250,6 +403,19 @@ class InstallComponentsTest {
         store.onResult(session.sessionId, result(0))
         assertEquals(Phase.INSTALLED, events.last().phase)
         assertEquals(com.pampa.store.wear.protocol.Phase.INSTALLED, events.last().status().phase)
+    }
+
+    @Test fun esitoVerificatoPrevaleAncheDopoUnErrore() = runBlocking {
+        val store = installer()
+        store.install(apk(), phone)
+        val session = events.last()
+        store.onResult(session.sessionId, result(PackageInstaller.STATUS_FAILURE))
+        assertEquals(Phase.FAILED, events.last().phase)
+        store.onResult(session.sessionId, result(PackageInstaller.STATUS_SUCCESS))
+        assertEquals(Phase.FAILED, events.last().phase)
+        shadowOf(app.packageManager).installPackage(info(a, 2))
+        store.onResult(session.sessionId, result(PackageInstaller.STATUS_SUCCESS))
+        assertEquals(Phase.INSTALLED, events.last().phase)
     }
 
     @Test fun ilCertificatoCorrenteDeveEssereAmmessoAncheConUnAntenatoValido() {
@@ -294,5 +460,20 @@ internal fun watchPackageInfo(name: String, code: Long, signature: Signature) = 
         minSdkVersion = 33
         targetSdkVersion = 36
         metaData = Bundle().apply { putBoolean("com.pampa.store.WEAR_APK", true) }
+    }
+}
+
+// Il parser di Android vuole XML binario. Usiamo il manifest compilato da AGP per questi test.
+internal fun File.writeWatchApk() {
+    val config = java.util.Properties()
+    requireNotNull(InstallComponentsTest::class.java.getResourceAsStream("/com/android/tools/test_config.properties"))
+        .use(config::load)
+    java.util.zip.ZipFile(config.getProperty("android_resource_apk")).use { archive ->
+        ZipOutputStream(outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+            archive.getInputStream(archive.getEntry("AndroidManifest.xml")).use { it.copyTo(zip) }
+            zip.putNextEntry(ZipEntry("classes.dex"))
+            zip.write(1)
+        }
     }
 }

@@ -11,6 +11,9 @@
     <string name="update">Aggiorna</string>
     <string name="installed">Installata</string>
     <string name="failed">Installazione non riuscita</string>
+    <string name="dismiss">Nascondi</string>
+    <string name="dismiss_app">Nascondi avviso per %1$s</string>
+    <string name="notification_hint">Ricevi un avviso quando un’app richiede conferma.</string>
     <string name="cancel">Annulla</string>
     <string name="cancel_app">Annulla %1$s</string>
     <string name="cancelled">Annullata</string>
@@ -58,9 +61,9 @@
     <string name="invalid_signature">La firma dell’app non è autorizzata.</string>
     <string name="invalid_bytes">Il file non corrisponde alla versione proposta.</string>
     <string name="unsupported">Questa versione non è compatibile con l’orologio.</string>
-    <string name="policy">Installazione bloccata dalle impostazioni.</string>
+    <string name="policy">L’app o i suoi permessi non rispettano le regole di installazione.</string>
     <string name="declined">Android ha annullato l’installazione.</string>
-    <string name="unavailable">Versione non disponibile. Aggiorna il catalogo sul telefono.</string>
+    <string name="unavailable">Il telefono non ha potuto inviare l’app. Controlla il catalogo sul telefono e riprova.</string>
     <string name="back">Indietro</string>
     <string name="google_terms">Google Play services per Wear OS 20.0.1 · Google LLC · Licenza Android SDK. Il permesso GPL § 7 esclude LibrePods.</string>
     <string name="engine_terms">Pampa Store e Fluid Engine · Alessio Pampaloni · GPL-3.0 con permesso aggiuntivo della sezione 7</string>

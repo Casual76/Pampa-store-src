@@ -11,6 +11,9 @@
     <string name="update">Update</string>
     <string name="installed">Installed</string>
     <string name="failed">Installation failed</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="dismiss_app">Dismiss alert for %1$s</string>
+    <string name="notification_hint">Get notified when an app needs confirmation.</string>
     <string name="cancel">Cancel</string>
     <string name="cancel_app">Cancel %1$s</string>
     <string name="cancelled">Cancelled</string>
@@ -58,9 +61,9 @@
     <string name="invalid_signature">The app signature is not approved.</string>
     <string name="invalid_bytes">The file does not match the offered version.</string>
     <string name="unsupported">This version is incompatible with your watch.</string>
-    <string name="policy">Installation blocked by your settings.</string>
+    <string name="policy">The app or its permissions do not meet installation requirements.</string>
     <string name="declined">Android cancelled the installation.</string>
-    <string name="unavailable">This release is unavailable. Refresh the catalog on your phone.</string>
+    <string name="unavailable">The phone could not send the app. Check the catalog on your phone and try again.</string>
     <string name="back">Back</string>
     <string name="google_terms">Google Play services for Wear OS 20.0.1 · Google LLC · Android SDK License. GPL § 7 permission excludes LibrePods.</string>
     <string name="engine_terms">Pampa Store and Fluid Engine · Alessio Pampaloni · GPL-3.0 with additional permission under section 7</string>

@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.AtomicFile
+import android.util.Log
 import androidx.core.content.IntentCompat
 import androidx.core.util.writeText
 import com.pampa.store.wear.protocol.InventoryEntry
@@ -17,7 +18,11 @@ import com.pampa.store.wear.protocol.Reason
 import com.pampa.store.wear.protocol.WatchTrust
 import com.pampa.store.wear.protocol.WearCodec
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -84,7 +89,12 @@ internal class WearPackageInstaller(
 
     private fun record(session: InstallSession) {
         val name = session.offer.packageName
-        registry(name).writeText(diskJson.encodeToString(session))
+        try {
+            registry(name).writeText(diskJson.encodeToString(session))
+        } catch (_: IOException) {
+            Log.w("PampaStore", "Registro sessione non scrivibile id=${session.sessionId}")
+            if (session.phase == Phase.WRITING || session.phase == Phase.COMMITTED) throw Rejected(Reason.SPACE)
+        }
         records[name] = session
         if (!session.phase.active) InstallConfirmationActivity.find(context, session.sessionId)?.cancel()
         report(session)
@@ -106,7 +116,6 @@ internal class WearPackageInstaller(
     private fun checkTarget(apk: VerifiedApk): InstallKind {
         if (!allowed) throw Rejected(Reason.PERMISSION)
         val offer = apk.offer
-        if (System.currentTimeMillis() >= offer.expiresAtEpochMs) throw Rejected(Reason.EXPIRED)
         val name = offer.packageName
         if (!trust.matches(name, apk.signers)) throw Rejected(Reason.SIGNERS)
         val previous = installed(name) ?: return if (offer.manual) InstallKind.FIRST else throw Rejected(Reason.POLICY)
@@ -123,14 +132,15 @@ internal class WearPackageInstaller(
             InstallKind.UPDATE else InstallKind.ADOPTION
     }
 
-    suspend fun install(apk: VerifiedApk, node: String) {
+    suspend fun install(apk: VerifiedApk, node: String, checkPolicy: () -> Unit = {}) {
         val offer = apk.offer
         val name = offer.packageName
         val saved = records[name]
         if (saved?.phase?.active == true) throw Rejected(Reason.BUSY)
+        checkPolicy()
         val kind = checkTarget(apk)
         val now = System.currentTimeMillis()
-        val lastSilent = saved?.lastSilent ?: 0L
+        val lastSilent = saved?.lastSilent?.takeIf { it <= now } ?: 0L
         val silent = kind == InstallKind.UPDATE && now - lastSilent >= 60_000
         val flags = InstallRules.flags(Build.VERSION.SDK_INT, kind != InstallKind.FIRST)
         val params = SessionParams(SessionParams.MODE_FULL_INSTALL).apply {
@@ -152,6 +162,10 @@ internal class WearPackageInstaller(
             now + CONFIRM_WINDOW, if (silent) now else lastSilent)
         writing.add(id)
         try {
+            val info = manager.getSessionInfo(id)
+            val ownership = if (Build.VERSION.SDK_INT >= 34) info?.isRequestUpdateOwnership else null
+            Log.i("PampaStore", "Sessione id=$id tipo=$kind requireUserAction=${info?.requireUserAction} " +
+                "ownership=$ownership packageSource=${info?.packageSource}")
             record(session)
             manager.openSession(id).use { opened ->
                 withContext(Dispatchers.IO) {
@@ -163,9 +177,17 @@ internal class WearPackageInstaller(
                     }
                 }
                 if (records[name] != session) return
+                currentCoroutineContext().ensureActive()
+                checkPolicy()
                 if (checkTarget(apk) != kind) throw Rejected(Reason.POLICY)
                 commit(opened, session)
             }
+        } catch (cancelled: CancellationException) {
+            if (records[name] == session) {
+                abandon(id)
+                discardWrite(session)
+            }
+            throw cancelled
         } catch (error: Exception) {
             if (records[name]?.sessionId != id) {
                 abandon(id)
@@ -194,12 +216,17 @@ internal class WearPackageInstaller(
     }
 
     fun onResult(id: Int, result: Intent) {
-        val session = records.values.singleOrNull { it.sessionId == id } ?: return
         val status = result.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        // Il testo libero di Android può includere percorsi e nomi di altre app.
+        val message = result.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+        val code = Regex("""\b(?:INSTALL|DELETE|STATUS)_[A-Z0-9_]{2,96}\b""").find(message)?.value
+        Log.i("PampaStore", "Esito id=$id status=$status messaggio=${code ?: "-"}")
+        val session = records.values.singleOrNull { it.sessionId == id } ?: return
         val confirmation = IntentCompat.getParcelableExtra(result, Intent.EXTRA_INTENT, Intent::class.java)
         val phase = InstallRules.outcome(status, confirmation?.validConfirmation(context) == true)
-        // Una cancellazione può incrociare il commit già applicato da Android.
-        val applied = session.phase == Phase.ABORTED && phase == Phase.INSTALLED && observed(session) == Phase.INSTALLED
+        // Anche un errore o un annullamento possono incrociare un commit già applicato.
+        val applied = !session.phase.active && session.phase != Phase.INSTALLED &&
+            phase == Phase.INSTALLED && observed(session) == Phase.INSTALLED
         if (!session.phase.active && !(session.phase == Phase.INTERRUPTED && !phase.active) && !applied) return
         when (phase) {
             Phase.CONFIRM -> {
@@ -226,17 +253,23 @@ internal class WearPackageInstaller(
 
     private fun abandon(id: Int) = runCatching { manager.abandonSession(id) }.isSuccess
 
-    fun cancel(operationId: String) {
+    fun cancel(operationId: String, reason: Reason? = null) {
         val session = records.values.find { it.offer.operationId == operationId && it.phase.active } ?: return
         val abandoned = abandon(session.sessionId)
         if (!abandoned) {
             reconcile()
             return
         }
-        record(session.copy(phase = observed(session) ?: Phase.ABORTED))
+        val observed = observed(session)
+        record(session.copy(phase = observed ?: Phase.ABORTED, reason = reason.takeIf { observed == null }))
     }
 
-    fun reconcile() {
+    private fun discardWrite(session: InstallSession) {
+        registry(session.offer.packageName).delete()
+        records.remove(session.offer.packageName)
+    }
+
+    fun reconcile(retry: Offer? = null) {
         val system = manager.mySessions.associateBy { it.sessionId }
         val known = records.values.filter { it.phase.active }.associateBy { it.sessionId }
         for (orphan in system.keys - known.keys) {
@@ -249,7 +282,13 @@ internal class WearPackageInstaller(
             val token = InstallConfirmationActivity.find(context, id)
             val rebooted = InstallRules.rebooted(session.bootCount, bootCount, session.bootEpoch, bootEpoch)
             val expired = System.currentTimeMillis() >= session.expires
-            val phase = observed(session) ?: if (expired) Phase.FAILED else InstallRules.restore(
+            val actual = observed(session)
+            if (session.phase == Phase.WRITING && session.offer == retry && actual == null && !expired &&
+                info?.isSealed != true && info?.isCommitted != true && (info == null || abandon(id))) {
+                discardWrite(session)
+                continue
+            }
+            val phase = actual ?: if (expired) Phase.FAILED else InstallRules.restore(
                 session.phase, session.offer.versionCode, null, info?.let { it.isSealed || it.isCommitted },
                 token != null, rebooted,
             )
@@ -268,7 +307,7 @@ internal class WearPackageInstaller(
     fun resume(id: Int) {
         reconcile()
         val session = records.values.find { it.sessionId == id && it.phase == Phase.RESUMABLE } ?: return
-        if (!allowed) return fail(session, Reason.PERMISSION)
+        if (!allowed) return
         try {
             manager.openSession(id).use { commit(it, session) }
         } catch (_: Exception) {

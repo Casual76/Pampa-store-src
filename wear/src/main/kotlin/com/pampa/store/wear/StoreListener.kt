@@ -13,7 +13,7 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import com.pampa.store.wear.protocol.Endpoint
-import com.pampa.store.wear.protocol.WearPaths
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.TimeUnit
 
 internal interface PhoneLink {
@@ -46,7 +46,10 @@ internal class StoreListener : WearableListenerService() {
         val node = event.sourceNodeId
         val bytes = event.data
         val endpoint = Endpoint.entries.firstOrNull { it.path == path } ?: return
-        if (bytes.size in 1..endpoint.maxBytes) app.enqueue { app.store.message(node, path, bytes) }
+        if (bytes.size in 1..endpoint.maxBytes) handOff {
+            app.store.message(node, path, bytes)
+            app.store.flush()
+        }
     }
 
     override fun onDataChanged(events: DataEventBuffer) {
@@ -59,12 +62,30 @@ internal class StoreListener : WearableListenerService() {
         }
     }
 
-    override fun onChannelOpened(channel: ChannelClient.Channel) {
+    // Il listener usa un thread dedicato. Resta associato fino al passaggio a Play Services o a JobScheduler.
+    private fun handOff(work: suspend () -> Unit) = runBlocking { app.enqueue(work = work).join() }
+
+    override fun onChannelOpened(channel: ChannelClient.Channel) = handOff {
         val client = Wearable.getChannelClient(applicationContext)
-        app.enqueue {
-            app.store.channel(channel.nodeId, channel.path,
-                open = { client.getInputStream(channel).resultWithinLimit() },
-                close = { client.close(channel) })
+        app.store.channel(channel.nodeId, channel.path,
+            receive = { file ->
+                client.receiveFile(channel, Uri.fromFile(file), false).addOnFailureListener {
+                    app.enqueue { app.store.inputClosed(channel.nodeId, channel.path, false, channel) }
+                }
+            },
+            close = { client.close(channel) }, key = channel)
+    }
+
+    override fun onInputClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) = handOff {
+        app.store.inputClosed(channel.nodeId, channel.path,
+            closeReason == ChannelClient.ChannelCallback.CLOSE_REASON_NORMAL, channel) {
+            Wearable.getChannelClient(applicationContext).close(channel)
+        }
+    }
+
+    override fun onChannelClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) {
+        if (closeReason != ChannelClient.ChannelCallback.CLOSE_REASON_NORMAL) handOff {
+            app.store.inputClosed(channel.nodeId, channel.path, false, channel)
         }
     }
 }

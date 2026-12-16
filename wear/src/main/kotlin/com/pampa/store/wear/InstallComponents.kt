@@ -12,13 +12,18 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.core.content.IntentCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 internal class WearApplication : Application() {
-    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val errors = CoroutineExceptionHandler { _, error ->
+        android.util.Log.w("PampaStore", error.javaClass.name)
+    }
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + errors)
     val store by lazy { WatchStore(this, io, PlayLink(this)) }
     val installer get() = store.installer
 
@@ -27,15 +32,11 @@ internal class WearApplication : Application() {
         enqueue { store.start() }
     }
 
-    fun enqueue(done: () -> Unit = {}, work: suspend () -> Unit) {
-        io.launch {
-            try {
-                work()
-            } catch (error: Exception) {
-                android.util.Log.w("PampaStore", error.javaClass.name)
-            } finally {
-                done()
-            }
+    fun enqueue(done: () -> Unit = {}, work: suspend () -> Unit): Job = io.launch {
+        try {
+            work()
+        } finally {
+            done()
         }
     }
 }
@@ -45,7 +46,10 @@ internal class InstallResultReceiver : BroadcastReceiver() {
         val id = sessionId(intent) ?: return
         val app = context.applicationContext as WearApplication
         val pending = goAsync()
-        app.enqueue(done = pending::finish) { app.installer.onResult(id, intent) }
+        app.enqueue(done = pending::finish) {
+            app.installer.onResult(id, intent)
+            app.store.flush()
+        }
     }
 
     companion object {

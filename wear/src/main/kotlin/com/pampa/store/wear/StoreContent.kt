@@ -42,6 +42,7 @@ internal fun StoreContent(
     confirm: (InstallSession) -> Unit,
     permission: () -> Unit,
     notifications: () -> Unit,
+    dismiss: (String) -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var selected by rememberSaveable { mutableStateOf("") }
@@ -73,7 +74,8 @@ internal fun StoreContent(
     BackHandler(enabled = page != Page.HOME) { back() }
     if (page == Page.CONFIRM && session != null && session.needsAction()) {
         ConfirmationScreen(appName(selected), "${session.version} (${session.offer.versionCode})", session.kind,
-            session.phase == Phase.RESUMABLE, { confirm(session) }, { cancel(session.offer.operationId) })
+            session.phase == Phase.RESUMABLE, { confirm(session) }, { cancel(session.offer.operationId) },
+            notifications.takeUnless { state.notificationsAllowed }, permission.takeUnless { state.allowed })
         return
     }
     key(page, selected) {
@@ -92,7 +94,6 @@ internal fun StoreContent(
                     item { Note(stringResource(R.string.grant_hint)) }
                     item { Action(stringResource(R.string.permissions), click = permission) }
                 }
-                state.reason?.let { reason -> item { Note(stringResource(reason.text()), alert = true) } }
                 state.request?.let { pending ->
                     item { Note(stringResource(R.string.app_version, appName(pending.packageName), stringResource(R.string.waiting))) }
                     item { CancelButton(pending.packageName) { cancel(pending.message.operationId) } }
@@ -127,13 +128,7 @@ internal fun StoreContent(
             when (page) {
                 Page.HOME, Page.CONFIRM -> {
                     item { Action(stringResource(R.string.catalog), primary = true) { page = Page.CATALOG } }
-                    for (completed in state.sessions.filter { !it.phase.active && it.phase != Phase.INSTALLED }) {
-                        item {
-                            val status = stringResource(completed.reason?.text() ?: R.string.cancelled)
-                            Note(stringResource(R.string.app_version, appName(completed.offer.packageName), status),
-                                alert = completed.reason != null)
-                        }
-                    }
+                    for ((name, reason) in state.notices) notice(name, reason, dismiss)
                     if (state.installed.none { it.packageName != BuildConfig.APPLICATION_ID }) {
                         item { Note(stringResource(R.string.no_apps)) }
                     }
@@ -162,21 +157,29 @@ internal fun StoreContent(
                 Page.DETAIL -> {
                     installed?.let { item { Note(stringResource(R.string.installed_version, it.versionName)) } }
                     if (entry != null) {
-                        item { Note(stringResource(R.string.version, entry.version)) }
+                        item {
+                            val version = stringResource(R.string.version, entry.version)
+                            Note(stringResource(R.string.app_version, version, stringResource(entry.channel.label())))
+                        }
                         item { Note(stringResource(R.string.download_size, Formatter.formatShortFileSize(context, entry.sizeBytes))) }
-                        when {
+                    }
+                    when {
+                        selected in state.notices -> notice(selected, state.notices[selected], dismiss)
+                        entry != null -> when {
                             selected !in installable -> item { Note(stringResource(R.string.show_only)) }
                             installed != null && installed.versionCode >= entry.versionCode -> item { Note(stringResource(R.string.latest)) }
                             state.allowed && session?.phase?.active != true && state.request == null && state.transfer == null ->
                                 item {
                                     val action = stringResource(if (installed == null) R.string.install else R.string.update)
-                                    Action(action, primary = true, label = "$action ${appName(selected)} ${entry.version}") {
-                                        request(entry)
-                                    }
+                                    val override = state.channels[selected]?.takeIf { it != entry.channel }
+                                    val target = if (override == null) null else stringResource(override.label())
+                                    val label = "$action ${appName(selected)}" +
+                                        if (target == null) " ${entry.version}" else " · $target"
+                                    Action(action, target, primary = true, label = label) { request(entry) }
                                 }
                         }
-                        if (entry.description.isNotBlank()) item { Note(entry.description) }
                     }
+                    if (entry != null && entry.description.isNotBlank()) item { Note(entry.description) }
                     if (selected in installable) item {
                         Action(stringResource(R.string.channel), stringResource(state.channels[selected].label())) {
                             page = Page.CHANNEL
@@ -231,6 +234,18 @@ internal fun StoreContent(
     }
 }
 
+private fun FluidWearListScope.notice(name: String, reason: Reason?, dismiss: (String) -> Unit) {
+    item {
+        val message = stringResource(reason?.text() ?: R.string.cancelled)
+        Note(stringResource(R.string.app_version, appName(name), message), alert = true)
+    }
+    item {
+        Action(stringResource(R.string.dismiss), label = stringResource(R.string.dismiss_app, appName(name))) {
+            dismiss(name)
+        }
+    }
+}
+
 private fun FluidWearListScope.licenses() {
     item { Note(stringResource(R.string.engine_terms)) }
     item { Note("github.com/Casual76/Pampa-store-src") }
@@ -249,7 +264,8 @@ private fun InstallSession.needsAction() = phase == Phase.CONFIRM || phase == Ph
 
 @Composable
 internal fun ConfirmationScreen(name: String, version: String, kind: InstallKind, resume: Boolean,
-    confirm: () -> Unit, cancel: () -> Unit) {
+    confirm: () -> Unit, cancel: () -> Unit, notifications: (() -> Unit)? = null,
+    permission: (() -> Unit)? = null) {
     val action = stringResource(if (resume) R.string.resume else R.string.continue_android)
     val context = stringResource(when (kind) {
         InstallKind.FIRST -> R.string.first
@@ -261,8 +277,17 @@ internal fun ConfirmationScreen(name: String, version: String, kind: InstallKind
         item { Heading(name) }
         item { Note(stringResource(R.string.version, version)) }
         item { Note(context) }
-        item { Action(action, primary = true, label = "$action · $name · $version · $context", click = confirm) }
+        if (permission == null) {
+            item { Action(action, primary = true, label = "$action · $name · $version · $context", click = confirm) }
+        } else {
+            item { Note(stringResource(R.string.grant_hint)) }
+            item { Action(stringResource(R.string.permissions), click = permission) }
+        }
         item { Action(stringResource(R.string.cancel), label = stringResource(R.string.cancel_app, name), click = cancel) }
+        if (notifications != null) {
+            item { Note(stringResource(R.string.notification_hint)) }
+            item { Action(stringResource(R.string.notification_setting), click = notifications) }
+        }
     }
 }
 

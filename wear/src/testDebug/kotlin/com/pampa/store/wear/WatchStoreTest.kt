@@ -5,8 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.Signature
 import java.io.File
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.os.BatteryManager
 import androidx.test.core.app.ApplicationProvider
 import com.pampa.store.wear.protocol.*
@@ -27,10 +27,15 @@ class WatchStoreTest {
     private val phone = "telefono"
     private val link = object : PhoneLink {
         var online = true
+        var checkNearby: () -> Unit = {}
+        var loseStatus = false
         val messages = mutableListOf<WearMessage>()
         val catalogs = mutableMapOf<String, Catalog>()
         val reads = mutableListOf<String>()
-        override fun nearby(node: String) = online && node == phone
+        override fun nearby(node: String): Boolean {
+            checkNearby()
+            return online && node == phone
+        }
         override fun catalog(node: String, path: String): ByteArray? {
             assertEquals(phone, node)
             reads += path
@@ -38,6 +43,7 @@ class WatchStoreTest {
         }
         override fun send(node: String, path: String, bytes: ByteArray) {
             assertEquals(phone, node)
+            if (loseStatus && path == Endpoint.STATUS.path) throw java.io.IOException()
             synchronized(messages) { messages += (WearCodec.decode(path, bytes) as Decoded.Valid).message }
         }
     }
@@ -51,7 +57,8 @@ class WatchStoreTest {
             .setIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY, 85)
     }
 
-    private fun store() = WatchStore(app, scope, link)
+    private var now: Long? = null
+    private fun store() = WatchStore(app, scope, link, trust) { now ?: System.currentTimeMillis() }
     private suspend fun WatchStore.send(message: WearMessage, node: String = phone) =
         this.message(node, message.endpoint.path, requireNotNull(WearCodec.encode(message)))
     private suspend inline fun <reified T : WearMessage> waitFor(crossinline matches: (T) -> Boolean = { true }): T {
@@ -63,6 +70,549 @@ class WatchStoreTest {
             }
             value
         }
+    }
+
+    private fun scenario(check: suspend WatchStore.(Offer) -> Unit) = runBlocking(scope.coroutineContext.minusKey(Job)) {
+        try {
+            ready()
+            val store = store()
+            store.start()
+            link.catalogs[WearPaths.catalog(store.saved.watch)] = catalog
+            store.send(hello)
+            val id = waitFor<Hello>().watchInstallId
+            store.check(Offer(id, WearIds.newOperationId(), entry.packageName, 2, "f".repeat(64), 123,
+                System.currentTimeMillis() + 60_000, manual = true, catalogRevision = catalog.revision))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun ambientRichiedeIlPermessoNelManifest() {
+        val info = app.packageManager.getPackageInfo(app.packageName,
+            android.content.pm.PackageManager.PackageInfoFlags.of(android.content.pm.PackageManager.GET_PERMISSIONS.toLong()))
+        assertTrue(android.Manifest.permission.WAKE_LOCK in info.requestedPermissions.orEmpty())
+    }
+
+    @Test fun accettazioneRipristinataEStatoRimandatoAlSaluto() = scenario { offer ->
+        send(offer)
+        waitFor<Status> { it.phase == WirePhase.ACCEPT }
+        synchronized(link.messages) { link.messages.clear() }
+        val next = store()
+        next.start()
+        assertEquals(offer, next.state.value.transfer?.offer)
+        next.send(hello)
+        next.flush()
+        assertEquals(WirePhase.ACCEPT, waitFor<Status>().phase)
+    }
+
+    @Test fun unNuovoIdManualeSostituisceSoloLaStessaRichiesta() = scenario { offer ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        send(offer)
+        assertEquals(WirePhase.ACCEPT, waitFor<Status> { it.operationId == offer.operationId }.phase)
+        assertNull(state.value.request)
+        send(Cancel(offer.watchInstallId, pending.operationId))
+        assertEquals(offer, state.value.transfer?.offer)
+    }
+
+    @Test fun w1_unaRicezioneVivaNonScadeConLOfferta() = scenario { original ->
+        val offer = original.copy(sizeBytes = 40, expiresAtEpochMs = System.currentTimeMillis() + 2000)
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        channel(phone, path, { it.createNewFile() }, {})
+        repeat(40) {
+            delay(100)
+            offer.partial().appendBytes(byteArrayOf(1))
+        }
+        inputClosed(phone, path, true)
+        runInstall(offer.operationId)
+        assertEquals(Reason.SHA256, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+    }
+
+    @Test fun w2_laRichiestaPendenteNonBloccaUnaOffertaDelTelefonoConIdNuovo() = scenario { offer ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        for (different in listOf(offer.copy(channel = ReleaseChannel.BETA), offer.copy(catalogRevision = "altra"),
+            offer.copy(packageName = "dev.pampa.fluidify.e4"))) {
+            val other = different.copy(operationId = WearIds.newOperationId())
+            send(other)
+            assertEquals(WirePhase.ACCEPT, waitFor<Status> { it.operationId == other.operationId }.phase)
+            assertEquals(pending, state.value.request?.message)
+            cancel(other.operationId)
+            assertEquals(pending, state.value.request?.message)
+        }
+        send(offer.copy(manual = false))
+        assertEquals(Reason.AUTO_UPDATE_OFF, waitFor<Status> { it.operationId == offer.operationId }.reason)
+        assertEquals(pending, state.value.request?.message)
+    }
+
+    @Test fun w3_laPrimaRichiestaPortaIlCanaleDellaVoceMostrata() = scenario {
+        val beta = entry.copy(version = "3-beta", versionCode = 3, channel = ReleaseChannel.BETA)
+        data(phone, Endpoint.CATALOG.path, checkNotNull(WearCodec.encode(Catalog(listOf(beta), "rev"))))
+        val next = store()
+        next.start()
+        next.request(beta)
+        val first = waitFor<InstallRequest>()
+        assertEquals(ReleaseChannel.BETA, first.channel)
+        next.cancel(first.operationId)
+        next.channel(beta.packageName, ReleaseChannel.STABLE)
+        next.request(beta)
+        assertEquals(ReleaseChannel.STABLE, waitFor<InstallRequest> { it.operationId != first.operationId }.channel)
+    }
+
+    @Test fun loStessoIdNonPuoCambiareIlPacchettoRichiesto() = scenario { offer ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        send(offer.copy(operationId = pending.operationId, packageName = "dev.pampa.fluidify.e4"))
+        assertNull(state.value.transfer)
+        assertEquals(pending, state.value.request?.message)
+        send(offer.copy(operationId = pending.operationId))
+        assertEquals(pending.operationId, state.value.transfer?.offer?.operationId)
+    }
+
+    @Test fun laScadenzaDelTrasferimentoNonCancellaLaRichiesta() = scenario { original ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        val other = original.copy(packageName = "dev.pampa.fluidify.e4",
+            expiresAtEpochMs = System.currentTimeMillis() + 700)
+        send(other)
+        assertEquals(WirePhase.ACCEPT, waitFor<Status>().phase)
+        delay(1000)
+        assertNull(state.value.transfer)
+        assertEquals(Reason.EXPIRED, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertEquals(pending, state.value.request?.message)
+        send(original.copy(operationId = pending.operationId))
+        assertEquals(pending.operationId, state.value.transfer?.offer?.operationId)
+    }
+
+    @Test fun ilTimerDellaRichiestaRestaAttivoAncheDopoIlRiavvioConUnAltraOfferta() = scenario { original ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        val other = original.copy(packageName = "dev.pampa.fluidify.e4")
+        send(other)
+        assertEquals(other, state.value.transfer?.offer)
+        val record = File(app.noBackupFilesDir, "watch-store.json")
+        val json = org.json.JSONObject(record.readText())
+        json.getJSONObject("request").put("expires", System.currentTimeMillis() + 600)
+        record.writeText(json.toString())
+        val next = store()
+        next.start()
+        assertEquals(pending, next.state.value.request?.message)
+        delay(900)
+        assertNull(next.state.value.request)
+        assertEquals(pending.operationId, waitFor<Cancel>().operationId)
+        assertEquals(other, next.state.value.transfer?.offer)
+        next.cancel(other.operationId)
+    }
+
+    @Test fun chiudereIlCanaleDiUnAltraAppNonFermaLaRichiesta() = scenario { offer ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        val other = offer.copy(packageName = "dev.pampa.fluidify.e4")
+        send(other)
+        var closed = false
+        channel(phone, WearPaths.apk(other.operationId), { it.writeBytes(byteArrayOf(1)) }, { closed = true })
+        assertEquals(WirePhase.RECEIVING, state.value.transfer?.status?.phase)
+        cancel(other.operationId)
+        assertTrue(closed)
+        assertFalse(other.partial().exists())
+        assertEquals(pending, state.value.request?.message)
+    }
+
+    @Test fun rinunciaDelTelefonoDuranteUnAltroTrasferimento() = scenario { offer ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        val other = offer.copy(operationId = WearIds.newOperationId(), packageName = "dev.pampa.fluidify.e4")
+        send(other)
+        send(Cancel(pending.watchInstallId, pending.operationId))
+        assertNull(state.value.request)
+        assertEquals(Reason.UNAVAILABLE, state.value.notices[entry.packageName])
+        assertEquals(other, state.value.transfer?.offer)
+        send(offer)
+        assertEquals(Reason.BUSY, waitFor<Status> { it.operationId == offer.operationId }.reason)
+    }
+
+    @Test fun operazioneInCorsoNonSovrascrittaDaUnaSecondaOfferta() = scenario { offer ->
+        send(offer)
+        val other = offer.copy(operationId = WearIds.newOperationId())
+        send(other)
+        assertEquals(Reason.BUSY, waitFor<Status> { it.operationId == other.operationId }.reason)
+        assertEquals(offer, state.value.transfer?.offer)
+    }
+
+    @Test fun pacchettoNonInstallabileRifiutatoPrimaDelCanale() = scenario { offer ->
+        send(offer.copy(packageName = "dev.pampa.fluidweather"))
+        assertEquals(Reason.PACKAGE, waitFor<Status>().reason)
+        assertNull(state.value.transfer)
+    }
+
+    @Test fun w4_ilCancelDelTelefonoChiudeLaRichiestaPendente() = scenario { offer ->
+        request(entry)
+        val request = waitFor<InstallRequest>()
+        send(Cancel(offer.watchInstallId, request.operationId))
+        assertEquals(WirePhase.CANCELLED, waitFor<Status> { it.operationId == request.operationId }.phase)
+        assertNull(state.value.request)
+        assertEquals(Reason.UNAVAILABLE, state.value.notices[entry.packageName])
+    }
+
+    @Test fun unRifiutoAutomaticoNonDiventaUnAvviso() = scenario { offer ->
+        send(offer.copy(manual = false))
+        assertEquals(Reason.AUTO_UPDATE_OFF, waitFor<Status>().reason)
+        assertNull(state.value.notices[entry.packageName])
+    }
+
+    @Test fun salutoRecuperaLaRicevutaNonConsegnata() = scenario { offer ->
+        link.loseStatus = true
+        send(offer.copy(manual = false))
+        flush()
+        link.loseStatus = false
+        val next = store()
+        next.start()
+        next.send(hello)
+        next.flush()
+        assertEquals(Reason.AUTO_UPDATE_OFF, synchronized(link.messages) {
+            link.messages.filterIsInstance<Status>().singleOrNull()?.reason
+        })
+    }
+
+    @Test fun cancelNonSuperaUnOffertaInAttesaDelNodo() = scenario { offer ->
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        link.checkNearby = {
+            link.checkNearby = {}
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        coroutineScope {
+            val first = launch(start = CoroutineStart.UNDISPATCHED) { send(offer) }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val second = launch(start = CoroutineStart.UNDISPATCHED) { send(Cancel(offer.watchInstallId, offer.operationId)) }
+            delay(100)
+            release.countDown()
+            joinAll(first, second)
+        }
+        assertNull(state.value.transfer)
+        assertEquals(WirePhase.CANCELLED, waitFor<Status> { it.phase == WirePhase.CANCELLED }.phase)
+    }
+
+    @Test fun registroNonScrivibileRispondeSenzaAccettare() = scenario { offer ->
+        val file = File(app.noBackupFilesDir, "watch-store.json.new")
+        assertTrue(file.mkdir())
+        send(offer)
+        assertEquals(Reason.SPACE, waitFor<Status>().reason)
+        assertNull(state.value.transfer)
+    }
+
+    @Test fun scadenzaPrimaDelCanale() = scenario { offer ->
+        send(offer.copy(expiresAtEpochMs = System.currentTimeMillis() + 500))
+        waitFor<Status> { it.phase == WirePhase.ACCEPT }
+        delay(700)
+        assertNull(state.value.transfer)
+        assertEquals(Reason.EXPIRED, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+    }
+
+    @Test fun unaRicezioneLentaPuoSuperareLaScadenza() = scenario { offer ->
+        val slow = offer.complete().copy(expiresAtEpochMs = System.currentTimeMillis() + 1_000)
+        send(slow)
+        receive(slow)
+        delay(3000)
+        inputClosed(phone, WearPaths.apk(slow.operationId), true)
+        runInstall(slow.operationId)
+        assertEquals(Phase.COMMITTED, state.value.sessions.single().phase)
+        assertEquals(WirePhase.INSTALLING, waitFor<Status> { it.phase == WirePhase.INSTALLING }.phase)
+    }
+
+    @Test fun richiestaScadutaDuranteIlSonnoNonRestaOccupata() = scenario { offer ->
+        request(entry)
+        val pending = waitFor<InstallRequest>()
+        val record = File(app.noBackupFilesDir, "watch-store.json")
+        val json = org.json.JSONObject(record.readText())
+        json.getJSONObject("request").put("expires", 1)
+        record.writeText(json.toString())
+        val next = store()
+        next.start()
+        next.refresh()
+        assertNull(next.state.value.request)
+        assertEquals(Reason.EXPIRED, next.state.value.notices[entry.packageName])
+        assertEquals(pending.operationId, waitFor<Cancel>().operationId)
+        next.send(offer)
+        assertEquals(offer, next.state.value.transfer?.offer)
+    }
+
+    @Test fun canaleInEccessoAnnullaSubitoEButtaIlParziale() = scenario { offer ->
+        send(offer)
+        var closed = false
+        channel(phone, WearPaths.apk(offer.operationId), { it.writeBytes(ByteArray(124)) }, { closed = true })
+        assertEquals(Reason.SIZE, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertTrue(closed)
+        assertFalse(File(app.noBackupFilesDir, "${offer.operationId}-part.apk").exists())
+    }
+
+    @Test fun dopoLaMorteDelProcessoRiparteDaVerifyingAncheSeLOffertaEScaduta() = scenario { original ->
+        val source = File(app.cacheDir, "verificato.apk").apply { writeWatchApk() }
+        val offer = original.copy(sizeBytes = source.length(), sha256 = source.digest())
+        send(offer)
+        val cache = File(app.noBackupFilesDir, "verified-${offer.packageName}-${offer.sha256}.apk")
+        source.copyTo(cache)
+        val record = File(app.noBackupFilesDir, "watch-store.json")
+        val json = org.json.JSONObject(record.readText())
+        val transfer = json.getJSONObject("transfer")
+        transfer.getJSONObject("status").put("phase", "verifying")
+        transfer.getJSONObject("offer").put("expiresAtEpochMs", 1)
+        record.writeText(json.toString())
+        val next = store()
+        next.start()
+        assertEquals(WirePhase.VERIFYING, next.state.value.transfer?.status?.phase)
+        assertTrue(app.getSystemService(android.app.job.JobScheduler::class.java)!!.allPendingJobs.isNotEmpty())
+    }
+
+    private val signature = Signature(byteArrayOf(8))
+    private val trust = WatchTrust.testing(setOf(".debug"), mapOf(entry.packageName to setOf(signature.sha256())))
+    private val source by lazy {
+        File(app.cacheDir, "telefono.apk").apply {
+            writeWatchApk()
+        }
+    }
+
+    private fun Offer.complete() = copy(sizeBytes = source.length(), sha256 = source.digest())
+    private fun Offer.partial() = File(app.noBackupFilesDir, "${operationId}-part.apk")
+    private fun Offer.copied() = File(app.noBackupFilesDir, "verified-$operationId.apk")
+    private suspend fun WatchStore.receive(offer: Offer) {
+        shadowOf(app.packageManager).setPackageArchiveInfo(offer.copied().path,
+            watchPackageInfo(entry.packageName, 2, signature))
+        channel(phone, WearPaths.apk(offer.operationId), { source.copyTo(it, overwrite = true) }, {})
+        assertEquals(WirePhase.RECEIVING, state.value.transfer?.status?.phase)
+    }
+
+    @Test fun ilProcessoRinasceDaInputClosedEVerificaUnaCopiaPrivata() = scenario { original ->
+        val offer = original.complete()
+        send(offer)
+        receive(offer)
+        val next = store()
+        next.start()
+        val path = WearPaths.apk(offer.operationId)
+        next.inputClosed("estraneo", path, true)
+        next.inputClosed(phone, WearPaths.apk(WearIds.newOperationId()), true)
+        assertTrue(offer.partial().exists())
+        assertEquals(WirePhase.RECEIVING, next.state.value.transfer?.status?.phase)
+        java.io.FileOutputStream(offer.partial(), true).use { writer ->
+            var closed = false
+            next.inputClosed(phone, path, true) { closed = true }
+            assertTrue(closed)
+            assertEquals(WirePhase.VERIFYING, next.state.value.transfer?.status?.phase)
+            next.runInstall(offer.operationId)
+            writer.write(2)
+        }
+        assertFalse(offer.partial().exists())
+        assertEquals(source.digest(), offer.copied().digest())
+        assertEquals(Phase.COMMITTED, next.state.value.sessions.single().phase)
+        val id = next.state.value.sessions.single().sessionId
+        next.installer.onResult(id, Intent().putExtra(PackageInstaller.EXTRA_STATUS, -1)
+            .putExtra(Intent.EXTRA_INTENT, Intent(CONFIRM_ACTION)))
+        next.installer.onResult(id, Intent().putExtra(PackageInstaller.EXTRA_STATUS, 3))
+        assertFalse(offer.copied().exists())
+    }
+
+    @Test fun riparteDaVerifyingConOffertaScaduta() = scenario { original ->
+        val offer = original.complete()
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        val record = File(app.noBackupFilesDir, "watch-store.json")
+        val json = org.json.JSONObject(record.readText())
+        json.getJSONObject("transfer").getJSONObject("offer").put("expiresAtEpochMs", 1)
+        record.writeText(json.toString())
+        val scheduler = app.getSystemService(android.app.job.JobScheduler::class.java)!!
+        scheduler.cancelAll()
+        val next = store()
+        next.start()
+        assertTrue(scheduler.allPendingJobs.single().isExpedited)
+        next.runInstall(offer.operationId)
+        assertEquals(Phase.COMMITTED, next.state.value.sessions.single().phase)
+    }
+
+    @Test fun laScritturaInterrottaRiparteDaiByteVerificati() = scenario { original ->
+        val offer = original.complete()
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        val record = File(app.noBackupFilesDir, "watch-store.json")
+        val verifying = org.json.JSONObject(record.readText())
+        runInstall(offer.operationId)
+        val session = state.value.sessions.single()
+        val writing = session.copy(phase = Phase.WRITING)
+        File(app.noBackupFilesDir, "session-${entry.packageName}.json")
+            .writeText(diskJson.encodeToString(InstallSession.serializer(), writing))
+        verifying.getJSONObject("transfer").getJSONObject("status").put("phase", "installing")
+        record.writeText(verifying.toString())
+        val next = store()
+        next.start()
+        next.runInstall(offer.operationId)
+        assertNull(app.packageManager.packageInstaller.getSessionInfo(session.sessionId))
+        val recovered = next.state.value.sessions.single()
+        assertEquals(offer, recovered.offer)
+        assertNotEquals(session.sessionId, recovered.sessionId)
+        assertEquals(Phase.COMMITTED, recovered.phase)
+    }
+
+    @Test fun gliAggiornamentiAutomaticiSpentiPrimaDelJobFermanoLaSessione() = scenario { original ->
+        val offer = original.complete().copy(manual = false)
+        shadowOf(app.packageManager).installPackage(watchPackageInfo(entry.packageName, 1, signature))
+        automatic(true)
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        automatic(false)
+        runInstall(offer.operationId)
+        assertEquals(Reason.AUTO_UPDATE_OFF, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertTrue(app.packageManager.packageInstaller.mySessions.isEmpty())
+        assertFalse(offer.copied().exists())
+        assertFalse(offer.partial().exists())
+    }
+
+    @Test fun esauritaLaQuotaIlJobOrdinarioRestaProgrammato() = scenario { original ->
+        val scheduler = app.getSystemService(android.app.job.JobScheduler::class.java)!!
+        shadowOf(scheduler).failExpeditedJob(true)
+        val offer = original.complete()
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        val job = scheduler.allPendingJobs.single()
+        assertFalse(job.isExpedited)
+        assertTrue(job.isPersisted)
+        assertEquals(InstallJob::class.java.name, job.service.className)
+        assertEquals(offer.operationId, job.extras.getString("operationId"))
+    }
+
+    @Test fun stalloAncheNelSonnoProfondoDopoLultimoByte() = scenario { offer ->
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        var closed = false
+        channel(phone, path, { it.writeBytes(ByteArray(2)) }, { closed = true })
+        refresh()
+        val progress = checkNotNull(state.value.transfer).status.progress
+        assertTrue(progress > 0)
+        org.robolectric.shadows.ShadowSystemClock.simulateDeepSleep(java.time.Duration.ofSeconds(29))
+        offer.partial().appendBytes(byteArrayOf(1))
+        refresh()
+        assertTrue(checkNotNull(state.value.transfer).status.progress > progress)
+        org.robolectric.shadows.ShadowSystemClock.simulateDeepSleep(java.time.Duration.ofSeconds(30))
+        refresh()
+        assertEquals(Reason.STALLED, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertTrue(closed)
+        assertFalse(offer.partial().exists())
+    }
+
+    @Test fun eccessoAllaChiusuraPrecedeIlMotivoDelCanale() = scenario { offer ->
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        channel(phone, path, { it.writeBytes(ByteArray(124)) }, {})
+        inputClosed(phone, path, false)
+        assertEquals(Reason.SIZE, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertFalse(offer.partial().exists())
+    }
+
+    @Test fun ilCanaleDuplicatoNonChiudeIlPrimoEIlPolsoPuoAnnullare() = scenario { offer ->
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        var closed = false
+        var duplicate = false
+        channel(phone, path, { it.writeBytes(ByteArray(2)) }, { closed = true }, key = "primo")
+        channel(phone, path, { error("duplicato") }, { duplicate = true }, key = "secondo")
+        inputClosed(phone, path, false, "secondo")
+        assertTrue(duplicate)
+        assertFalse(closed)
+        assertTrue(offer.partial().exists())
+        cancel(offer.operationId)
+        assertTrue(closed)
+        assertFalse(offer.partial().exists())
+        assertEquals(offer.operationId, waitFor<Cancel>().operationId)
+        inputClosed(phone, path, true, "primo")
+        assertNull(state.value.transfer)
+    }
+
+    @Test fun ilLimiteLocaleParteDaAcceptERestaAncheDopoIlRiavvio() = scenario { original ->
+        val offer = original.complete()
+        val start = System.currentTimeMillis()
+        this@WatchStoreTest.now = start
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        this@WatchStoreTest.now = start + 30 * 60_000
+        val next = store()
+        next.start()
+        assertNull(next.state.value.transfer)
+        assertEquals(Reason.EXPIRED, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertFalse(offer.partial().exists())
+        next.runInstall(offer.operationId)
+        assertTrue(app.packageManager.packageInstaller.mySessions.isEmpty())
+    }
+
+    @Test fun ilRisveglioControllaLaRichiestaSenzaAttendereIlTimer() = scenario {
+        val start = System.currentTimeMillis()
+        this@WatchStoreTest.now = start
+        request(entry)
+        val request = waitFor<InstallRequest>()
+        this@WatchStoreTest.now = start + 15 * 60_000
+        refresh()
+        assertNull(state.value.request)
+        assertEquals(Reason.EXPIRED, state.value.notices[entry.packageName])
+        assertEquals(request.operationId, waitFor<Cancel>().operationId)
+        dismiss(entry.packageName)
+        val next = store()
+        next.start()
+        assertTrue(next.state.value.notices.isEmpty())
+    }
+
+    @Test fun laChiusuraAnomalaNonConsegnaUnApkAncheSeHaLaLunghezzaGiusta() = scenario { original ->
+        val offer = original.complete()
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), false)
+        assertEquals(Reason.NETWORK, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertFalse(offer.partial().exists())
+        assertNull(state.value.transfer)
+    }
+
+    @Test fun ilVecchioIdDellaRichiestaNonSiRiattivaDopoIlNuovoTentativo() = scenario { offer ->
+        request(entry)
+        val old = waitFor<InstallRequest>()
+        send(offer)
+        cancel(offer.operationId)
+        flush()
+        val next = store()
+        next.start()
+        next.send(offer.copy(operationId = old.operationId))
+        assertNull(next.state.value.transfer)
+    }
+
+    @Test fun laChiusuraTardivaPulisceSoloIlVecchioParziale() = scenario { offer ->
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        channel(phone, path, {}, {})
+        cancel(offer.operationId)
+        val next = offer.copy(operationId = WearIds.newOperationId())
+        send(next)
+        channel(phone, WearPaths.apk(next.operationId), { it.writeBytes(byteArrayOf(2)) }, {})
+        offer.partial().writeBytes(byteArrayOf(1))
+        inputClosed(phone, path, false)
+        assertFalse(offer.partial().exists())
+        assertArrayEquals(byteArrayOf(2), next.partial().readBytes())
+        assertEquals(next, state.value.transfer?.offer)
+    }
+
+    @Test fun archivioRottoNonVieneScambiatoPerSpazioEsaurito() = scenario { original ->
+        val invalid = File(app.cacheDir, "rotto.apk").apply { writeText("rotto") }
+        val offer = original.copy(sizeBytes = invalid.length(), sha256 = invalid.digest())
+        shadowOf(app.packageManager).setPackageArchiveInfo(offer.copied().path,
+            watchPackageInfo(entry.packageName, 2, signature))
+        send(offer)
+        val path = WearPaths.apk(offer.operationId)
+        channel(phone, path, { invalid.copyTo(it) }, {})
+        inputClosed(phone, path, true)
+        runInstall(offer.operationId)
+        assertEquals(Reason.PACKAGE, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+        assertFalse(offer.copied().exists())
     }
 
     @Test fun laCapabilityDichiarataCoincideConIlProtocollo() {
@@ -160,8 +710,9 @@ class WatchStoreTest {
             var closed = false
             store.channel("estraneo", path, { error("lettura dal nodo estraneo") }, { closed = true })
             assertTrue(closed)
-            store.channel(phone, path, { ByteArray(9).inputStream() }, {})
-            assertEquals(Reason.SIZE, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
+            store.channel(phone, path, { it.writeBytes(ByteArray(9)) }, {})
+            store.inputClosed(phone, path, true)
+            assertEquals(Reason.NETWORK, waitFor<Status> { it.phase == WirePhase.FAILED }.reason)
             assertFalse(app.noBackupFilesDir.listFiles().orEmpty().any { it.name.endsWith("-part.apk") })
             val next = store()
             next.start()
@@ -182,13 +733,7 @@ class WatchStoreTest {
                 2, "f".repeat(64), 123, System.currentTimeMillis() + 60_000, manual = true)
             store.send(offer)
             val closed = java.util.concurrent.CountDownLatch(1)
-            val stream = object : java.io.InputStream() {
-                override fun read(): Int {
-                    closed.await(5, java.util.concurrent.TimeUnit.SECONDS)
-                    return -1
-                }
-            }
-            store.channel(phone, WearPaths.apk(offer.operationId), { stream }, { closed.countDown() })
+            store.channel(phone, WearPaths.apk(offer.operationId), { it.writeBytes(ByteArray(2)) }, { closed.countDown() })
             waitFor<Status> { it.phase == WirePhase.RECEIVING }
             store.send(Cancel(offer.watchInstallId, offer.operationId))
             waitFor<Status> { it.phase == WirePhase.CANCELLED }
@@ -203,25 +748,20 @@ class WatchStoreTest {
         try {
             ready()
             shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-            val signature = Signature(byteArrayOf(8))
-            val trust = WatchTrust.testing(setOf(".debug"), mapOf(entry.packageName to setOf(signature.sha256())))
-            val watch = WatchStore(app, scope, link, trust)
+            val watch = store()
             watch.start()
             watch.send(hello)
             val id = waitFor<Hello>().watchInstallId
-            val file = File(app.cacheDir, "telefono.apk")
-            ZipOutputStream(file.outputStream()).use {
-                it.putNextEntry(ZipEntry("classes.dex"))
-                it.write(1)
-            }
+            val file = source
             val offer = Offer(id, WearIds.newOperationId(), entry.packageName, 2, file.digest(), file.length(),
                 System.currentTimeMillis() + 60_000, manual = true, notes = "Pioggia e vento")
-            val partial = File(app.noBackupFilesDir, "${offer.operationId}-part.apk")
+            val partial = offer.partial()
             val pm = shadowOf(app.packageManager)
-            pm.setPackageArchiveInfo(partial.path, watchPackageInfo(entry.packageName, 2, signature))
             watch.send(offer)
             waitFor<Status> { it.phase == WirePhase.ACCEPT }
-            watch.channel(phone, WearPaths.apk(offer.operationId), file::inputStream, {})
+            watch.receive(offer)
+            watch.inputClosed(phone, WearPaths.apk(offer.operationId), true)
+            watch.runInstall(offer.operationId)
             waitFor<Status> { it.phase == WirePhase.INSTALLING }
             withTimeout(5_000) { watch.state.first { it.sessions.singleOrNull()?.phase == Phase.COMMITTED } }
             val session = watch.state.value.sessions.single()
@@ -239,6 +779,7 @@ class WatchStoreTest {
             val next = WatchStore(app, scope, link, trust)
             next.start()
             assertEquals(offer.notes, next.state.value.news.single().notes)
+            assertFalse(app.noBackupFilesDir.listFiles().orEmpty().any { it.extension == "apk" })
         } finally {
             scope.cancel()
         }
