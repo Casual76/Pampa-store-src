@@ -7,7 +7,9 @@ import android.content.pm.FeatureInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
+import android.content.pm.SigningInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import com.pampa.store.data.CachedCatalog
@@ -126,7 +128,7 @@ class WatchDebugTest {
     }
 
     @Test
-    @Config(sdk = [26])
+    @Config(sdk = [26, 35])
     @Suppress("DEPRECATION")
     fun ilFileLocaleDeveAvereNomeFirmaEMarcatoriDellaVariante() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -151,9 +153,24 @@ class WatchDebugTest {
             manifest.writeText(Json.encodeToString(listOf(local)))
             val source = LocalWatchCatalog.load(context, trust)
             fun verified(): java.io.File? {
+                if (Build.VERSION.SDK_INT >= 28) {
+                    info.signingInfo = SigningInfo().also { shadowOf(it).setSignatures(info.signatures) }
+                }
                 shadowOf(context.packageManager).setPackageArchiveInfo(apk.canonicalPath, info)
                 return source.verifiedApk(catalog, pkg, Channel.STABLE)
             }
+            assertEquals(apk.canonicalFile, verified())
+            info.applicationInfo!!.metaData = null
+            assertNull(verified())
+            info.applicationInfo!!.metaData = Bundle().apply { putBoolean("com.pampa.store.WEAR_APK", true) }
+            if (Build.VERSION.SDK_INT >= 28) info.longVersionCode = (1L shl 32) + 42 else info.versionCode = 43
+            assertNull(verified())
+            if (Build.VERSION.SDK_INT >= 28) info.longVersionCode = 42 else info.versionCode = 42
+            apk.writeText("altro")
+            assertNull(verified())
+            apk.writeText("prova!")
+            assertNull(verified())
+            apk.writeText("prova")
             assertEquals(apk.canonicalFile, verified())
             info.packageName = published.packageName
             assertNull(verified())

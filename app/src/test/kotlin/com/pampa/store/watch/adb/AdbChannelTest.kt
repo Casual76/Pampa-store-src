@@ -18,6 +18,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AdbChannelTest {
+    private fun Any.field(name: String): Any = requireNotNull(javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this))
+
+    @Test fun `abort senza close rilascia comunque la chiave privata`() {
+        val session = LibAdbSession()
+        val host = session.field("host") as WatchAdbHost
+        assertNotNull(host.privateKey)
+        session.abort()
+        assertTrue(host.privateKey == null)
+    }
+
+    @Test fun `un tentativo in ritardo non chiude il socket del successivo`() {
+        val session = LibAdbSession()
+        val first = session.newConnection()
+        val second = session.newConnection()
+        val old = first.field("socket") as Socket
+        val current = second.field("socket") as Socket
+        first.abort()
+        assertTrue(old.isClosed)
+        assertFalse(current.isClosed)
+        session.close()
+        assertTrue(current.isClosed)
+    }
+
     private val out = ByteArrayOutputStream()
     private fun frame(type: String, body: String = "", remote: Int = 9, local: Int = 1): ByteArray =
         ByteBuffer.allocate(24 + body.length).order(ByteOrder.LITTLE_ENDIAN).apply {

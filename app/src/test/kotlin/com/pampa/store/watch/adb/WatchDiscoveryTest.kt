@@ -23,6 +23,17 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class WatchDiscoveryTest {
+    @Test @Config(sdk = [30], application = com.pampa.store.PampaStoreApplication::class)
+    fun `sia preparazione sia factory bloccano prima di creare la chiave su Android 11`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<com.pampa.store.PampaStoreApplication>()
+        val error = runCatching { prepareStore(app, CachedCatalog(), Channel.STABLE) }.exceptionOrNull()
+        assertEquals(WatchAdbFailure.PhoneSdk, (error as WatchFailure).failure)
+        val installer = app.watchInstaller
+        val factory = installer.javaClass.getDeclaredField("factory").apply { isAccessible = true }
+            .get(installer) as Function0<*>
+        assertEquals(WatchAdbFailure.PhoneSdk, assertThrows(WatchFailure::class.java) { factory() }.failure)
+    }
+
     @Test fun `nuova preparazione pulisce solo le copie APK orfane`() = runTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val stale = app.cacheDir.resolve("watch-store-123.apk").apply { writeText("residuo") }
