@@ -17,16 +17,23 @@ private fun String.isLabel(): Boolean = length <= 128 && isNotBlank()
 
 private fun List<String>.areTokens(): Boolean = size <= 32 && all(identifier::matches)
 
-internal fun String.isIconUrl(): Boolean {
-    if (isEmpty()) return true
-    if (length > 2048) return false
+private fun String.isHttpsFrom(hosts: Set<String>): Boolean {
     val uri = try {
         URI(this)
     } catch (_: URISyntaxException) {
         return false
     }
-    return uri.scheme == "https" && uri.host in setOf("github.com", "raw.githubusercontent.com") &&
-        uri.userInfo == null && (uri.port == -1 || uri.port == 443)
+    return uri.scheme == "https" && uri.host in hosts && uri.userInfo == null && (uri.port == -1 || uri.port == 443)
+}
+
+internal fun String.isIconUrl(): Boolean =
+    isEmpty() || length <= 2048 && isHttpsFrom(setOf("github.com", "raw.githubusercontent.com"))
+
+/** Origini degli APK per orologio, uguali per telefono e polso. Si controlla ogni URL, redirect compresi. */
+object ApkOrigins {
+    private val hosts = setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
+
+    fun isAllowed(url: String): Boolean = url.isHttpsFrom(hosts)
 }
 
 private fun InventoryEntry.isValid(): Boolean =
@@ -42,7 +49,8 @@ internal fun WearMessage.isValid(): Boolean = when (this) {
     is Hello -> WearIds.isValid(watchInstallId) && versionName.isLabel() && versionCode > 0 && sdkInt > 0 &&
         minProtocolVersion in 1..protocolVersion && maxProtocolVersion >= protocolVersion &&
         abis.isNotEmpty() && abis.areTokens() && capabilities.areTokens()
-    is HelloRequest -> capabilities.areTokens()
+    is HelloRequest -> capabilities.areTokens() &&
+        minProtocolVersion in 1..protocolVersion && maxProtocolVersion >= protocolVersion
     is Inventory -> WearIds.isValid(watchInstallId) && apps.size <= MAX_APPS &&
         apps.all { it.isValid() } && apps.distinctBy { it.packageName }.size == apps.size
     is Catalog -> revision.length <= 128 && apps.size <= MAX_APPS && apps.all { it.isValid() } &&

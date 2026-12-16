@@ -1,7 +1,7 @@
 # Contratto orologio v1 · Pampa Store ↔ app Pampa per Wear OS
 
 _2026-12-15. Mandato al thread dell'engine, che lo ha girato a ClasseViva Expressive, Fluidify, FluidWeather e
-PampAI. Stabile salvo l'esito della prova di fattibilità O1 sul Galaxy Watch 7 ([piano.md](piano.md))._
+PampAI. Confermato il 2026-12-16 dalla prova di fattibilità O1 sul Galaxy Watch 7 ([piano.md](piano.md))._
 
 ## 1. Il link diretto «Installa/Aggiorna sull'orologio»
 
@@ -121,8 +121,9 @@ la scrive il publisher leggendo l'APK firmato.** Le versioni vecchie dello Store
 - **`abis`** vuoto indica che non ci sono librerie native. Altrimenti si ammettono solo `armeabi-v7a`,
   `arm64-v8a`, `x86` e `x86_64`, con almeno una tra `arm64-v8a` e `x86_64`. Gli SDK sono livelli API Android.
 - Ogni pacchetto può comparire una volta sola. Il repository di distribuzione deve corrispondere a quello
-  registrato in `WatchTrust.published`. Per gli APK valgono HTTPS e le origini GitHub ammesse anche
-  dopo ogni redirect. Per le icone del catalogo sul polso si ammettono `github.com` e `raw.githubusercontent.com`
+  registrato in `WatchTrust.published`. Gli APK si scaricano solo in HTTPS, sulla porta standard e senza
+  credenziali, da `github.com`, `release-assets.githubusercontent.com` e `objects.githubusercontent.com`.
+  L'elenco vale anche dopo ogni redirect e sta in `ApkOrigins` (`:wear-protocol`). Per le icone del catalogo sul polso si ammettono `github.com` e `raw.githubusercontent.com`
   su HTTPS, senza credenziali e sulla porta standard.
 - Gli identificatori di installazione e operazione sono UUID v4 minuscoli. Le estensioni richiedono
   una capacità comune ai due Store. Per i limiti dei messaggi e la compatibilità v1 vale il

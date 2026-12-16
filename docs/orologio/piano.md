@@ -163,6 +163,36 @@ coordinata. Fino ad allora:
 
 O2 e O3 partono subito, in parallelo con O1, perché servono in ogni caso. O4–O6 aspettano l'esito di O1.
 
+### Esito di O1 (16/12/2026): superata
+
+Build `1f47ec8` sul Galaxy Watch 7 di Alessio: SM-L310, Android 16, SDK 36, One UI Watch 8.0. Controllo finale
+dell'engine: PASS. Il verbale è sul PC, `D:\pampa-store-o1\1f47ec8\verbale-O1.md`.
+
+| Caso | Esito | Cosa dice |
+|---|---|---|
+| 1 · rifiuto | superato | −1, poi 3 `ABORTED`; l'app non viene installata |
+| 2 · prima installazione | superata | −1, poi 0: la conferma di sistema per un'app diversa dallo Store si usa dal polso |
+| 3 · aggiornamento v1 → v2 | **riuscito senza conferma** | esito 0 in 2 secondi, nessun −1 |
+| 4 · riavvio con la conferma in attesa | conferma ritrovata | stessa sessione, `RESUMABLE`, «Riprendi», nuovo −1, poi 0 |
+
+Dopo i casi 2, 3 e 4 `initiatingPackageName`, `installingPackageName` e `updateOwnerPackageName` sono lo Store,
+con `packageSource` 2 (`STORE`). `BOOT_COUNT` si legge ed è passato da 28 a 29. Il disegno resta quello del piano.
+
+**Limiti della prova:**
+- i casi sono girati nell'ordine 2, 3, 1, 4, perché al primo tentativo la richiesta è stata accettata per sbaglio;
+- l'accoppiamento l'ha fatto l'engine e lo stato iniziale dello script è stato scritto a mano;
+- la finestra di sistema del caso 2 non è stata annotata;
+- un solo modello di orologio e APK di debug.
+
+**Per l'app vera:**
+- con l'orologio in carica «Spegni» è disattivato e «Riavvia» non c'è: un testo che chiede un riavvio deve dire
+  di toglierlo prima dalla carica;
+- al primo tentativo Alessio ha accettato la richiesta che doveva rifiutare: prima della finestra di Android lo
+  Store deve dire con chiarezza che cosa si sta per installare.
+
+**Per le prossime prove** (decisione di Alessio): l'orologio resta accoppiato al PC. L'indirizzo si legge con
+`adb mdns services`. Gli script non spengono più il debug senza fili e non fanno dimenticare il PC.
+
 Ogni fase chiude con:
 - verifica completa via `gradle-slots`: `:app` e `:wear` debug e release, test, lint e `lintVitalRelease`;
 - `SECRET_HITS=0` prima di ogni commit;
@@ -192,8 +222,8 @@ Sonnet o Haiku, revisioni a un modello diverso dall'autore.
 
 ## Rischi
 
-- **La prima conferma per un'app nuova sul polso.** Nessuna delle due basi prova che uno Store normale ottenga su
-  Wear OS una conferma di sistema usabile per un pacchetto diverso da sé. È il motivo di O1.
+- **La prima conferma per un'app nuova sul polso.** Superato da O1 sul Galaxy Watch 7. Resta da provare sugli
+  altri modelli.
 - **R8 e Bouncy Castle sulla prima chiave ADB** in release. Rischio strutturale anche in Fluidify, non ancora
   riprodotto.
 - **Timeout di libadb.** Gli adattatori O6 conservano il controllo del socket per interrompere le attese.
@@ -242,12 +272,9 @@ Sonnet o Haiku, revisioni a un modello diverso dall'autore.
 
 Ricontrollo O2+O3 del 2026-12-15 (Claude Opus 5.5): **APPROVATO CON NOTE**, con M1–M7 e B1–B12 chiusi.
 
-- **Prima di O4:**
-  - **N5:** il corpo dei messaggi porta sempre `PROTOCOL_VERSION`. Una v2 farebbe leggere a uno Store v1
-    anche la radice v1 come versione futura, e `HelloRequest` non dichiara l'intervallo del telefono.
-    Va scritto in `protocollo.md` e sistemato nel codice.
-  - **N1:** lo storico filtrato con `problem()` indebolisce il controllo dei conflitti.
-  - **N4:** un'icona non ammessa nasconde l'intera app dal catalogo del polso invece di togliere solo l'icona.
+- **Chiuse il 16/12, prima di O4 e O5:** N1 (conflitti con lo storico), N3 (origini degli APK in `ApkOrigins`
+  e nel contratto), N4 (icona non ammessa → vuota) e N5 (corpo v1 sulla radice v1, intervallo in `HelloRequest`).
+- **In O4:**
   - **Rinviati dalla revisione O1** («Cosa può aspettare O4»):
     - registro per pacchetto con `operationId`;
     - SHA-256 calcolato durante la scrittura;
@@ -256,12 +283,10 @@ Ricontrollo O2+O3 del 2026-12-15 (Claude Opus 5.5): **APPROVATO CON NOTE**, con 
     - autoaggiornamento dello Store;
     - ritmo dei tentativi silenziosi;
     - notifiche.
-- **Prima di O5:** N3. Gli host ammessi per i redirect degli APK vanno scritti nel contratto: GitHub oggi
-  rimanda a `release-assets.githubusercontent.com`.
 - **In O4/O5:** collegare davvero M2 (catalogo locale di prova) e M4 (fiducia condivisa) a `:wear`.
 - **In O8:** eseguire sull'S25 `WatchArchiveTest` (androidTest di M6, oggi solo compilato) e coprire il ramo
   API ≥ 28 della verifica locale (N2).
-- **N6:** `STATO.md` descrive il lotto rosso in modo impreciso. Va corretto al prossimo aggiornamento.
+- **N6:** chiusa il 16/12, `STATO.md` ora descrive il lotto rosso com'è andato.
 
 Ricontrollo O1 del 2026-12-15 (Claude Opus 5.5): **PRONTO CON NOTE**, con C1–C7 e W1–W4 chiusi. Lo script e il
 copione hanno avuto le correzioni N1, N2, N3, N4, N6 e N8, fatte dall'orchestratore e coperte dai test simulati

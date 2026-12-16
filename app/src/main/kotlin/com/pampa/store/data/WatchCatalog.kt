@@ -172,7 +172,7 @@ internal fun WearInfo?.select(
 
     // L'identità dei byte per uno stesso codice vale anche fra canali e nello storico.
     val seen = mutableMapOf<Long, String>()
-    for (release in sequenceOf(stable, beta).filterNotNull() + history.asSequence().filter { it.problem() == null }) {
+    for (release in listOfNotNull(stable, beta) + history) {
         if (release.versionCode <= 0 || !digest.matches(release.sha256)) continue
         val previous = seen.put(release.versionCode, release.sha256)
         if (previous != null && !previous.equals(release.sha256, ignoreCase = true)) {

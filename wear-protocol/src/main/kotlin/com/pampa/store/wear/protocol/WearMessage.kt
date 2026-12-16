@@ -15,7 +15,8 @@ object Capabilities {
 
 @Serializable
 sealed class WearMessage {
-    val protocolVersion: Int = PROTOCOL_VERSION
+    /** Versione del messaggio. Sulla radice v1 resta 1 anche se [PROTOCOL_VERSION] cresce. */
+    val protocolVersion: Int = 1
 }
 
 @Serializable
@@ -36,7 +37,11 @@ data class Hello(
 
 @Serializable
 @SerialName("hello-request")
-data class HelloRequest(val capabilities: List<String> = emptyList()) : WearMessage()
+data class HelloRequest(
+    val capabilities: List<String> = emptyList(),
+    val minProtocolVersion: Int = 1,
+    val maxProtocolVersion: Int = PROTOCOL_VERSION,
+) : WearMessage()
 
 @Serializable
 @SerialName("inventory")

@@ -24,13 +24,19 @@ il prefisso `/pampa-store/` per poter riconoscere anche le versioni future.
 
 Il primo scambio avviene in v1. Il saluto `Hello` dichiara `minProtocolVersion` e `maxProtocolVersion`
 inclusi. Se assenti valgono entrambi 1. L'intervallo deve comprendere la versione del messaggio.
-Per le altre operazioni si usa la versione comune più alta. Una radice `/pampa-store/vN/` con N > 1
+Anche `hello-request` porta l'intervallo del telefono, con le stesse regole, così il polso conosce la
+versione comune per i messaggi che inizia lui. Per le altre operazioni si usa la versione comune più alta. Una radice `/pampa-store/vN/` con N > 1
 dà `FutureVersion(N)` in questo decoder prima di leggere il corpo. Sui percorsi v1 vale il controllo
 di `protocolVersion` nel corpo. Il tipo deve coincidere con il percorso.
 
+**Sulla radice v1 il corpo porta sempre `protocolVersion: 1`**, anche quando lo scrive uno Store più nuovo.
+Il campo dipende dalla versione del messaggio e non dalla versione più alta che lo Store conosce. Con un 2
+nel corpo, uno Store v1 sul polso leggerebbe come futura anche l'offerta che lo aggiorna e servirebbe di
+nuovo ADB.
+
 `WearCodec.encode` genera JSON UTF-8 o restituisce `null` per dati incoerenti o troppi byte. Il limite
-del catalogo è **64 KiB dopo la codifica**, anche con meno di 64 voci. Il telefono omette solo le voci
-con URL icona non valido. Sono ammessi un URL vuoto o HTTPS sulla porta standard verso `github.com`
+del catalogo è **64 KiB dopo la codifica**, anche con meno di 64 voci. Un URL icona non valido si invia
+vuoto e l'app resta nel catalogo. Sono ammessi un URL vuoto o HTTPS sulla porta standard verso `github.com`
 e `raw.githubusercontent.com` senza credenziali. Il ricevente ricontrolla questi vincoli e deve
 applicarli anche ai redirect. Il catalogo serve solo alla consultazione.
 
@@ -41,6 +47,9 @@ nell'intersezione calcolata da `Capabilities.negotiate` sui due saluti. Le capac
 `catalog` e `install-request`. Anche **ogni nuovo valore di enum** (`phase`, `reason`, `channel`)
 richiede una capacità specifica negoziata prima dell'invio. Senza di essa si invia un valore v1
 compatibile oppure si rinuncia all'estensione. Un enum sconosciuto resta illeggibile.
+
+Gli APK si scaricano solo dalle origini di `ApkOrigins`, l'unico elenco per telefono e polso. Il controllo
+vale per l'URL iniziale e per **ogni** redirect. Le origini delle icone sono un elenco diverso.
 
 ## Identità e consegna
 

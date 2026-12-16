@@ -22,7 +22,7 @@ object WearCodec {
     fun encode(message: WearMessage): ByteArray? {
         val outgoing = when (message) {
             is Offer -> message.copy(notes = shortNotes(message.notes))
-            is Catalog -> message.copy(apps = message.apps.filter { it.iconUrl.isIconUrl() })
+            is Catalog -> message.copy(apps = message.apps.map { if (it.iconUrl.isIconUrl()) it else it.copy(iconUrl = "") })
             else -> message
         }
         if (!outgoing.isValid()) return null

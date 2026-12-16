@@ -197,16 +197,53 @@ class WearCodecTest {
     }
 
     @Test
-    fun scartaSoloLeVociConIconeNonAmmesse() {
+    fun unIconaNonAmmessaSparisceMaLAppRestaNelCatalogo() {
         val valid = entry.copy(iconUrl = "https://raw.githubusercontent.com/pampa/icona")
         val wire = roundTrip("catalog", Catalog(listOf(valid)))
         assertEquals(Decoded.Unreadable, read(Endpoint.CATALOG, wire.replace("raw.githubusercontent.com", "example.org")))
         for (bad in listOf("https://example.org/i", "https://github.com/a b", "https://github.com:8000/i",
             "https://github.com.evil.test/i", "https://user@github.com/i", "file:///icona")) {
-            val bytes = requireNotNull(WearCodec.encode(
-                Catalog(listOf(valid, entry.copy(id = "altra", packageName = "a.b", iconUrl = bad))),
-            ))
-            assertEquals(Decoded.Valid(Catalog(listOf(valid))), WearCodec.decode(Endpoint.CATALOG.path, bytes))
+            val other = entry.copy(id = "altra", packageName = "a.b", iconUrl = bad)
+            val bytes = requireNotNull(WearCodec.encode(Catalog(listOf(valid, other))))
+            assertEquals(Decoded.Valid(Catalog(listOf(valid, other.copy(iconUrl = "")))),
+                WearCodec.decode(Endpoint.CATALOG.path, bytes))
+        }
+    }
+
+    @Test
+    fun laRichiestaDiSalutoDichiaraLeVersioniDelTelefono() {
+        val raw = roundTrip("hello-request", HelloRequest(listOf(Capabilities.CATALOG), maxProtocolVersion = 3))
+        assertTrue(raw, raw.contains(""""minProtocolVersion":1"""))
+        assertTrue(raw, raw.contains(""""maxProtocolVersion":3"""))
+        // Un telefono che non dichiara l'intervallo parla solo la v1.
+        assertEquals(Decoded.Valid(HelloRequest()),
+            read(Endpoint.HELLO_REQUEST, """{"type":"hello-request","protocolVersion":1,"capabilities":[]}"""))
+        assertNull(WearCodec.encode(HelloRequest(minProtocolVersion = 2, maxProtocolVersion = 2)))
+        assertNull(WearCodec.encode(HelloRequest(maxProtocolVersion = 0)))
+    }
+
+    @Test
+    fun sullaRadiceV1IlCorpoPortaSempreUno() {
+        val all = listOf(HelloRequest(), offer, Cancel(watch, operation),
+            Status(watch, operation, Phase.ACCEPT), Hello(watch, "9", 9, 36, listOf("arm64-v8a"), maxProtocolVersion = 9))
+        for (message in all) {
+            assertTrue(message.endpoint.path.startsWith("/pampa-store/v1/"))
+            val wire = requireNotNull(WearCodec.encode(message)).decodeToString()
+            assertTrue(wire, wire.contains(""""protocolVersion":1,""") || wire.contains(""""protocolVersion":1}"""))
+        }
+    }
+
+    @Test
+    fun gliApkArrivanoSoloDaGithubAncheDopoIRedirect() {
+        for (good in listOf(
+            "https://github.com/Casual76/Fluidify/releases/download/stable-v1/app-wear.apk",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/1?sp=r&sig=a%2Bb",
+            "https://objects.githubusercontent.com:443/x",
+        )) assertTrue(good, ApkOrigins.isAllowed(good))
+        for (bad in listOf("", "http://github.com/x", "https://raw.githubusercontent.com/x", "https://example.org/x",
+            "https://github.com.evil.test/x", "https://user@github.com/x", "https://github.com:8443/x",
+            "https://github.com/a b", "//github.com/x", "file:///x", "https://evil.githubusercontent.com/x")) {
+            assertEquals(bad, false, ApkOrigins.isAllowed(bad))
         }
     }
 }

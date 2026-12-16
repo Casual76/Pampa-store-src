@@ -182,6 +182,18 @@ class WatchCatalogTest {
     }
 
     @Test
+    fun unaReleaseStoricaCheOggiNonSarebbeAmmessaContaComunqueNeiConflitti() {
+        val sha = "f".repeat(64)
+        for (old in listOf(release.copy(sha256 = sha, targetSdk = 34), release.copy(sha256 = sha, abis = listOf("armeabi-v7a")),
+            release.copy(sha256 = sha, apkAsset = "a.zip"))) {
+            for (channel in Channel.entries) {
+                assertEquals(WatchReleaseResult.Invalid(WatchProblem.CONFLICT),
+                    app.copy(wear = info.copy(history = listOf(old))).watchRelease(channel, published))
+            }
+        }
+    }
+
+    @Test
     fun soloAbiNoteConAlmenoUnaA64Bit() {
         for (abis in listOf(listOf("armeabi-v7a"), listOf("foo", "arm64-v8a"), listOf("x86"))) {
             val entry = app.copy(wear = info.copy(stable = release.copy(abis = abis)))
