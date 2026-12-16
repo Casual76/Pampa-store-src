@@ -119,11 +119,8 @@ internal class VerifiedApk private constructor(
             val info = context.packageManager.getPackageArchiveInfo(file.path, flags) ?: throw Rejected(Reason.PACKAGE)
             val app = info.applicationInfo ?: throw Rejected(Reason.PACKAGE)
             val signers = info.signingInfo?.apkContentsSigners.orEmpty().map { it.sha256() }
-            var split = !info.splitNames.isNullOrEmpty()
             val abis = ZipFile(file).use { zip ->
-                if (zip.getEntry("AndroidManifest.xml") != null) {
-                    split = split || context.packageManager.requiresSplits(file, app)
-                }
+                if (zip.getEntry("AndroidManifest.xml") == null) throw Rejected(Reason.PACKAGE)
                 zip.entries().asSequence().map { it.name }
                     .filter { it.startsWith("lib/") && it.endsWith(".so") }
                     .map { it.substringAfter('/').substringBefore('/') }.toSet()
@@ -134,7 +131,7 @@ internal class VerifiedApk private constructor(
                     it.name == PackageManager.FEATURE_WATCH && it.flags and FeatureInfo.FLAG_REQUIRED != 0
                 },
                 app.metaData?.getBoolean("com.pampa.store.WEAR_APK") == true,
-                split,
+                !info.splitNames.isNullOrEmpty() || context.packageManager.requiresSplits(file, app),
             )
             archive.problem(offer, trust, Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toSet())?.let { throw Rejected(it) }
             if (info.packageName != context.packageName && info.requestedPermissions.orEmpty().any {
