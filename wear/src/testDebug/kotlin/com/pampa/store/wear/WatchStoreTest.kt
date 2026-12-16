@@ -222,7 +222,7 @@ class WatchStoreTest {
     @Test fun rinunciaDelTelefonoDuranteUnAltroTrasferimento() = scenario { offer ->
         request(entry)
         val pending = waitFor<InstallRequest>()
-        val other = offer.copy(packageName = "dev.pampa.fluidify.e4")
+        val other = offer.copy(operationId = WearIds.newOperationId(), packageName = "dev.pampa.fluidify.e4")
         send(other)
         send(Cancel(pending.watchInstallId, pending.operationId))
         assertNull(state.value.request)
