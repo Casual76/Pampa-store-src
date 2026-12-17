@@ -9,7 +9,10 @@ private val local = mapOf(
     "dev.pampa.fluidify.e4" to setOf(PC),
     "dev.pampa.fluidweather.debug" to setOf(VM),
     "dev.antigravity.classevivaexpressive.debug" to setOf(VM),
-    "com.pampa.store.debug" to setOf(VM),
+    "com.pampa.store.debug" to setOf(PC),
+    // Le due app di prova di `:wear-probe`. Nessuna app Pampa usa questi nomi.
+    "dev.pampa.fluidweather.dev" to setOf(PC),
+    "dev.antigravity.classevivaexpressive.dev" to setOf(PC),
 )
 internal val watchTrust = WatchTrust.testing(setOf(".debug", ".dev", ".e4"), local)
 internal val installable = local.keys

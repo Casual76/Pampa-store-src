@@ -143,14 +143,14 @@ class StoreUiTest {
     }
 
     @Test fun aggiornamentiAutomaticiHannoRuoloEStato() {
-        var enabled = false
+        var enabled = true
         home(StoreState(allowed = true), {}, { enabled = it })
         tap(hasText("Impostazioni"))
         val toggle = hasText("Aggiornamenti automatici") and
             SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
         compose.onNode(hasScrollAction()).performScrollToNode(toggle)
-        compose.onNode(toggle).assertIsOff().performClick()
-        compose.runOnIdle { assertTrue(enabled) }
+        compose.onNode(toggle).assertIsOn().performClick()
+        compose.runOnIdle { assertFalse(enabled) }
     }
 
     private fun transfer(phase: com.pampa.store.wear.protocol.Phase, own: Boolean, progress: Float = 0f) = Transfer(offer,
@@ -191,7 +191,7 @@ class StoreUiTest {
     }
 
     @Test fun ilConsensoSenzaTelefonoEUnInterruttoreAParteSpentoDiSerie() {
-        val state = mutableStateOf(StoreState(allowed = true, automatic = true))
+        val state = mutableStateOf(StoreState(allowed = true))
         var automatic = 0
         home(state.value, {}, { automatic++ }, current = { state.value },
             alone = { state.value = state.value.copy(alone = it) }, direction = LayoutDirection.Rtl)

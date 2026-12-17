@@ -107,12 +107,12 @@ internal class Autonomy(
             store.save(saved.withNotice(app.packageName, Reason.SPACE))
             return
         }
-        if (!scheduleDownload(context, id, app.packageName, app.sizeBytes))
+        if (!scheduleDownload(context, id, app.packageName))
             return close(pending, OwnFailure(Reason.INSTALLER))
         awaitWifi(id)
     }
 
-    /** Il lavoro parte quando c'è il Wi-Fi, ma non lo accende lui. Lo si chiede qui e lo si tiene al massimo un minuto. */
+    /** Senza nessuna rete il lavoro non parte, e non accende il Wi-Fi. Lo si chiede qui e lo si tiene al massimo un minuto. */
     private fun awaitWifi(id: String) {
         waiting?.cancel()
         waiting = store.scope.launch {

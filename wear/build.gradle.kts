@@ -85,6 +85,9 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.packaging.dex.useLegacyPackaging.set(true)
+        // Solo per provare l'aggiornamento dello Store stesso sul polso.
+        val version = providers.gradleProperty("pampa.wear.debugVersionCode").orNull?.toInt()
+        if (version != null) variant.outputs.forEach { it.versionCode.set(version) }
     }
 }
 

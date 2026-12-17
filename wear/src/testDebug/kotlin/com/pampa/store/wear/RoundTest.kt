@@ -57,6 +57,8 @@ internal class RoundTest : WatchFixture() {
     private fun downloads() = wifi.urls.count { it.startsWith("https://github.com/") }
 
     @Test fun senzaConsensoNonSuccedeNiente() = alone(consent = false) {
+        // È un consenso a parte: quello del telefono, acceso di serie, non basta.
+        assertTrue(state.value.automatic)
         assertFalse(state.value.alone)
         later(30 * DAY)
         refresh()
@@ -64,11 +66,6 @@ internal class RoundTest : WatchFixture() {
         assertTrue(jobs().isEmpty())
         assertTrue(wifi.uses.isEmpty())
         assertEquals(1L, version(name))
-        // È un consenso a parte: quello del telefono non lo accende.
-        automatic(true)
-        refresh()
-        assertFalse(state.value.alone)
-        assertTrue(jobs().isEmpty())
     }
 
     @Test fun dopoSetteGiorniAggiornaTutteConUnControlloSolo() = alone {
@@ -543,6 +540,7 @@ internal class RoundTest : WatchFixture() {
 
     @Test fun ilConsensoTelefonicoNonValePerIlPolsoENemmenoIlContrario() = alone { offer ->
         link.online = true
+        automatic(false)
         send(offer.copy(manual = false))
         assertEquals(Reason.AUTO_UPDATE_OFF, waitFor<Status> { it.operationId == offer.operationId }.reason)
         forget()

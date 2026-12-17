@@ -75,6 +75,7 @@ internal class WatchStoreTest : WatchFixture() {
             cancel(other.operationId)
             assertEquals(pending, state.value.request?.message)
         }
+        automatic(false)
         send(offer.copy(manual = false))
         assertEquals(Reason.AUTO_UPDATE_OFF, waitFor<Status> { it.operationId == offer.operationId }.reason)
         assertEquals(pending, state.value.request?.message)
@@ -190,12 +191,14 @@ internal class WatchStoreTest : WatchFixture() {
     }
 
     @Test fun unRifiutoAutomaticoNonDiventaUnAvviso() = scenario { offer ->
+        automatic(false)
         send(offer.copy(manual = false))
         assertEquals(Reason.AUTO_UPDATE_OFF, waitFor<Status>().reason)
         assertNull(state.value.notices[entry.packageName])
     }
 
     @Test fun salutoRecuperaLaRicevutaNonConsegnata() = scenario { offer ->
+        automatic(false)
         link.loseStatus = true
         send(offer.copy(manual = false))
         flush()
@@ -373,6 +376,19 @@ internal class WatchStoreTest : WatchFixture() {
         assertEquals(offer, recovered.offer)
         assertNotEquals(session.sessionId, recovered.sessionId)
         assertEquals(Phase.COMMITTED, recovered.phase)
+    }
+
+    @Test fun gliAutomaticiSonoAccesiDiSerieEUnNoResta() = scenario { offer ->
+        assertTrue(waitFor<Hello>().autoUpdate)
+        shadowOf(app.packageManager).installPackage(watchPackageInfo(entry.packageName, 1, signature))
+        send(offer.copy(manual = false))
+        assertEquals(WirePhase.ACCEPT, waitFor<Status> { it.operationId == offer.operationId }.phase)
+        // Acceso di serie non vuol dire anche senza telefono.
+        assertFalse(state.value.alone)
+        automatic(false)
+        val next = store()
+        next.start()
+        assertFalse(next.state.value.automatic)
     }
 
     @Test fun gliAggiornamentiAutomaticiSpentiPrimaDelJobFermanoLaSessione() = scenario { original ->

@@ -214,6 +214,30 @@ internal class AutonomyTest : WatchFixture() {
         assertClean(this)
     }
 
+    /** Col telefono che torna c'è già il suo Bluetooth: il lavoro parte e chiede il Wi-Fi insieme a chi lo aspettava. */
+    @Test fun ilLavoroPuoPartirePrimaDelWifi() = scenario {
+        wifi.available = false
+        val first = ask()
+        download(first)
+        until { state.value.request == null }
+        assertEquals(Trouble.NO_WIFI, trouble())
+        assertClean(this)
+        publish(name)
+        serve()
+        wifi.available = true
+        val ready = CompletableDeferred<Unit>()
+        wifi.opening = { ready.await() }
+        val asked = wifi.uses.size
+        val id = ask()
+        val job = scope.launch { download(id) }
+        until { wifi.uses.size == asked + 2 }
+        assertEquals(id, state.value.request?.message?.operationId)
+        ready.complete(Unit)
+        job.join()
+        assertEquals(Phase.COMMITTED, state.value.sessions.single().phase)
+        until { wifi.held == 0 }
+    }
+
     @Test fun seIlWifiCadeAMetaLoDiceEButtaIlParziale() = scenario {
         publish(name)
         // Un server vero che si ferma a metà della risposta.

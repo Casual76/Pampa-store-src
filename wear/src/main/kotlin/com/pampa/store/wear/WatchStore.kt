@@ -48,7 +48,8 @@ internal data class StoreRecord(
     val common: Set<String> = emptySet(),
     val catalog: Catalog? = null,
     val updated: Long = 0,
-    val automatic: Boolean = false,
+    /** Gli aggiornamenti portati dal telefono vicino, accesi di serie. Un'app non ancora gestita chiede sempre una conferma. */
+    val automatic: Boolean = true,
     val channels: Map<String, ReleaseChannel> = emptyMap(),
     val request: PendingRequest? = null,
     val transfer: Transfer? = null,
@@ -58,7 +59,7 @@ internal data class StoreRecord(
     val schema: Int = 1,
     /** Motivi che il protocollo non ha, accanto a [notices]. Si scrivono solo con [withNotice] e [withoutNotice]. */
     val troubles: Map<String, Trouble> = emptyMap(),
-    /** Il consenso ad aggiornare senza telefono. Distinto da [automatic] e spento di serie. */
+    /** Il consenso ad aggiornare senza telefono. Distinto da [automatic] e, al contrario, spento di serie. */
     val alone: Boolean = false,
     val quiet: Quiet = Quiet(),
     /** Le app ancora da guardare in un giro cominciato. */
@@ -86,7 +87,7 @@ internal data class StoreState(
     val updated: Long = 0,
     val allowed: Boolean = false,
     val notificationsAllowed: Boolean = false,
-    val automatic: Boolean = false,
+    val automatic: Boolean = true,
     val channels: Map<String, ReleaseChannel> = emptyMap(),
     val installed: List<InventoryEntry> = emptyList(),
     val request: PendingRequest? = null,

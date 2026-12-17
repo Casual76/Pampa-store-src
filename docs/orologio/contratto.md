@@ -31,7 +31,9 @@ try {
   diventare installer o proprietario degli aggiornamenti di un pacchetto release. Lo stesso vale per
   l'aggiornamento dello Store. Nella release QA minificata con ID di prova l'unica eccezione alla
   sola consultazione è la prima installazione ADB di `:wear` con nome esatto `com.pampa.store.debug`,
-  firma VM e catalogo locale di prova. Restano esclusi tutti i pacchetti release e le altre app.
+  firma debug del PC e catalogo locale di prova. Restano esclusi tutti i pacchetti release e le altre app.
+- Le build dello Store per i dispositivi si compilano sul PC, con la sua chiave debug. `dev.pampa.fluidweather.dev` e
+  `dev.antigravity.classevivaexpressive.dev` sono riservati alle due app di prova di `:wear-probe`.
 - Lo Store release accetta solo nomi e firme pubblicati. Nessun manifest può autorizzare una chiave nuova.
   Ogni app comunica allo Store l'impronta SHA-256 del certificato delle proprie build di prova.
 - La pagina di download apre l'ultima release stabile dello Store. Le beta restano escluse.

@@ -49,10 +49,12 @@ internal class AutonomyJobsTest {
     @Before fun started() = runBlocking { app.enqueue { }.join() }
 
     @Test fun ilGestoELoScaricamentoDellUtenteDovEsiste() {
-        assertTrue(scheduleDownload(app, "a", "dev.pampa.fluidify", 5_000))
+        assertTrue(scheduleDownload(app, "a", "dev.pampa.fluidify"))
         val job = scheduler.allPendingJobs.single()
-        assertTrue(checkNotNull(job.requiredNetwork).hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
-        assertEquals(5_000, job.estimatedNetworkDownloadBytes)
+        // Col telefono di nuovo vicino la rete di serie è il Bluetooth: un vincolo sul Wi-Fi terrebbe fermo il lavoro.
+        assertFalse(checkNotNull(job.requiredNetwork).hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+        assertEquals(JobInfo.NETWORK_TYPE_ANY, job.networkType)
+        assertEquals(JobInfo.NETWORK_BYTES_UNKNOWN.toLong(), job.estimatedNetworkDownloadBytes)
         assertTrue(job.isPersisted)
         assertEquals(sdk < 34, job.isExpedited)
         if (sdk >= 34) assertTrue(job.isUserInitiated)
@@ -64,7 +66,7 @@ internal class AutonomyJobsTest {
 
     @Test fun seAndroidNonVuoleNessunLavoroNonSiPrometteNiente() {
         shadowOf(scheduler).failOnJob(2)
-        assertFalse(scheduleDownload(app, "a", "dev.pampa.fluidify", 5_000))
+        assertFalse(scheduleDownload(app, "a", "dev.pampa.fluidify"))
     }
 
     @Test fun ilGiroAspettaLaRicaricaENonIlWifiCheNonAccenderebbe() {

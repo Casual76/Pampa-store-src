@@ -4,7 +4,7 @@ import android.content.Context
 import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
 import com.pampa.store.data.LocalWatchCatalog
-import com.pampa.store.data.WATCH_VM_SIGNER
+import com.pampa.store.data.WATCH_PC_SIGNER
 import com.pampa.store.wear.protocol.WatchTrust
 import com.pampa.store.wear.protocol.WearRelease
 import java.io.File
@@ -16,7 +16,7 @@ internal const val AdbStorePackage = "com.pampa.store.debug"
 // Profilo dedicato alla prima installazione. Il catalogo pubblico della QA resta in anteprima.
 internal val adbStoreTrust = WatchTrust.testing(
     suffixes = setOf(".debug"),
-    pins = mapOf(AdbStorePackage to setOf(WATCH_VM_SIGNER)),
+    pins = mapOf(AdbStorePackage to setOf(WATCH_PC_SIGNER)),
 )
 
 internal suspend fun obtainStore(context: Context, catalog: CachedCatalog, channel: Channel, target: File): WearRelease {

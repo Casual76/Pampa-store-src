@@ -3,7 +3,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="Prova Pampa"
+        android:label="${nome}"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />

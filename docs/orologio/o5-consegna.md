@@ -60,7 +60,8 @@ riapre lo stato. Sul telefono suona solo quella notifica, le altre fasi aggiorna
 
 Al rinnovo periodico o manuale del catalogo si chiedono inventari freschi. Le app nuove richiedono
 un gesto. Solo con il consenso nel saluto si accodano aggiornamenti automatici per codici superiori,
-a partire dallo Store. Il canale iniziale deriva da quello installato sul telefono o dalle preferenze.
+a partire dallo Store. Il consenso è **acceso di serie** (Alessio, 17/12) e si spegne dall'orologio. Un'app
+non ancora gestita chiede comunque la conferma sul polso, e un rifiuto vale per quella versione. Il canale iniziale deriva da quello installato sul telefono o dalle preferenze.
 Si può cambiarlo separatamente per orologio e app. Installare dal polso fissa il canale solo se è diverso da quello mostrato.
 
 ## Richiesta a engine-transfer

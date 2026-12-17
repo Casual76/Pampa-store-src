@@ -6,7 +6,7 @@ telefono manca da 7 giorni. Le decisioni sono la 1, la 2 e la 4 di [piano.md](pi
 | | Gesto | Giro |
 |---|---|---|
 | Parte | «Installa» o «Aggiorna» senza telefono vicino | 7 giorni senza telefono, poi al massimo una volta al giorno |
-| Consenso | il tocco | «Aggiorna anche senza telefono», spento di serie |
+| Consenso | il tocco | «Aggiorna anche senza telefono», spento di serie. Non è «Aggiornamenti automatici», che vale col telefono vicino ed è acceso |
 | Rete | Wi-Fi, anche a consumo | Wi-Fi non a consumo |
 | Carica | come per un'offerta del telefono | obbligatoria |
 | App | qualunque app del catalogo | solo quelle installate e già gestite dallo Store, lo Store per primo |
@@ -35,7 +35,9 @@ I byte scaricati prendono la strada di quelli ricevuti: `<operationId>-part.apk`
 
 - **`DownloadJob`**, per il gesto. Da Android 14 è un trasferimento avviato dall'utente (`setUserInitiated`). Con
   Android 13, o se il sistema lo rifiuta perché l'app non è più visibile, è un lavoro urgente e poi uno ordinario. Finisce
-  quando i byte ci sono tutti.
+  quando i byte ci sono tutti. Vuole una rete qualunque, non il Wi-Fi: JobScheduler guarda solo la rete di serie, che col
+  telefono vicino è il suo Bluetooth. Il Wi-Fi lo chiede il lavoro. Anche la dimensione non si dichiara, perché il sistema la
+  confronterebbe con la velocità del Bluetooth.
 - **`CountJob`**, ogni 6 ore e solo col consenso. Aggiorna il conto dei 7 giorni e prepara il giro.
 - **`RoundJob`**, in carica. Non ha un vincolo di rete, perché JobScheduler aspetterebbe un Wi-Fi che nessuno accende. La
   rete la chiede il giro quando parte.
@@ -96,10 +98,10 @@ Niente di tutto questo è stato provato su un orologio. Per non aspettare 7 gior
 6. Telefono che torna a metà giro, con un suo aggiornamento in coda per la stessa app.
 7. Togliere l'orologio dalla carica durante un download e durante un'installazione.
 8. Consumo in una settimana con il consenso acceso, anche in Doze, e quante volte parte `CountJob`.
-9. **Il dubbio più serio (D1).** «Installa» col telefono lontano, poi riaccendere il Bluetooth entro 5 secondi. JobScheduler
-   valuta il vincolo sulla rete di serie: se torna a essere il telefono, il lavoro può restare «In attesa del Wi-Fi» fino a
-   15 minuti. Guardare il lavoro 2 in `dumpsys jobscheduler`. Se succede: vincolo di rete generico, e il Wi-Fi si chiede nel
-   lavoro come fa il giro.
+9. **D1, chiuso nel codice il 17/12.** «Installa» col telefono lontano, poi riaccendere il Bluetooth entro 5 secondi. Il lavoro
+   aveva un vincolo sul Wi-Fi e poteva restare «In attesa del Wi-Fi» fino a 15 minuti. Ora il vincolo è una rete qualunque e il
+   Wi-Fi si chiede nel lavoro, come fa il giro. Con `adb` il Wi-Fi dell'orologio è già acceso, quindi la forma peggiore non si
+   riproduce: in O8 si controlla la strada intera e che il lavoro 2 non resti fermo in `dumpsys jobscheduler`.
 10. **D2.** Tocco senza Wi-Fi raggiungibile e schermo spento subito: per quanto resta la richiesta in `dumpsys connectivity`?
     I 30 secondi li conta l'app, quindi a CPU sospesa possono allungarsi. Rimedio: il limite di `requestNetwork`.
 11. Router spento a metà download: il messaggio è quello giusto?
@@ -108,7 +110,8 @@ Niente di tutto questo è stato provato su un orologio. Per non aspettare 7 gior
 ## Revisione
 
 17/12/2026, Claude Opus 5.5 indipendente: **APPROVATO CON NOTE**. Nessuna strada verso un'installazione senza gesto o consenso,
-né verso un APK non ammesso. N1–N7 sono chiusi con le loro prove, N8 è la nota sui doppioni qui sopra. D1 e D2 aspettano O8.
+né verso un APK non ammesso. N1–N7 sono chiusi con le loro prove, N8 è la nota sui doppioni qui sopra. D1 è chiuso con il rimedio proposto dal revisore, D2 aspetta
+una prova senza `adb`.
 
 Ricontrollo dell'unione con l'incontro telefono ↔ polso, stesso giorno (Claude Opus 5.5, un altro revisore): **APPROVATO CON
 NOTE**. Chiusi R1 (un'app che non finisce mai fermava le altre), R2 («Già installata» mostrata come errore) e R3 (quattro

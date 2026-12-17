@@ -89,10 +89,15 @@ class WatchDebugTest {
         assertFalse(currentWatchTrust.matches(pkg, listOf(vm)))
         assertFalse(currentWatchTrust.matches("dev.pampa.fluidify.dev", listOf(pc)))
         assertTrue(currentWatchTrust.matches("dev.pampa.fluidweather.debug", listOf(vm)))
-        assertTrue(currentWatchTrust.matches("com.pampa.store.debug", listOf(vm)))
+        assertTrue(currentWatchTrust.matches("com.pampa.store.debug", listOf(pc)))
+        assertFalse(currentWatchTrust.matches("com.pampa.store.debug", listOf(vm)))
         assertFalse(currentWatchTrust.matches("dev.pampa.pampai.debug", listOf(vm)))
         assertFalse(currentWatchTrust.matches("dev.antigravity.classevivaexpressive.debug", listOf(pc)))
         assertTrue(currentWatchTrust.matches("dev.antigravity.classevivaexpressive.debug", listOf(vm)))
+        for (probe in listOf("dev.pampa.fluidweather.dev", "dev.antigravity.classevivaexpressive.dev")) {
+            assertTrue(currentWatchTrust.matches(probe, listOf(pc)))
+            assertFalse(currentWatchTrust.matches(probe, listOf(vm)))
+        }
     }
 
     @Test

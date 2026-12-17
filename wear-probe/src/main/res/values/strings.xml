@@ -1,3 +1,3 @@
 <resources>
-    <string name="version">Prova Pampa\nv%1$d</string>
+    <string name="version">%1$s\nv%2$d\nAperture: %3$d</string>
 </resources>

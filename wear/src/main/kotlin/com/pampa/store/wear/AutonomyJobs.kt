@@ -26,15 +26,18 @@ private fun JobScheduler.accepts(job: JobInfo.Builder): Boolean = runCatching { 
 /**
  * Il download chiesto con un gesto. Da Android 14 è un trasferimento dell'utente: parte subito, non consuma la quota dei
  * lavori e si ferma dal sistema. Prima, o se Android lo rifiuta perché l'app non è più visibile, è un lavoro urgente.
+ *
+ * Il vincolo è una rete qualunque e senza stima dei byte. JobScheduler guarda solo la rete di serie, e quando il telefono
+ * torna è il suo Bluetooth: col vincolo sul Wi-Fi il lavoro resterebbe fermo anche a Wi-Fi acceso. Il Wi-Fi lo chiede il
+ * lavoro, come fa il giro, e i byte passano solo da lì.
  */
-internal fun scheduleDownload(context: Context, id: String, name: String, size: Long): Boolean {
+internal fun scheduleDownload(context: Context, id: String, name: String): Boolean {
     fun job() = builder(context, DOWNLOAD_JOB, DownloadJob::class.java)
         .setExtras(PersistableBundle().apply {
             putString(OPERATION, id)
             putString(PACKAGE, name)
         })
-        .setRequiredNetwork(wifiRequest(free = false))
-        .setEstimatedNetworkBytes(size, JobInfo.NETWORK_BYTES_UNKNOWN.toLong())
+        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
     val scheduler = jobs(context)
     if (Build.VERSION.SDK_INT >= 34 && scheduler.accepts(job().setUserInitiated(true))) return true
     return scheduler.accepts(job().setExpedited(true)) || scheduler.accepts(job())

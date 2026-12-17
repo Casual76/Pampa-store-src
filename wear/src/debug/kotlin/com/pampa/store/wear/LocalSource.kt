@@ -15,6 +15,9 @@ internal fun releaseSource(context: Context): ReleaseSource = LocalSource(contex
 internal class LocalSource(private val context: Context, private val trust: WatchTrust) : ReleaseSource {
     private val directory get() = context.getExternalFilesDir(null)
 
+    // Nasce con lo Store, prima di `adb push`: una cartella creata da adb l'app non la legge.
+    init { directory }
+
     override fun read(packages: Set<String>, connect: Connect, check: () -> Unit): Map<String, Listing> {
         val file = directory?.resolve("watch-catalog.json")
         val entries = try {

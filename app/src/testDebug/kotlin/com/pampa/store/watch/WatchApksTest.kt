@@ -20,12 +20,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = Application::class)
 class WatchApksTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
-    private val pkg = "dev.pampa.fluidweather.debug"
+    private val pkg = "dev.pampa.fluidweather.dev"
     private val entry = watchFixture(pkg)
     private val local = context.cacheDir.resolve("locale.apk").apply { writeText("x") }
     private val release = entry.wear!!.stable!!.copy(sha256 = sha256Hex(local))
     private val app = WatchApp(entry.id, entry.name, pkg, Channel.STABLE, WatchReleaseResult.Valid(release), null, null)
-    private var archive = StoreArchive(pkg, listOf(WATCH_VM_SIGNER), release.versionCode, release.minSdk, release.targetSdk,
+    private var archive = StoreArchive(pkg, listOf(WATCH_PC_SIGNER), release.versionCode, release.minSdk, release.targetSdk,
         release.abis.toSet(), true, true)
     private val apks = WatchApks(context) { archive }
     private val cache = context.cacheDir.resolve("watch-delivery")

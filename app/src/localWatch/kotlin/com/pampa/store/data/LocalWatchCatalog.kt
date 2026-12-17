@@ -15,7 +15,8 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.serialization.json.Json
 
-internal const val WATCH_VM_SIGNER = "f95bf6c3858e4730f4fe9d46a0958a4c3083d568ab67bc5c649d5336277ed1fe"
+/** La chiave debug del PC: è lì che si compilano le build dello Store per i dispositivi. */
+internal const val WATCH_PC_SIGNER = "d7a409a3686ee645449d08741e8015af3f2fef436058167b0b86b6003e12497e"
 
 /** Solo debug e collaudo, su un thread di I/O. Il manifest locale può scegliere una build, mai aggiungere fiducia. */
 internal class LocalWatchCatalog private constructor(

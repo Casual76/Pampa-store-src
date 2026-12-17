@@ -267,6 +267,8 @@ Sonnet o Haiku, revisioni a un modello diverso dall'autore.
    sui due lati. Niente ripresa a metà nella prima versione.
 4. **Le app già installate si prendono in carico al primo aggiornamento**, con una conferma sul polso e i dati
    intatti. Niente reinstallazioni forzate via ADB.
+5. **Col telefono vicino gli aggiornamenti automatici sono accesi di serie** (17/12). Si spengono dall'orologio. Quelli
+   senza telefono (decisione 2) restano spenti finché non li attiva l'utente.
 
 ## Note aperte dalle revisioni (da chiudere nelle fasi indicate)
 
@@ -349,4 +351,7 @@ un APK non ammesso.
 
 Revisione di O7 autonomia del 17/12/2026 (Claude Opus 5.5, indipendente): **APPROVATO CON NOTE**. Le note N1–N8 sono chiuse
 dall'orchestratore dopo l'unione; i dubbi su Android D1 e D2 e le prove sul vero sono in [o7-autonomia.md](o7-autonomia.md),
-sezione «O8». **D1 va provato per primo:** con il telefono che torna subito dopo il tocco, il download può restare in attesa.
+sezione «O8». D1 (col telefono che torna subito dopo il tocco il download poteva restare in attesa) è chiuso nel codice.
+
+**O8, prima parte (17/12/2026):** consegna telefono → orologio, copione in [o8-copione.md](o8-copione.md) e script in
+[o8.ps1](o8.ps1). La prima installazione dal telefono si prova a parte, perché alla fine spegne il debug senza fili.

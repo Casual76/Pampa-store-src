@@ -52,9 +52,8 @@ class WatchArchivePackageManager : ShadowApplicationPackageManager() {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, shadows = [WatchArchivePackageManager::class])
 class WatchQaArchiveTest {
-    @Test fun `QA accetta solo lo Store Wear locale firmato VM e ignora la pubblicazione`() = runBlocking {
+    @Test fun `QA accetta solo lo Store Wear locale con la chiave debug del PC e ignora la pubblicazione`() = runBlocking {
         val pkg = "com.pampa.store.debug"
-        val vm = "f95bf6c3858e4730f4fe9d46a0958a4c3083d568ab67bc5c649d5336277ed1fe"
         assertFalse(BuildConfig.DEBUG)
         assertEquals(pkg, BuildConfig.APPLICATION_ID)
         val app = ApplicationProvider.getApplicationContext<Application>()
@@ -74,7 +73,7 @@ class WatchQaArchiveTest {
                 requireNotNull(info.versionName), info.longVersionCode, attributes.minSdkVersion, attributes.targetSdkVersion,
                 abis, "qa", apk.name, apk.length(), sha256Hex(apk),
             )
-            val local = WearInfo(pkg, listOf(vm), stable = release)
+            val local = WearInfo(pkg, listOf(WATCH_PC_SIGNER), stable = release)
             assertTrue(catalog.storeReleases.watchRelease(Channel.STABLE) is WatchReleaseResult.DisplayOnly)
             for (bad in listOf(
                 local.copy(packageName = WatchTrust.STORE_PACKAGE, signers = listOf(PUBLIC_SIGNER)),
