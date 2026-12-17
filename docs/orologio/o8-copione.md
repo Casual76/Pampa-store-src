@@ -1,6 +1,7 @@
 # O8 · Copione della consegna sui dispositivi veri
 
-**Eseguito il 17/12/2026. Esiti in [piano.md](piano.md), sezione «O8, esiti».** Il copione resta per le riprove.
+**Eseguito il 17/12/2026. Esiti in [piano.md](piano.md), sezione «O8, esiti».** La riprova delle correzioni è
+in [o6-copione.md](o6-copione.md): lo script ora vuole anche gli APK `qa`, come scritto lì.
 
 Prova del 17/12/2026 su Galaxy Watch 7 e Galaxy S25, nella finestra data dal thread dell'engine. Dura 90 minuti più 15 di
 ripristino. I minuti sono relativi al VIA (T). Il ripristino comincia **in ogni caso a T+90**.

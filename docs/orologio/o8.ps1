@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-# O8, consegna telefono -> orologio. Si carica con:  . .\o8.ps1 -Telefono <seriale> -Orologio <ip:porta>
+# O8 (consegna telefono -> orologio) e O6 (prima installazione dal telefono). Si carica con:  . .\o8.ps1 -Telefono <seriale> -Orologio <ip:porta>
 # Non disinstalla e non modifica niente fuori dai quattro pacchetti di prova. Non spegne il debug senza fili.
 # Legge e tocca lo schermo solo quando davanti c'è una nostra app: il controllo si fa sul dispositivo, prima di leggere.
 # Notifiche, Bluetooth, rete e log si filtrano sul dispositivo: del resto qui non arriva niente. Non cattura immagini.
@@ -28,10 +28,12 @@ $script:o8Store = 'com.pampa.store.debug'
 $script:o8Nomi = @{ a = 'dev.pampa.fluidweather.dev'; b = 'dev.antigravity.classevivaexpressive.dev'; store = 'com.pampa.store.debug' }
 $script:o8File = "/sdcard/Android/data/$o8Store/files"
 # Nome del file, pacchetto e versionCode attesi. Tutto il resto si legge dall'APK.
-$script:o8Apk = [ordered]@{ 'store-telefono.apk' = @($o8Store, 35) }
+# «qa» è la release minificata col nome di prova: quella con cui si controlla R8 sul vero.
+$script:o8Apk = [ordered]@{ 'store-telefono.apk' = @($o8Store, 35); 'store-telefono-qa.apk' = @($o8Store, 35); 'store-qa.apk' = @($o8Store, 2) }
 foreach ($n in 2, 3) { $o8Apk["store-$n.apk"] = @($o8Store, $n) }
 foreach ($app in 'a', 'b') { foreach ($n in 1..5) { $o8Apk["$app-$n.apk"] = @($o8Nomi[$app], $n) } }
-$script:o8Titoli = @{ a = 'FluidWeather'; b = 'Classeviva Expressive'; store = 'Pampa Store' }
+# Espressioni regolari: il catalogo pubblicato scrive «Classeviva», il resto «ClasseViva».
+$script:o8Titoli = @{ a = 'FluidWeather'; b = 'Classe[Vv]iva Expressive'; store = 'Pampa Store' }
 $script:o8Ammessi = @{}
 $script:o8Visti = @{ telefono = [ordered]@{}; orologio = [ordered]@{} }
 [void][IO.Directory]::CreateDirectory($o8Verbale)
@@ -91,9 +93,14 @@ function Write-O8([string]$Testo) {
 # --- APK -----------------------------------------------------------------------------------------
 
 # Copia gli APK costruiti con i nomi brevi del copione. Lo Store 3 si costruisce a parte: prima copiare il 2.
-function Copy-O8Apk([string]$Worktree, [ValidateSet(2, 3)][int]$Store) {
-    $copie = @{ "store-$Store.apk" = 'wear/build/outputs/apk/debug/wear-debug.apk' }
-    if ($Store -eq 2) {
+function Copy-O8Apk([string]$Worktree, [ValidateSet('2', '3', 'qa')][string]$Store) {
+    $copie = if ($Store -eq 'qa') { @{
+        'store-qa.apk' = 'wear/build/outputs/apk/release/wear-release.apk'
+        'store-telefono-qa.apk' = 'app/build/outputs/apk/release/app-release.apk'
+        'prova-qa.apk' = 'app/build/outputs/apk/androidTest/release/app-release-androidTest.apk'
+    } } else { @{ "store-$Store.apk" = 'wear/build/outputs/apk/debug/wear-debug.apk' } }
+    if ($Store -eq '2') {
+        $copie['prova-debug.apk'] = 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'
         $copie['store-telefono.apk'] = 'app/build/outputs/apk/debug/app-debug.apk'
         foreach ($app in 'a', 'b') { foreach ($n in 1..5) {
             $copie["$app-$n.apk"] = "wear-probe/build/outputs/apk/$($app)V$n/debug/wear-probe-$app-v$n-debug.apk"
@@ -118,7 +125,7 @@ function Test-O8Apk {
         $letto = $Matches[1], [int]$Matches[2], $Matches[3]
         if ($letto[0] -cne $pacchetto -or $letto[1] -ne $codice) { throw "$nome contiene $($letto[0]) $($letto[1])" }
         $polso = $badging -match "uses-feature: name='android\.hardware\.type\.watch'"
-        if ($polso -eq ($nome -eq 'store-telefono.apk')) { throw "${nome}: dispositivo sbagliato" }
+        if ($polso -eq ($nome -like 'store-telefono*')) { throw "${nome}: dispositivo sbagliato" }
         $minimo = [int][regex]::Match($badging, "(?m)^(?:minSdkVersion|sdkVersion):'(\d+)'").Groups[1].Value
         $obiettivo = [int][regex]::Match($badging, "(?m)^targetSdkVersion:'(\d+)'").Groups[1].Value
         $abi = @([regex]::Match($badging, "(?m)^native-code: (.+)$").Groups[1].Value -split '\s+' | ForEach-Object { $_.Trim("'") } | Where-Object { $_ })
@@ -266,12 +273,12 @@ function Start-O8([string]$Dove, [string]$Cosa) {
     }
 }
 
-# Manda in sottofondo lo Store del telefono e ne chiude il processo, come fa Android quando gli serve memoria.
-function Hide-O8 {
-    [void](Invoke-O8Davanti 'telefono' 'input keyevent KEYCODE_HOME')
+# Manda in sottofondo lo Store e ne chiude il processo, come fa Android quando gli serve memoria.
+function Hide-O8([ValidateSet('telefono', 'orologio')][string]$Dove = 'telefono') {
+    [void](Invoke-O8Davanti $Dove 'input keyevent KEYCODE_HOME')
     Start-Sleep -Seconds 2
-    $vivo = Invoke-Shell8 'telefono' "am kill --user 0 $o8Store; sleep 1; pidof $o8Store" -Tollera
-    Write-O8 "Store del telefono $(if ($vivo.Trim()) { 'ANCORA VIVO in sottofondo' } else { 'chiuso' })"
+    $vivo = Invoke-Shell8 $Dove "am kill --user 0 $o8Store; sleep 1; pidof $o8Store" -Tollera
+    Write-O8 "Store, $($Dove): $(if ($vivo.Trim()) { 'ANCORA VIVO in sottofondo' } else { 'chiuso' })"
 }
 
 # Come «Termina»: serve a ripartire da un'apertura vera.
@@ -293,7 +300,7 @@ function New-O8Catalogo([string[]]$File) {
 }
 
 # Le versioni offerte. Esempio: Set-O8Catalogo -A 2 -B 1. Con -Polso le riceve anche l'orologio, per il gesto senza telefono.
-function Set-O8Catalogo([int]$A, [int]$B, [int]$Store, [switch]$Polso) {
+function Set-O8Catalogo([int]$A, [int]$B, [ValidateSet('', '2', '3', 'qa')][string]$Store, [switch]$Polso) {
     $file = @()
     if ($A) { $file += "a-$A.apk" }
     if ($B) { $file += "b-$B.apk" }
@@ -521,6 +528,61 @@ l -b system | grep -E 'ANR in @NOSTRO@( |$)'
         Write-O8 "Log $Nome, $($dove): $([regex]::Matches($log, "Process: $nostro,|ANR in $nostro").Count) arresti o blocchi dello Store di prova"
     }
 }
+
+# --- O6, prima installazione dal telefono ----------------------------------------------------------------
+
+# Lo Store di prova sul solo telefono, a dati puliti. L'orologio deve esserne privo: è la prima installazione.
+function Install-O6([ValidateSet('qa', 'debug')][string]$Variante) {
+    if (!(Test-Path -LiteralPath (Join-Path $o8Verbale 'prima-telefono.txt'))) { throw 'Prima serve Save-O8Foto prima' }
+    foreach ($dove in 'telefono', 'orologio') { if (Get-O8Codice $dove $o8Store) { throw "Store di prova già installato ($dove). Usare Reset-O6." } }
+    if (!$o8Dati) { [void](Test-O8Apk) }
+    $file = if ($Variante -eq 'qa') { 'store-telefono-qa.apk' } else { 'store-telefono.apk' }
+    Write-O8 "Telefono, $($file): $(Invoke-Adb8 'telefono' @('install', '--user', '0', (Join-Path $o8Dir $file)))"
+    [void](Invoke-Shell8 'telefono' "pm grant --user 0 $o8Store android.permission.POST_NOTIFICATIONS")
+    Open-O8 'telefono'
+}
+
+# Le prove strumentali che servono, nel processo dello Store di prova. Installa il loro APK e lo toglie sempre.
+# Non toccano né l'orologio né la rete: chiave, TLS e SPAKE2 su loopback, e il rifiuto di un APK per orologio.
+function Test-O6Strumentale([ValidateSet('qa', 'debug')][string]$Variante) {
+    $apk = Join-Path $o8Dir "prova-$Variante.apk"
+    $badging = Invoke-O8 $o8Aapt @('dump', 'badging', $apk)
+    if ($badging -notmatch "(?m)^package: name='$([regex]::Escape($o8Store))\.test'") { throw "prova-$Variante.apk non è l'APK delle prove" }
+    if ((Invoke-O8 $o8Java @('-jar', $o8Jar, 'verify', '--print-certs', $apk)) -notmatch "certificate SHA-256 digest:\s*$o8Firma") { throw "prova-$Variante.apk non ha la chiave debug del PC" }
+    $classi = @('io.github.muntashirakon.adb.WatchAdbTlsTest') + @(if ($Variante -eq 'debug') { 'com.pampa.store.platform.WatchArchiveTest' })
+    $bene = $true
+    [void](Invoke-Adb8 'telefono' @('install', '--user', '0', '-t', $apk))
+    try {
+        foreach ($classe in $classi) {
+            $esito = Invoke-Shell8 'telefono' "am instrument --user 0 -w -e class $classe $o8Store.test/androidx.test.runner.AndroidJUnitRunner" -Tollera
+            $passa = $esito -match '(?m)^OK \([1-9]\d* tests?\)'
+            if (!$passa) { $bene = $false }
+            Write-O8 "$Variante $($classe.Split('.')[-1]): $(if ($passa) { 'PASSA' } else { "FALLISCE`r`n$esito" })"
+        }
+    } finally { [void](Invoke-Adb8 'telefono' @('uninstall', '--user', '0', "$o8Store.test") -Tollera) }
+    $bene
+}
+
+# Che cosa ha lasciato la prima installazione sull'orologio. Dell'identificativo di adb dice solo se si legge, non qual è.
+function Get-O6Polso {
+    $info = Invoke-Shell8 'orologio' "dumpsys package $o8Store | grep -E 'versionCode=|versionName=|PackageName='" -Tollera
+    foreach ($campo in 'versionName', 'versionCode', 'installerPackageName', 'updateOwnerPackageName', 'initiatingPackageName') {
+        $valore = [regex]::Match($info, "(?m)\b$campo=([^\s]*)")
+        Write-O8 "Orologio, $campo = $(if ($valore.Success) { $valore.Groups[1].Value } else { '(assente)' })"
+    }
+    Write-O8 "Orologio, permesso di installare = $((Invoke-Shell8 'orologio' "appops get --user 0 $o8Store REQUEST_INSTALL_PACKAGES" -Tollera).Trim())"
+    Write-O8 "Orologio, debug senza fili = $((Invoke-Shell8 'orologio' 'settings get global adb_wifi_enabled').Trim())"
+    Write-O8 "Orologio, identificativo di adb $(if ((Invoke-Shell8 'orologio' 'getprop persist.adb.wifi.guid | wc -c').Trim() -in '', '0', '1') { 'NON leggibile dalla shell' } else { 'leggibile dalla shell' })"
+}
+
+# Toglie lo Store di prova dai due dispositivi, per ripartire puliti. Solo quel nome.
+function Reset-O6 {
+    foreach ($dove in 'orologio', 'telefono') {
+        if (Get-O8Codice $dove $o8Store) { Write-O8 "Tolto, $($dove): $(Invoke-Adb8 $dove @('uninstall', '--user', '0', $o8Store))" }
+    }
+}
+
+# --- Ripristino ------------------------------------------------------------------------------------------
 
 # Riaccende il Bluetooth se era acceso, toglie solo i pacchetti di prova e verifica che il resto sia come prima.
 function Remove-O8 {

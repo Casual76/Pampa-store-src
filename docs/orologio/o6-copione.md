@@ -1,0 +1,106 @@
+# O6 · Copione della prima installazione dal telefono, e riprova delle correzioni di O8
+
+Da fare su Galaxy Watch 7 e Galaxy S25, nella finestra data dal thread dell'engine. Dura 80 minuti più 10 di ripristino, che
+comincia **in ogni caso a T+80**. È l'ultima prova della giornata sull'orologio: alla fine lo Store spegne il debug senza fili.
+
+Valgono **tutte le regole di [o8-copione.md](o8-copione.md)**: pacchetti ammessi, schermo solo con le funzioni dello script, niente
+impostazioni, niente riavvii, telefono bloccato = si chiede ad Alessio, un passo fallito si ripete una volta sola. In più:
+
+- **Mentre Alessio abbina, l'operatore non legge lo schermo del telefono né dell'orologio:** ci sono il codice, l'indirizzo e le
+  Impostazioni dell'orologio. Riprende quando lui dice «fatto».
+- Il codice di abbinamento lo scrive Alessio sul telefono. Non va in chat né nel verbale. Nemmeno indirizzo e porta.
+- L'orologio resta accoppiato al PC. Fra i dispositivi abbinati comparirà anche «PampaStore»: la sua voce la toglie Alessio, se
+  vuole. Le altre non si toccano.
+
+## Che cosa si chiede ad Alessio
+
+| Quando | Che cosa | Quanto |
+|---|---|---|
+| T | telefono e orologio sbloccati, sulla stessa rete Wi-Fi | — |
+| T+12 | primo abbinamento, seguendo la pagina dello Store sul telefono | 3 minuti |
+| T+65 | secondo abbinamento, con un codice sbagliato apposta la prima volta | 4 minuti |
+| T+75 | riaccendere «Debug wireless» sull'orologio e dare la porta nuova come le altre volte | 1 minuto |
+
+## Prima della finestra, senza dispositivi
+
+Sul PC, nel worktree separato e con la coda `gradle-slots`, tre build:
+
+1. `:app:assembleDebug :app:assembleDebugAndroidTest :wear:assembleDebug :wear-probe:assembleDebug`, poi `Copy-O8Apk <worktree> 2`;
+2. `:wear:assembleDebug -Ppampa.wear.debugVersionCode=3`, poi `Copy-O8Apk <worktree> 3`;
+3. `:app:assembleRelease :app:assembleReleaseAndroidTest :wear:assembleRelease -Ppampa.qaReleaseAsDebugId=true`, poi
+   `Copy-O8Apk <worktree> qa`.
+
+`Test-O8Apk`: 15 righe, tutte con la chiave debug del PC. `qa` è la release minificata col nome di prova.
+
+## Passi
+
+### 1 · Crittografia sul vero, senza orologio (T+0, 10 minuti)
+
+`$inizio = Get-Date`, `Save-O8Foto prima`, `Install-O6 qa`, `Test-O6Strumentale qa`.
+
+- [ ] `WatchAdbTlsTest` **PASSA** sulla release minificata: prima chiave, TLS 1.3 della piattaforma, SPAKE2 nativo.
+  **Se fallisce il passo 2 si salta**: si salva il testo e si va al 3.
+
+### 2 · Prima installazione, senza spegnere il debug (T+10, 15 minuti)
+
+`Set-O8Catalogo -Store qa`, `Open-O8 telefono orologio`, poi `Push-O8Tocco telefono 'Prima installazione'`.
+
+Alessio: «Prepara», poi sull'orologio Impostazioni, Opzioni sviluppatore, Debug wireless, «Accoppia nuovo dispositivo». Sul telefono
+indirizzo e codice, «Abbina», **interruttore «Spegni il debug» lasciato spento**, «Installa». Poi dice «fatto».
+
+- [ ] Quello che ha detto Alessio: testi poco chiari, quanti tocchi, se l'indirizzo è apparso da solo, se è servita la porta.
+- [ ] Telefono: «Store installato, autorizzato e aperto sul polso.»
+- [ ] `Get-O6Polso`: versione `…-r8qa`, installer `com.pampa.store.debug`, permesso `allow`, debug senza fili ancora 1, e se
+  l'identificativo di adb si legge.
+- [ ] `Open-O8 telefono orologio`: «Collegato» con la versione `…-r8qa`. È il primo saluto fra due Store minificati.
+
+Se si ferma su «identità», si scrive quale messaggio e se `Get-O6Polso` legge l'identificativo: è il dubbio principale della fase.
+
+### 3 · Riprova delle correzioni di O8 (T+25, 40 minuti)
+
+`Reset-O6`, `Install-O8`, `Set-O8Catalogo -A 1 -B 1`, `Open-O8 telefono orologio`.
+
+1. **La conferma sopravvive (C1, C2).** Telefono: «Installa» su A. Quando sull'orologio appare la richiesta **non si tocca**:
+   `Hide-O8 orologio`, che deve dire «chiuso». `Wait-O8 60`, `Open-O8 orologio`.
+   - [ ] «Serve la conferma» si vede nella prima pagina, e anche in Impostazioni e nel Catalogo.
+   - [ ] Conferma, «Continua su Android», «Installa»: A arriva. Prima della correzione qui falliva.
+2. **Dal polso, con lo Store del telefono chiuso.** `Hide-O8 telefono`. Orologio: Catalogo, ClasseViva Expressive, «Installa»,
+   conferma. `Trace-O8 b 1`. In O8 il primo tentativo era fallito.
+   - [ ] Arriva al primo tentativo.
+3. **Lo Store aggiorna sé stesso (C3).** `Open-O8 telefono orologio`, 20 secondi, `Set-O8Catalogo -A 1 -B 1 -Store 3`,
+   `Open-O8 telefono orologio`, «Aggiorna» su Pampa Store, `Trace-O8 store 3 600`.
+   - [ ] Senza toccare niente, entro un minuto il telefono mostra la versione nuova e nessun «Aggiorna» per Pampa Store.
+4. **La pagina scorre e si ricontrolla (C4).** `Get-O8Schermo telefono`, si sceglie un pulsante e si trascina da lì:
+   `Invoke-O8Davanti telefono 'input swipe X Y X Y-600 300'`.
+   - [ ] La pagina scorre e non parte nessuna operazione.
+   - [ ] `Invoke-O8Davanti telefono 'input keyevent KEYCODE_HOME'`, `Set-O8Catalogo -A 2 -B 2 -Store 3`, poi `Open-O8 telefono`:
+     gli «Aggiorna» nuovi appaiono senza «Cerca di nuovo». Se `Open-O8` ha aperto un'altra pagina: «non provato».
+5. **«Aggiorna tutto».** `Trace-O8 a 2 600`, e appena finisce `Hide-O8 telefono`, poi `Trace-O8 b 2 300`.
+   - [ ] Arrivano tutte e due, senza conferme, anche con lo Store chiuso a metà. Si annota l'ordine.
+
+### 4 · Se avanza tempo (entro T+65)
+
+- [ ] Invio a circa il 30%, `Set-O8Bluetooth $false`, «Annulla» sull'orologio, `Set-O8Bluetooth $true`: l'app non deve tornare.
+- [ ] `Test-O6Strumentale debug`: passano tutte e due le prove.
+
+### 5 · Prima installazione con errore, e debug spento alla fine (T+65, 12 minuti)
+
+`Save-O8Log meta $inizio`: dopo, l'orologio non sarà raggiungibile. Poi si tolgono A, B e lo Store di prova dall'orologio:
+`Remove-O8` **senza** guardarne il confronto, `Install-O6 debug`, `Set-O8Catalogo -Store 2`, e la pagina come al passo 2.
+
+Alessio, come al passo 2, ma: prima un codice con una cifra sbagliata, poi quello giusto, e **interruttore «Spegni il debug» acceso**.
+
+- [ ] Codice sbagliato: il telefono dice «Codice rifiutato» e spiega come riprovare.
+- [ ] Alla fine il telefono dice che l'orologio ha accettato lo spegnimento, e sull'orologio «Debug wireless» è spento.
+- [ ] `Open-O8 telefono orologio`: «Collegato». La consegna funziona senza debug.
+
+## Ripristino (da T+80)
+
+Alessio riaccende «Debug wireless». L'indirizzo nuovo si passa allo script ricaricandolo con `-Orologio`.
+`Save-O8Log fine $inizio`, `Remove-O8`.
+
+- [ ] Nessuna differenza con `prima`, nessun «RESTA SUL DISPOSITIVO», debug senza fili acceso, orologio ancora accoppiato al PC.
+
+## Non si prova in questa finestra
+
+Pixel Watch, reti ospiti, telefono lontano davvero, D2 (tocco senza Wi-Fi a schermo spento), TalkBack, 7 giorni, riavvii.
