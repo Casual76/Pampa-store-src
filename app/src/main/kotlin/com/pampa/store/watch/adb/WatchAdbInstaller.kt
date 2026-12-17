@@ -1,7 +1,7 @@
 package com.pampa.store.watch.adb
 
 import com.pampa.store.BuildConfig
-import com.pampa.store.data.WearRelease
+import com.pampa.store.wear.protocol.WearRelease
 import java.io.Closeable
 import java.io.File
 import java.io.IOException

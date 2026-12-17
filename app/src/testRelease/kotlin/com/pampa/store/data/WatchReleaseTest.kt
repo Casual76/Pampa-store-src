@@ -1,5 +1,6 @@
 package com.pampa.store.data
 
+import com.pampa.store.wear.protocol.WatchReleaseResult
 import com.pampa.store.wear.protocol.WatchTrust
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

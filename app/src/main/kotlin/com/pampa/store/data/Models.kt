@@ -1,26 +1,18 @@
 package com.pampa.store.data
 
 import com.pampa.store.util.isVersionNewer
+import com.pampa.store.wear.protocol.RepositoryRef
+import com.pampa.store.wear.protocol.STORE_INDEX_OWNER
+import com.pampa.store.wear.protocol.STORE_INDEX_REPOSITORY
+import com.pampa.store.wear.protocol.StoreIndexEntry
+import com.pampa.store.wear.protocol.WearInfo
+import com.pampa.store.wear.protocol.WearInfoSerializer
 import kotlinx.serialization.Serializable
 
 const val STORE_APP_ID = "pampa-store"
 const val STORE_APP_NAME = "Pampa Store"
-const val STORE_INDEX_OWNER = "Casual76"
-const val STORE_INDEX_REPOSITORY = "Pampa-store"
 const val STORE_RELEASE_OWNER = STORE_INDEX_OWNER
 const val STORE_RELEASE_REPOSITORY = STORE_INDEX_REPOSITORY
-const val STORE_MANIFEST_PATH = "manifest.json"
-
-@Serializable
-data class RepositoryRef(
-    val repoOwner: String = "",
-    val repoName: String = "",
-    val manifestPath: String = STORE_MANIFEST_PATH,
-    val ref: String = "",
-) {
-    val branch: String get() = ref.ifBlank { "main" }
-    val isConfigured: Boolean get() = repoOwner.isNotBlank() && repoName.isNotBlank()
-}
 
 @Serializable
 data class VersionInfo(
@@ -56,17 +48,6 @@ data class StoreManifest(
     val apps: List<AppEntry> = emptyList(),
     val warnings: List<String> = emptyList(),
 )
-
-@Serializable
-data class StoreIndexEntry(
-    val id: String = "",
-    val repoOwner: String = "",
-    val repoName: String = "",
-    val manifestPath: String = STORE_MANIFEST_PATH,
-    val ref: String = "",
-) {
-    fun repository(): RepositoryRef = RepositoryRef(repoOwner, repoName, manifestPath, ref)
-}
 
 @Serializable
 data class StoreReleaseChannels(
@@ -339,9 +320,6 @@ private fun latestForBeta(beta: VersionInfo?, stable: VersionInfo?): VersionInfo
     isVersionNewer(stable.version, beta.version) -> stable
     else -> beta
 }
-
-fun RepositoryRef.rawUrl(): String =
-    "https://raw.githubusercontent.com/$repoOwner/$repoName/$branch/$manifestPath"
 
 fun RepositoryRef.releaseAssetUrl(version: VersionInfo): String =
     "https://github.com/$repoOwner/$repoName/releases/download/${version.releaseTag}/${version.apkAsset}"

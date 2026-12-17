@@ -7,8 +7,8 @@ import com.pampa.store.wear.protocol.Reason
 import com.pampa.store.BuildConfig
 import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
-import com.pampa.store.data.WatchReleaseResult
-import com.pampa.store.data.WearRelease
+import com.pampa.store.wear.protocol.WatchReleaseResult
+import com.pampa.store.wear.protocol.WearRelease
 import com.pampa.store.platform.archivePackageInfo
 import com.pampa.store.platform.verifyApkFileMetadata
 import com.pampa.store.wear.protocol.MAX_APK_BYTES

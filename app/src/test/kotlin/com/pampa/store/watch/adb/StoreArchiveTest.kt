@@ -1,7 +1,7 @@
 package com.pampa.store.watch.adb
 
-import com.pampa.store.data.WearRelease
 import com.pampa.store.wear.protocol.WatchTrust
+import com.pampa.store.wear.protocol.WearRelease
 import org.junit.Assert.*
 import org.junit.Test
 

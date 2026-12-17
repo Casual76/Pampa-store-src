@@ -1,22 +1,23 @@
 package com.pampa.store.watch
 
 import android.content.Context
-import com.pampa.store.data.RepositoryRef
-import com.pampa.store.data.WearRelease
 import com.pampa.store.data.currentWatchTrust
 import com.pampa.store.engine.StoreInstallWork
 import com.pampa.store.platform.verifyApkFileMetadata
 import com.pampa.store.watch.adb.inspect
 import com.pampa.store.watch.adb.StoreArchive
+import com.pampa.store.wear.protocol.DeliveryFailure
 import com.pampa.store.wear.protocol.Reason
+import com.pampa.store.wear.protocol.RepositoryRef
 import com.pampa.store.wear.protocol.WatchTrust
+import com.pampa.store.wear.protocol.WearRelease
+import com.pampa.store.wear.protocol.apkUrl
+import com.pampa.store.wear.protocol.downloadApk
+import com.pampa.store.wear.protocol.writeApk
 import dev.antigravity.fluidengine.transfer.FluidTransferConfig
 import dev.antigravity.fluidengine.transfer.FluidTransferRequest
 import java.io.File
-import java.io.IOException
-import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -24,32 +25,10 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-private val config = FluidTransferConfig(maxAutoRetries = 0, connectTimeoutMillis = 10_000, readTimeoutMillis = 30_000)
-
-private suspend fun InputStream.writeApk(target: File, expected: Long, progress: (Float) -> Unit) {
-    val buffer = ByteArray(config.bufferBytes)
-    target.outputStream().use { output ->
-        var count = 0L
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val n = read(buffer)
-            if (n == -1) break
-            count += n
-            if (count > expected) throw DeliveryFailure(Reason.SIZE)
-            try {
-                output.write(buffer, 0, n)
-            } catch (_: IOException) {
-                throw DeliveryFailure(Reason.SPACE)
-            }
-            progress(count.toFloat() / expected)
-        }
-        if (count != expected) throw DeliveryFailure(Reason.SIZE)
-        output.fd.sync()
-    }
-}
+private val config = FluidTransferConfig(maxAutoRetries = 0, readTimeoutMillis = 30_000)
 
 // R38 crea la HttpURLConnection dentro TransferHttp e non espone i salti.
-// Eseguire la stessa richiesta qui, senza riaffidare l'ultimo URL a un secondo GET non controllato.
+// Si esegue la stessa richiesta con il GET del polso, che li controlla uno per uno.
 internal suspend fun downloadWatchApk(
     pkg: String,
     repository: RepositoryRef,
@@ -61,38 +40,9 @@ internal suspend fun downloadWatchApk(
 ) = withContext(Dispatchers.IO) {
     val request = FluidTransferRequest.download(apkUrl(pkg, repository, release), target, pkg,
         expectedBytes = release.sizeBytes, sha256 = release.sha256, work = StoreInstallWork, maxIntegrityRetries = 0)
-    try {
-        followApk(request.url) { url ->
-            currentCoroutineContext().ensureActive()
-            val connection = open(url).apply {
-                instanceFollowRedirects = false
-                useCaches = false
-                connectTimeout = config.connectTimeoutMillis
-                this.readTimeout = readTimeout
-                setRequestProperty("User-Agent", config.userAgent)
-                setRequestProperty("Accept-Encoding", "identity")
-            }
-            try {
-                when (connection.responseCode) {
-                    301, 302, 303, 307, 308 -> connection.getHeaderField("Location")?.takeIf { it.isNotBlank() }
-                        ?: throw DeliveryFailure(Reason.POLICY)
-                    200 -> {
-                        val length = connection.contentLengthLong
-                        if (length >= 0 && length != request.expectedBytes) throw DeliveryFailure(Reason.SIZE)
-                        connection.inputStream.use { it.writeApk(request.file, request.expectedBytes, progress) }
-                        null
-                    }
-                    else -> throw DeliveryFailure(Reason.UNAVAILABLE)
-                }
-            } finally {
-                connection.disconnect()
-            }
-        }
-    } catch (_: SocketTimeoutException) {
-        throw DeliveryFailure(Reason.STALLED)
-    } catch (_: IOException) {
-        throw DeliveryFailure(Reason.NETWORK)
-    }
+    downloadApk(request.url, request.file, release.sizeBytes,
+        open = { url -> open(url).apply { setRequestProperty("User-Agent", config.userAgent) } },
+        readTimeout = readTimeout, check = { ensureActive() }, progress = progress)
 }
 
 internal class PreparedApk(val file: File, private val release: () -> Unit = {}) : AutoCloseable {
@@ -133,7 +83,8 @@ internal class WatchApks(
                     downloadWatchApk(app.packageName, source.repository(app), release, temp, progress)
                 } else {
                     val local = source.localFile(app) ?: throw DeliveryFailure(Reason.UNAVAILABLE)
-                    local.inputStream().use { it.writeApk(temp, release.sizeBytes, progress) }
+                    val context = currentCoroutineContext()
+                    local.inputStream().use { it.writeApk(temp, release.sizeBytes, context::ensureActive, progress) }
                 }
                 currentCoroutineContext().ensureActive()
                 checkBytes(temp, release)

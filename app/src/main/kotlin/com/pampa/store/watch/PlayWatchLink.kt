@@ -7,6 +7,7 @@ import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.wearable.*
 import com.pampa.store.PampaStoreApplication
+import com.pampa.store.wear.protocol.DeliveryFailure
 import com.pampa.store.wear.protocol.Reason
 import com.pampa.store.wear.protocol.WearPaths
 import java.io.File

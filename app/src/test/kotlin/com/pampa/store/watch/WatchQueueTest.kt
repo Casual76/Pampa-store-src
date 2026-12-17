@@ -1,9 +1,9 @@
 package com.pampa.store.watch
 
 import com.pampa.store.data.Channel
-import com.pampa.store.data.WearRelease
 import com.pampa.store.data.watchFixture
 import com.pampa.store.wear.protocol.WearIds
+import com.pampa.store.wear.protocol.WearRelease
 import org.junit.Assert.*
 import org.junit.Test
 

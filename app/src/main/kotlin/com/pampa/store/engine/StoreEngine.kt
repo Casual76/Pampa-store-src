@@ -17,7 +17,7 @@ import com.pampa.store.data.PendingApkInstall
 import com.pampa.store.data.PendingReinstall
 import com.pampa.store.data.PendingUpdate
 import com.pampa.store.data.QueueEntry
-import com.pampa.store.data.RepositoryRef
+import com.pampa.store.wear.protocol.RepositoryRef
 import com.pampa.store.data.STORE_APP_ID
 import com.pampa.store.data.STORE_APP_NAME
 import com.pampa.store.data.StoreApp

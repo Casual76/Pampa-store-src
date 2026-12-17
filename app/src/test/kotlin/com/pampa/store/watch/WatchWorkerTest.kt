@@ -11,7 +11,7 @@ import com.pampa.store.MainActivity
 import com.pampa.store.R
 import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
-import com.pampa.store.data.RepositoryRef
+import com.pampa.store.wear.protocol.RepositoryRef
 import com.pampa.store.data.watchFixture
 import com.pampa.store.platform.StoreNotifications
 import com.pampa.store.platform.StoreNotifyChannels

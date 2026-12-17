@@ -11,7 +11,10 @@ import com.pampa.store.BuildConfig
 import com.pampa.store.data.*
 import com.pampa.store.platform.archivePackageInfo
 import com.pampa.store.platform.sha256Hex
+import com.pampa.store.wear.protocol.WatchReleaseResult
 import com.pampa.store.wear.protocol.WatchTrust
+import com.pampa.store.wear.protocol.WearInfo
+import com.pampa.store.wear.protocol.WearRelease
 import java.io.File
 import java.util.zip.ZipFile
 import kotlinx.coroutines.runBlocking
