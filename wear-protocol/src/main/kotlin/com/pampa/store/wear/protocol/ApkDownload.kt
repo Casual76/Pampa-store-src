@@ -9,7 +9,8 @@ import java.net.URI
 
 // Lo scaricamento di un APK per orologio, uguale per telefono e polso.
 
-class DeliveryFailure(val reason: Reason) : Exception()
+/** [http] c'è solo quando il server ha risposto con un errore. */
+class DeliveryFailure(val reason: Reason, val http: Int? = null) : Exception()
 
 fun apkUrl(pkg: String, repo: RepositoryRef, release: WearRelease): String {
     if (!WatchTrust.published.matchesRepository(pkg, repo.repoOwner, repo.repoName) || release.problem() != null) {
@@ -88,7 +89,7 @@ fun downloadApk(
                         connection.inputStream.use { it.writeApk(target, expected, check, progress) }
                         null
                     }
-                    else -> throw DeliveryFailure(Reason.UNAVAILABLE)
+                    else -> throw DeliveryFailure(Reason.UNAVAILABLE, connection.responseCode)
                 }
             } finally {
                 connection.disconnect()

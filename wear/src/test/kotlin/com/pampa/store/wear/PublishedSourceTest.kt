@@ -84,6 +84,15 @@ class PublishedSourceTest {
         assertEquals(Trouble.UNREACHABLE, trouble { read(METEO) })
     }
 
+    /** Ogni lettura riceve qualcosa in tempo, quindi il limite di 500 ms non scatta mai. Tutto insieme durerebbe 9 secondi. */
+    @Test fun unElencoCheArrivaAGocceHaUnLimite() {
+        val page = pages.getValue(INDEX)
+        answer = { MockResponse().setBody(page).throttleBody(page.length / 30L, 300, TimeUnit.MILLISECONDS) }
+        val start = System.nanoTime()
+        assertEquals(Trouble.UNREACHABLE, trouble { read(METEO) })
+        assertTrue(System.nanoTime() - start < 5_000_000_000)
+    }
+
     @Test fun unManifestRottoOMancanteNonTogliLeAltre() {
         for ((page, expected) in listOf("{" to Trouble.MANIFEST, "[]" to Trouble.MANIFEST, null to Trouble.UNREACHABLE,
             """{"app":{"packageName":"$METEO"}}""" to Trouble.NOT_PUBLISHED,

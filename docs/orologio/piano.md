@@ -346,3 +346,7 @@ un APK non ammesso.
   11. automatici accesi, «Aggiorna» sul polso e subito lontano dal telefono: tornando dopo 20 minuti l'aggiornamento deve
      arrivare da solo;
   12. durante l'attesa della seconda app il polso non deve dire «Riprova più tardi», e «Annulla» resta se l'ha chiesta lui.
+
+Revisione di O7 autonomia del 17/12/2026 (Claude Opus 5.5, indipendente): **APPROVATO CON NOTE**. Le note N1–N8 sono chiuse
+dall'orchestratore dopo l'unione; i dubbi su Android D1 e D2 e le prove sul vero sono in [o7-autonomia.md](o7-autonomia.md),
+sezione «O8». **D1 va provato per primo:** con il telefono che torna subito dopo il tocco, il download può restare in attesa.

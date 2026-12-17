@@ -351,6 +351,59 @@ internal class RoundTest : WatchFixture() {
         assertEquals(listOf(2L, 2L), listOf(name, OTHER).map { version(it) })
     }
 
+    @Test fun unAppSuCuiCadeSempreLaReteNonBloccaLeAltre() = alone {
+        later(7 * DAY)
+        repeat(2) {
+            val job = halfway({ it == name }) { round() }
+            wifi.drop()
+            job.join()
+            assertEquals(name, saved.round?.last())
+        }
+        assertEquals(listOf(1L, 2L), listOf(name, OTHER).map { version(it) })
+    }
+
+    @Test fun unAppCheAspettaGiaLaConfermaNonSiRiscarica() = alone {
+        later(7 * DAY)
+        request(entry)
+        val id = checkNotNull(state.value.request).message.operationId
+        autonomy.runDownload(id)
+        runInstall(id)
+        state.value.sessions.single().run { seal(); result(this, -1, confirm = true) }
+        round()
+        assertEquals(1, wifi.urls.count { "/FluidWeather/" in it })
+        assertEquals(Phase.CONFIRM, state.value.sessions.single { it.offer.packageName == name }.phase)
+        assertTrue(state.value.notices.isEmpty())
+        assertEquals(2L, version(OTHER))
+    }
+
+    @Test fun ilGiroUsaIlCanaleSceltoSulPolso() = alone {
+        published.apps[name] = published.apps.getValue(name).copy(beta = release(3))
+        channel(name, ReleaseChannel.BETA)
+        later(7 * DAY)
+        round()
+        assertEquals(3L, version(name))
+        // Tornare a stabile non porta indietro.
+        channel(name, ReleaseChannel.STABLE)
+        later(DAY)
+        round()
+        assertEquals(3L, version(name))
+        assertEquals(2, downloads())
+    }
+
+    @Test fun senzaPermessoIlGiroNonAccendeIlWifi() = alone {
+        shadowOf(app.packageManager).setCanRequestPackageInstalls(false)
+        later(7 * DAY)
+        round()
+        assertTrue(wifi.uses.isEmpty())
+    }
+
+    /** Riprogrammare un lavoro periodico fa ripartire da capo le sue 6 ore. */
+    @Test fun aprireLoStoreNonRimandaIlConteggio() = alone {
+        val count = jobs().single()
+        refresh()
+        assertSame(count, jobs().single())
+    }
+
     private suspend fun WatchStore.busy(): Job {
         later(7 * DAY)
         return halfway { round() }
@@ -361,7 +414,8 @@ internal class RoundTest : WatchFixture() {
         val mine = checkNotNull(state.value.transfer).offer
         link.online = true
         send(hello)
-        // Il giro non prosegue, ma l'app in corso non è un errore e non si ferma per un saluto.
+        // Il giro non prosegue, ma l'app in corso non è un errore e non si ferma per un saluto: il suo lavoro resta.
+        assertTrue(due())
         assertEquals(mine, state.value.transfer?.offer)
         assertNull(saved.round)
         val refused = offer.copy(operationId = WearIds.newOperationId(), expiresAtEpochMs = 1)
@@ -440,6 +494,16 @@ internal class RoundTest : WatchFixture() {
         assertTrue(state.value.notices.isEmpty())
         assertEquals(emptyList<String>(), partials())
         assertEquals(1, downloads())
+    }
+
+    @Test fun togliereIlConsensoMentreSiScriveNonLasciaAvvisi() = alone {
+        later(7 * DAY)
+        whileWriting = { autonomy.consent(false) }
+        round()
+        assertNull(whileWriting)
+        assertTrue(state.value.notices.isEmpty())
+        // Nemmeno dopo: la sessione annullata resta su disco un giorno.
+        assertTrue(reborn().state.value.notices.isEmpty())
     }
 
     @Test fun ilConsensoTelefonicoNonValePerIlPolsoENemmenoIlContrario() = alone { offer ->

@@ -179,6 +179,17 @@ class StoreUiTest {
         list.performScrollToNode(hasText("In attesa del telefono", substring = true))
     }
 
+    @Test fun senzaIlCatalogoDelTelefonoNonSiInventaUnaData() {
+        val state = mutableStateOf(StoreState(allowed = true, catalog = Catalog(listOf(weather)), updated = 1))
+        home(state.value, {}, {}, current = { state.value })
+        tap(hasText("Catalogo"))
+        val date = hasText("Aggiornato il", substring = true)
+        compose.onNode(date).assertExists()
+        compose.runOnIdle { state.value = state.value.copy(updated = 0) }
+        compose.onNode(hasText("FluidWeather")).assertExists()
+        compose.onNode(date).assertDoesNotExist()
+    }
+
     @Test fun ilConsensoSenzaTelefonoEUnInterruttoreAParteSpentoDiSerie() {
         val state = mutableStateOf(StoreState(allowed = true, automatic = true))
         var automatic = 0

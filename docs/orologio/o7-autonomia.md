@@ -19,7 +19,10 @@ Con il telefono vicino non cambia niente: consegna lui.
 `PublishedSource` legge l'indice e i manifest pubblicati, gli stessi del telefono, con le regole di `PublishedCatalog` e
 `ApkDownload` in `:wear-protocol`. Il catalogo ricevuto dal telefono serve solo a mostrare le app: non contiene indirizzi
 né impronte. Dell'indice si leggono solo i manifest dei repository che `WatchTrust` registra per le app chieste. I testi
-non seguono redirect e si fermano a 1 MiB. Gli APK seguono solo le origini di `ApkOrigins`, controllate a ogni salto.
+non seguono redirect, si fermano a 1 MiB e in tutto hanno 2 minuti. Gli APK seguono solo le origini di `ApkOrigins`, controllate a ogni salto.
+
+Il telefono legge tutto l'indice e rifiuta un pacchetto dichiarato in due repository. Il polso vede un doppione solo fra i
+manifest che legge. Non è un rischio: repository, firma e impronta restano fissati.
 
 Un guasto riguarda solo la sua app. `Trouble` distingue indice irraggiungibile, manifest rotto, app non pubblicata e
 versione ritirata. Questi motivi restano sull'orologio: un valore nuovo nel protocollo richiederebbe una capacità negoziata.
@@ -56,7 +59,11 @@ ferma subito il download automatico, senza avvisi.
   da quell'app.
 - **Byte completi:** non si riscarica niente. L'app esce dal giro e `InstallJob` finisce anche dopo un riavvio. Così il
   giro continua anche quando aggiornare lo Store chiude il processo.
-- **Wi-Fi caduto:** il gesto lo dice. Il giro tace e riprova alla prossima occasione.
+- **Wi-Fi caduto:** il gesto lo dice. Il giro tace, mette quell'app in fondo e riprova alla prossima occasione.
+- **Server guasto o connessione interrotta durante i byte:** «Il download è stato interrotto». «Ritirata» si dice solo se il
+  server risponde 404 o 410.
+- **Richiesta scaduta con l'orologio addormentato:** quando il lavoro parte si ricontrolla l'ora, e non si scarica niente.
+- **App che aspetta già una conferma:** il giro la salta.
 - **App troppo lenta per il tempo che Android concede al giro:** si lascia al giorno dopo.
 - **«Annulla»:** ferma il gesto, oppure tutto il giro fino al giorno dopo.
 - **Stop dal sistema o arresto forzato:** Android toglie il lavoro, quindi il gesto non riparte da solo e l'app lo dice.
@@ -84,3 +91,16 @@ Niente di tutto questo è stato provato su un orologio. Per non aspettare 7 gior
 6. Telefono che torna a metà giro, con un suo aggiornamento in coda per la stessa app.
 7. Togliere l'orologio dalla carica durante un download e durante un'installazione.
 8. Consumo in una settimana con il consenso acceso, anche in Doze, e quante volte parte `CountJob`.
+9. **Il dubbio più serio (D1).** «Installa» col telefono lontano, poi riaccendere il Bluetooth entro 5 secondi. JobScheduler
+   valuta il vincolo sulla rete di serie: se torna a essere il telefono, il lavoro può restare «In attesa del Wi-Fi» fino a
+   15 minuti. Guardare il lavoro 2 in `dumpsys jobscheduler`. Se succede: vincolo di rete generico, e il Wi-Fi si chiede nel
+   lavoro come fa il giro.
+10. **D2.** Tocco senza Wi-Fi raggiungibile e schermo spento subito: per quanto resta la richiesta in `dumpsys connectivity`?
+    I 30 secondi li conta l'app, quindi a CPU sospesa possono allungarsi. Rimedio: il limite di `requestNetwork`.
+11. Router spento a metà download: il messaggio è quello giusto?
+12. TalkBack su progresso, «Annulla» e interruttore.
+
+## Revisione
+
+17/12/2026, Claude Opus 5.5 indipendente: **APPROVATO CON NOTE**. Nessuna strada verso un'installazione senza gesto o consenso,
+né verso un APK non ammesso. N1–N7 sono chiusi con le loro prove, N8 è la nota sui doppioni qui sopra. D1 e D2 aspettano O8.

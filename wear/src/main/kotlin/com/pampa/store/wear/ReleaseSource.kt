@@ -3,6 +3,7 @@ package com.pampa.store.wear
 import com.pampa.store.wear.protocol.*
 import java.io.File
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URI
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -26,7 +27,7 @@ internal enum class Trouble(val reason: Reason) {
     /** La versione mostrata, o il suo APK, non c'è più. */
     WITHDRAWN(Reason.UNAVAILABLE),
     STALLED(Reason.STALLED),
-    /** Il sistema ha chiuso il lavoro senza poterlo riprendere. */
+    /** Interrotto dal sistema, dal server o dalla rete: il catalogo aveva risposto. */
     STOPPED(Reason.INSTALLER),
 }
 
@@ -93,8 +94,14 @@ internal class PublishedSource(private val trust: WatchTrust, private val timeou
         repository != null && repoOwner == repository.repoOwner && repoName == repository.repoName
 
     override fun read(packages: Set<String>, connect: Connect, check: () -> Unit): Map<String, Listing> {
+        // Un testo che arriva a gocce non fa mai scattare il limite di una lettura: ce n'è uno per tutto l'elenco.
+        val end = System.nanoTime() + 4L * timeout * 1_000_000
+        val inTime = {
+            check()
+            if (System.nanoTime() - end > 0) throw SocketTimeoutException()
+        }
         val index = try {
-            text(RepositoryRef(STORE_INDEX_OWNER, STORE_INDEX_REPOSITORY).rawUrl(), connect, check)
+            text(RepositoryRef(STORE_INDEX_OWNER, STORE_INDEX_REPOSITORY).rawUrl(), connect, inTime)
         } catch (_: IOException) {
             throw OwnFailure(Trouble.UNREACHABLE)
         } ?: throw OwnFailure(Trouble.MANIFEST)
@@ -108,7 +115,7 @@ internal class PublishedSource(private val trust: WatchTrust, private val timeou
 
         val apps = entries.filter { entry -> homes.values.any { entry isIn it } }.map { entry ->
             entry to try {
-                val text = text(entry.repository().rawUrl(), connect, check)
+                val text = text(entry.repository().rawUrl(), connect, inTime)
                 text?.let(::app)?.let { Result.success(it) } ?: Result.failure(OwnFailure(Trouble.MANIFEST))
             } catch (_: IOException) {
                 Result.failure(OwnFailure(Trouble.UNREACHABLE))

@@ -150,7 +150,8 @@ internal fun StoreContent(
                     val catalog = state.catalog
                     if (catalog == null || catalog.apps.isEmpty()) item { Note(stringResource(R.string.waiting_catalog)) }
                     if (catalog != null) {
-                        item { Note(stringResource(R.string.last_updated, DateFormat.getDateTimeInstance(
+                        // Zero se le app le ha trovate il polso e il telefono non ha mai mandato il suo catalogo.
+                        if (state.updated > 0) item { Note(stringResource(R.string.last_updated, DateFormat.getDateTimeInstance(
                             DateFormat.SHORT, DateFormat.SHORT).format(Date(state.updated)))) }
                         for (app in catalog.apps) {
                             item { Action(app.name, app.version, icon = app.iconUrl) { detail(app.packageName) } }

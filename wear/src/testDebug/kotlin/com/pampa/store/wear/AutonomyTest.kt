@@ -138,6 +138,7 @@ internal class AutonomyTest : WatchFixture() {
         assertEquals(Reason.BUSY, waitFor<Status> { it.operationId == offer.operationId }.reason)
         flush()
         assertTrue(sent().filterIsInstance<Status>().none { it.operationId == id })
+        assertEquals("accanto al progresso non serve un errore", emptyMap<String, Reason?>(), state.value.notices)
         assertEquals(id, state.value.transfer?.offer?.operationId)
         cancel(id)
         job.join()
@@ -198,7 +199,11 @@ internal class AutonomyTest : WatchFixture() {
             Triple({ MockResponse().setResponseCode(404) }, Reason.UNAVAILABLE, Trouble.WITHDRAWN),
             // A pezzi: con una lunghezza dichiarata la JVM, a differenza di Android, scambia il taglio per una fine.
             Triple({ MockResponse().setChunkedBody(okio.Buffer().write(source.readBytes()), 200)
-                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY) }, Reason.NETWORK, Trouble.UNREACHABLE),
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY) }, Reason.NETWORK, Trouble.STOPPED),
+            Triple({ MockResponse().setResponseCode(410) }, Reason.UNAVAILABLE, Trouble.WITHDRAWN),
+            // Un guasto passeggero non vuol dire che la versione è stata ritirata.
+            Triple({ MockResponse().setResponseCode(503) }, Reason.NETWORK, Trouble.STOPPED),
+            Triple({ MockResponse().setResponseCode(429) }, Reason.NETWORK, Trouble.STOPPED),
             Triple({ apk().setBodyDelay(4, TimeUnit.SECONDS) }, Reason.STALLED, Trouble.STALLED),
         )
         for ((answer, reason, trouble) in cases) {
@@ -209,6 +214,33 @@ internal class AutonomyTest : WatchFixture() {
             assertClean(this)
             assertTrue(state.value.sessions.none { it.phase.active })
         }
+    }
+
+    /** A CPU sospesa i timer non scattano: torna il Wi-Fi e il lavoro parte, ma il gesto era di tre ore fa. */
+    @Test fun unaRichiestaScadutaNonSiScarica() = scenario {
+        publish(name)
+        serve()
+        val start = System.currentTimeMillis()
+        this@AutonomyTest.now = start
+        val id = ask()
+        delay(100)
+        this@AutonomyTest.now = start + 3 * 60 * 60_000
+        download(id)
+        assertEquals(Reason.EXPIRED, reason())
+        assertTrue(published.reads.isEmpty())
+        assertTrue(state.value.sessions.isEmpty())
+        assertTrue(jobs().isEmpty())
+        assertClean(this)
+    }
+
+    @Test fun seAndroidRifiutaIlLavoroLoSiDice() = scenario {
+        link.online = false
+        // Il 2 è il lavoro del gesto, in ogni forma in cui si prova a programmarlo.
+        shadowOf(app.getSystemService(android.app.job.JobScheduler::class.java)).failOnJob(2)
+        request(entry)
+        assertNull(state.value.request)
+        assertEquals(Reason.INSTALLER, reason())
+        assertTrue(wifi.uses.isEmpty())
     }
 
     @Test fun cioCheLaFonteNonHaNonSiScarica() = scenario {

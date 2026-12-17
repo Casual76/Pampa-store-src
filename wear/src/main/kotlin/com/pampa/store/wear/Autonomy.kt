@@ -82,8 +82,8 @@ internal class Autonomy(
             installer.cancel(offer.operationId)
         transfers.end(offer)
         transfers.removeCopy(offer)
-        store.save(saved.copy(transfer = saved.transfer?.takeUnless { it.offer == offer },
-            receipts = saved.receipts - offer.operationId).withoutNotice(offer.packageName))
+        // La ricevuta di una sessione annullata resta: senza, il processo dopo la annuncerebbe. Il telefono non la vede.
+        store.save(saved.copy(transfer = saved.transfer?.takeUnless { it.offer == offer }).withoutNotice(offer.packageName))
     }
 
     private fun close(pending: PendingRequest, failure: OwnFailure) {
@@ -132,6 +132,8 @@ internal class Autonomy(
         // Lo stesso lavoro può ripartire mentre il filo di prima sta ancora lasciando lo stesso file.
         gesture?.join()
         val pending = pending(id) ?: return
+        // A CPU sospesa i timer non scattano, e il lavoro può partire ore dopo il gesto.
+        if (pending.expires <= store.now) return store.cancel(id, reason = Reason.EXPIRED)
         val job = currentCoroutineContext().job
         gesture = job
         try {
@@ -206,10 +208,12 @@ internal class Autonomy(
             download.await()
         } catch (failure: DeliveryFailure) {
             if (transfer(offer.operationId) == null) return@supervisorScope false
+            val interrupted = OwnFailure(Reason.NETWORK, Trouble.STOPPED)
             throw when (failure.reason) {
-                Reason.NETWORK -> OwnFailure(Trouble.UNREACHABLE)
+                Reason.NETWORK -> interrupted
                 Reason.STALLED -> OwnFailure(Trouble.STALLED)
-                Reason.UNAVAILABLE -> OwnFailure(Trouble.WITHDRAWN)
+                // Un server sovraccarico non ha ritirato niente.
+                Reason.UNAVAILABLE -> if (failure.http in setOf(null, 404, 410)) OwnFailure(Trouble.WITHDRAWN) else interrupted
                 else -> OwnFailure(failure.reason)
             }
         } catch (_: CancellationException) {
@@ -296,7 +300,12 @@ internal class Autonomy(
             }
             store.save(saved.copy(round = null))
         } catch (failure: OwnFailure) {
-            automatic?.takeIf { it.status.phase == WirePhase.RECEIVING }?.let(::discard)
+            automatic?.takeIf { it.status.phase == WirePhase.RECEIVING }?.let { current ->
+                discard(current)
+                // In fondo al giro: se la rete cade sempre su quest'app, le altre non la aspettano.
+                val name = current.offer.packageName
+                store.save(saved.copy(round = saved.round?.let { if (name in it) it - name + name else it }))
+            }
             // Senza Wi-Fi il giro non comincia o riprende più tardi da dov'era. Un indice che non si legge lo chiude.
             if (failure.trouble != Trouble.NO_WIFI && failure.trouble != Trouble.LOST) store.save(saved.copy(round = null))
         } finally {
@@ -316,6 +325,8 @@ internal class Autonomy(
 
     private suspend fun update(name: String, listing: Listing) {
         val installed = installer.installed(name) ?: return
+        // Aspetta già una conferma: scaricarla di nuovo non servirebbe.
+        if (installer.sessions[name]?.phase?.active == true) return
         val entry = store.state.value.catalog?.apps?.find { it.packageName == name }
         val channel = saved.channels[name] ?: entry?.channel ?: ReleaseChannel.STABLE
         val release = listing.release(channel)
