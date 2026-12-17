@@ -640,6 +640,45 @@ internal class WatchStoreTest : WatchFixture() {
         assertEquals(1, statuses().size)
     }
 
+    @Test fun alSalutoIlTelefonoRitrovaIlRifiutoCheSiEraPerso() = scenario { original ->
+        val session = committed(original)
+        session.seal()
+        result(session, -1, confirm = true)
+        installer.onResult(session.sessionId, Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED))
+        waitFor<Status> { it.reason == Reason.USER_DECLINED }
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        send(hello)
+        waitFor<Inventory>()
+        flush()
+        assertEquals(Reason.USER_DECLINED, statuses().single().reason)
+        val order = synchronized(link.messages) { link.messages.toList() }
+        assertTrue("con l'inventario il telefono decide gli automatici: prima deve sapere del rifiuto",
+            order.indexOfFirst { it is Status } in 1 until order.indexOfFirst { it is Inventory })
+
+        this@WatchStoreTest.now = System.currentTimeMillis() + CONFIRM_WINDOW + 1
+        synchronized(link.messages) { link.messages.clear() }
+        send(hello)
+        waitFor<Inventory>()
+        flush()
+        assertTrue("dopo un giorno è storia", statuses().isEmpty())
+    }
+
+    @Test fun unaInstallazioneRiuscitaNonSiAnnunciaDiNuovo() = scenario { original ->
+        val session = committed(original)
+        shadowOf(app.packageManager).installPackage(watchPackageInfo(entry.packageName, 2, signature))
+        result(session, 0)
+        waitFor<Status> { it.phase == WirePhase.INSTALLED }
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        // L'utente la toglie e la chiede di nuovo: un «installata» vecchio chiuderebbe l'invio nuovo.
+        shadowOf(app.packageManager).removePackage(entry.packageName)
+        send(hello)
+        waitFor<Inventory>()
+        flush()
+        assertTrue(statuses().isEmpty())
+    }
+
     @Test fun unAnnullamentoRiceveSempreUnaRisposta() = scenario { original ->
         send(Cancel(original.watchInstallId, original.operationId))
         assertEquals(WirePhase.CANCELLED, waitFor<Status>().phase)

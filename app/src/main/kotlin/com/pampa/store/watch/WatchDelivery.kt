@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 private const val CONFIRM_WINDOW = 86_400_000L
+private val closing = setOf(Phase.DECLINE, Phase.INSTALLED, Phase.FAILED, Phase.CANCELLED)
 internal const val OFFER_WINDOW = 30_000L
 private val supported = listOf(Capabilities.INVENTORY, Capabilities.CATALOG, Capabilities.INSTALL_REQUEST)
 
@@ -27,7 +28,7 @@ internal class WatchDelivery(
     private val schedule: (WatchOp) -> Unit,
     internal val now: () -> Long = System::currentTimeMillis,
 ) {
-    internal var book = WatchBook.read(dir)
+    internal var book = WatchBook.read(dir).recovered(now())
         private set
     private val mutable = MutableStateFlow(WatchState(operations = book.operations))
     val state = mutable.asStateFlow()
@@ -39,7 +40,7 @@ internal class WatchDelivery(
     private val automatic = mutableSetOf<String>()
     private val devices = linkedMapOf<String, WatchDevice>()
 
-    private fun save(next: WatchBook) {
+    internal fun save(next: WatchBook) {
         next.save(dir)
         book = next
         render()
@@ -141,7 +142,8 @@ internal class WatchDelivery(
             return
         }
         if (message is InstallRequest) {
-            val rejected = synchronized(this) { request(node, message) }
+            // Durante una ricerca l'inventario è vecchio e una richiesta valida verrebbe respinta.
+            val rejected = discovery.withLock { synchronized(this) { request(node, message) } }
             if (rejected) cancelRemote(node, message.watchInstallId, message.operationId)
             return
         }
@@ -344,7 +346,10 @@ internal class WatchDelivery(
         val revision = request?.catalogRevision ?: book.revisions[path(device)].orEmpty()
         val op = WatchOp(id, app.id, app.packageName, request?.operationId ?: WearIds.newOperationId(), app.channel,
             release, manual, revision, fromWatch = request != null)
-        val next = book.enqueue(op, active[id]?.op?.operationId, now()) ?: return false
+        val old = book.operations.firstOrNull { it.watchId == id && it.appId == app.id }
+        val queued = book.enqueue(op, active[id]?.op?.operationId, now()) ?: return false
+        // Il gesto sostituisce un invio dall'esito incerto: il polso va liberato prima della nuova offerta.
+        val next = if (manual && old?.awaitingReceipt == true) queued.remember(old.operationId, id) else queued
         save(if (choices == null) next else next.copy(channels = next.channels + (id to choices)))
         schedule(op)
         return true
@@ -357,6 +362,9 @@ internal class WatchDelivery(
             else -> return
         }
         if (book.associations[node] != id || node in book.pendingIdentity) return
+        if (message is Status && message.phase in closing && operation in book.cancels) {
+            save(book.copy(cancels = book.cancels - operation))
+        }
         val op = book.operations.singleOrNull { it.watchId == id && it.operationId == operation }
         if (op == null) {
             if (message is Cancel && operation !in book.seenIds) {
@@ -392,15 +400,15 @@ internal class WatchDelivery(
                 awaitingReceipt = false, finishedAt = 0, dismissed = false, deadline = now() + CONFIRM_WINDOW))
             return
         }
-        // Al riavvio il polso può confermare il Cancel del vecchio invio prima che cambi l'ID.
+        // Il polso può chiudere la sua richiesta anche se il suo Cancel si è perso.
         val cancelledRequest = op.fromWatch && !op.accepted && message.phase == Phase.CANCELLED
-        if (message.phase in setOf(Phase.CANCELLED, Phase.FAILED) &&
+        if (message.phase in closing &&
             (op.awaitingReceipt || op.pending && (op.committed || cancelledRequest))) finish(op, op.answer(message))
     }
 
     private fun cancelling(op: WatchOp) {
-        replace(op.copy(step = Step.CANCELLING, awaitingReceipt = true,
-            cancelRequested = true, deadline = now() + 15_000))
+        save(book.remember(op.operationId, op.watchId).replace(op.copy(step = Step.CANCELLING, awaitingReceipt = true,
+            cancelRequested = true, deadline = now() + 15_000)))
     }
 
     suspend fun cancel(id: String, appId: String) {
@@ -429,33 +437,22 @@ internal class WatchDelivery(
     }
 
     private suspend fun cancelRemote(node: String, id: String, operation: String) {
-        if (synchronized(this) { book.associations[node] != id || node in book.pendingIdentity }) return
-        val sent = try {
+        synchronized(this) {
+            if (book.associations[node] != id || node in book.pendingIdentity) return
+            if (operation !in book.cancels) save(book.remember(operation, id))
+        }
+        try {
             link.message(node, Cancel(id, operation))
-            true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            false
+            // Si ripete al prossimo saluto.
         }
-        synchronized(this) {
-            if (!sent) remember(operation, id)
-            else if (operation in book.cancels) save(book.copy(cancels = book.cancels - operation))
-        }
-    }
-
-    internal fun remember(operation: String, id: String) {
-        if (operation in book.cancels) return
-        save(book.copy(cancels = (book.cancels.entries.toList().takeLast(63).associate { it.toPair() }) + (operation to id)))
     }
 
     // Il polso risponde sempre a un annullamento, quindi la ripetizione finisce con la prima risposta.
     private suspend fun repeatCancels(node: String, id: String) {
-        val operations = synchronized(this) {
-            book.cancels.filterValues { it == id }.keys + book.operations.filter {
-                it.watchId == id && it.step == Step.DONE && it.cancelRequested && it.awaitingReceipt
-            }.map { it.operationId }
-        }
+        val operations = synchronized(this) { book.cancels.filterValues { it == id }.keys }
         for (operation in operations) cancelRemote(node, id, operation)
     }
 
@@ -484,10 +481,7 @@ internal class WatchDelivery(
     }
 
     internal fun replace(op: WatchOp, persist: Boolean = true) {
-        val next = book.copy(
-            operations = book.operations.map { if (it.watchId == op.watchId && it.appId == op.appId) op else it },
-            seenIds = if (op.operationId in book.seenIds) book.seenIds else (book.seenIds + op.operationId).takeLast(256),
-        )
+        val next = book.replace(op)
         if (persist) save(next) else {
             book = next
             render()

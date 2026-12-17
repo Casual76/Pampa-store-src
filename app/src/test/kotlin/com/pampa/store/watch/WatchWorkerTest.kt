@@ -1,6 +1,7 @@
 package com.pampa.store.watch
 
 import android.app.Application
+import android.content.Context
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.*
@@ -8,7 +9,10 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.pampa.store.MainActivity
 import com.pampa.store.R
+import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
+import com.pampa.store.data.RepositoryRef
+import com.pampa.store.data.watchFixture
 import com.pampa.store.platform.StoreNotifications
 import com.pampa.store.platform.StoreNotifyChannels
 import com.pampa.store.wear.protocol.*
@@ -17,7 +21,9 @@ import dev.antigravity.fluidengine.notify.FluidNotifyConfig
 import dev.antigravity.fluidengine.notify.testing.FluidNotifyTesting
 import java.io.IOException
 import java.util.UUID
-import kotlinx.coroutines.CancellationException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
 import org.junit.After
@@ -84,17 +90,91 @@ internal class WatchWorkerTest : WatchPhoneFixture() {
         assertTrue(runCatching { workResult(0) { throw CancellationException() } }.exceptionOrNull() is CancellationException)
     }
 
-    @Test fun ilGestoCheAspettavaParteAppenaFinisceLAutomatico() = runTest {
+    private fun WorkManager.delayed(): UUID {
+        val work = OneTimeWorkRequestBuilder<WatchWorker>().setInitialDelay(7, TimeUnit.MINUTES).build()
+        enqueueUniqueWork(deliveryName(id, true), ExistingWorkPolicy.KEEP, work).result.get()
+        return work.id
+    }
+    private suspend fun WorkManager.running(): UUID {
+        val work = OneTimeWorkRequestBuilder<EndlessWorker>().build()
+        enqueueUniqueWork(deliveryName(id, true), ExistingWorkPolicy.KEEP, work).result.get()
+        withContext(Dispatchers.Default) {
+            withTimeout(10_000) { getWorkInfoByIdFlow(work.id).first { it?.state == WorkInfo.State.RUNNING } }
+        }
+        return work.id
+    }
+    class EndlessWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+        override suspend fun doWork(): Result = awaitCancellation()
+    }
+
+    @Test fun ilGestoCheAspettavaParteAppenaLAutomaticoLasciaIlPosto() = runTest {
+        for (finished in listOf(true, false)) {
+            val manager = manager()
+            val waiting = manager.delayed()
+            manager.continueQueue(UUID.randomUUID(), ranManual = false, finished) { if (it) op(true) else null }
+            val ready = manager.works(true).single()
+            assertNotEquals(waiting, ready.id)
+            assertEquals(0, ready.initialDelayMillis)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun unAutomaticoFermatoDaAndroidSvegliaIlGesto() = runTest {
         val manager = manager()
-        val waiting = OneTimeWorkRequestBuilder<WatchWorker>().setInitialDelay(7, java.util.concurrent.TimeUnit.MINUTES).build()
-        manager.enqueueUniqueWork(deliveryName(id, true), ExistingWorkPolicy.KEEP, waiting).result.get()
-        val next = { manual: Boolean -> if (manual) op(true) else null }
-        manager.continueQueue(UUID.randomUUID(), ranManual = false, finished = false, next)
-        assertEquals(waiting.id, manager.works(true).single().id)
-        manager.continueQueue(UUID.randomUUID(), ranManual = false, finished = true, next)
-        val ready = manager.works(true).single()
-        assertNotEquals(waiting.id, ready.id)
-        assertEquals(0, ready.initialDelayMillis)
+        val meteo = watchFixture("dev.pampa.fluidweather").copy(repository = RepositoryRef("Casual76", "FluidWeather"))
+        data = WatchReleases(CachedCatalog(listOf(app, meteo)), WatchTrust.published)
+        hello = hello.copy(autoUpdate = true)
+        inventory = listOf(installed)
+        onSend = { awaitCancellation() }
+        start(true)
+        val automatic = launch { manager.deliverNext(phone, UUID.randomUUID(), id, manual = false, WORK_LIMIT_MS) }
+        runCurrent()
+        assertEquals(1, offers.size)
+        phone.install(id, meteo.id)
+        val waiting = manager.delayed()
+        automatic.cancelAndJoin()
+        assertNotEquals("l'orologio è libero", waiting, manager.works(true).single().id)
+    }
+
+    @Test fun unGestoGiaPartitoNonSiFerma() = runTest {
+        val manager = manager()
+        val running = manager.running()
+        manager.continueQueue(UUID.randomUUID(), ranManual = false, finished = true) { if (it) op(true) else null }
+        assertEquals(running, manager.works(true).single().id)
+    }
+
+    @Test fun ilLavoroCheFinisceNonContaComeSeguito() = runTest {
+        val manager = manager()
+        val self = manager.running()
+        manager.continueQueue(self, ranManual = true, finished = true) { if (it) op(true) else null }
+        assertEquals(2, manager.works(true).size)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun finitaUnAppLaCodaContinua() = runTest {
+        val manager = manager()
+        val others = op(true).copy(appId = "dev.pampa.fluidweather", pkg = "dev.pampa.fluidweather")
+        WatchBook(associations = mapOf("a" to id), operations = listOf(op(true), others)).save(context.noBackupFilesDir)
+        val watches = PhoneWatches(context, backgroundScope)
+        runCurrent()
+        manager.cancelAllWork().result.get()
+        assertTrue(manager.works(true).isEmpty())
+        assertTrue(watches.process(UUID.randomUUID(), workDataOf("watch" to id, "manual" to true)))
+        assertEquals(1, manager.works(true).size)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun laConfermaSpostaLaScadenza() = runTest {
+        val manager = manager()
+        val waiting = op(true, Step.WAITING, Phase.INSTALLING, System.currentTimeMillis() + 100_000)
+        WatchBook(associations = mapOf("a" to id), operations = listOf(waiting)).save(context.noBackupFilesDir)
+        val watches = PhoneWatches(context, backgroundScope)
+        runCurrent()
+        watches.message("a", Endpoint.STATUS.path,
+            WearCodec.encode(Status(id, waiting.operationId, Phase.AWAITING_CONFIRMATION))!!)
+        runCurrent()
+        val expiry = manager.getWorkInfosForUniqueWork("watch-expire-${waiting.operationId}").get().single { !it.state.isFinished }
+        assertTrue("${expiry.initialDelayMillis}", expiry.initialDelayMillis > TimeUnit.HOURS.toMillis(23))
     }
 
     @Test fun laCodaRimastaHaSempreUnLavoroEMaiDue() = runTest {
@@ -111,7 +191,7 @@ internal class WatchWorkerTest : WatchPhoneFixture() {
         assertTrue("il lavoro rinviato riprova da sé", manager.works(true).isEmpty())
     }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun alRiavvioLaScadenzaSiPianificaELaNotificaNonTorna() = runTest {
         val manager = manager()
         val waiting = op(true, Step.WAITING, Phase.AWAITING_CONFIRMATION, System.currentTimeMillis() + 80_000_000)
@@ -141,7 +221,7 @@ internal class WatchWorkerTest : WatchPhoneFixture() {
         assertFalse(confirm.onlyAlertOnce)
     }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun dopoUnErroreSuDiscoContinuaALeggereLaPosta() = runTest {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val dir = context.noBackupFilesDir

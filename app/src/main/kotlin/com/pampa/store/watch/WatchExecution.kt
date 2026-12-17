@@ -48,10 +48,7 @@ private fun WatchDelivery.interrupted(id: String) = synchronized(this) {
         Step.QUEUED -> Unit
         // I byte sono arrivati tutti: decide ancora il polso.
         Step.WAITING -> finish(op, op.failure(Reason.STALLED), awaitingReceipt = true)
-        else -> {
-            if (op.accepted) remember(op.operationId, op.watchId)
-            replace(op.restart(op.needsNewId(now())))
-        }
+        else -> save(book.requeue(op, now()))
     }
 }
 
@@ -60,19 +57,21 @@ private fun WatchOp.failure(reason: Reason) = Status(watchId, operationId, Phase
 private fun WatchDelivery.current(op: WatchOp) =
     book.operations.singleOrNull { it.watchId == op.watchId && it.operationId == op.operationId && it.runnable }
 
-private suspend fun WatchDelivery.restart(op: WatchOp, retries: Int): WatchOp? {
-    val renew = op.needsNewId(now())
-    if (renew) cancelRemote(op)
-    return synchronized(this) {
-        val old = current(op) ?: return@synchronized null
-        if (active[op.watchId]?.cancelled == true) return@synchronized null
+private suspend fun WatchDelivery.restart(op: WatchOp, retries: Int, closed: Boolean = false): WatchOp? {
+    val (old, next) = synchronized(this) {
+        val old = current(op)?.copy(retries = retries) ?: return null
+        if (active[op.watchId]?.cancelled == true) return null
         active.remove(op.watchId)
-        old.restart(renew).copy(retries = retries).also { replace(it) }
+        save(book.requeue(old, now(), closed))
+        old to book.operations.single { it.watchId == op.watchId && it.appId == op.appId }
     }
+    // L'ID è già cambiato: la risposta a questo annullamento non tocca il nuovo tentativo.
+    if (old.operationId in book.cancels) cancelRemote(old)
+    return next
 }
 
 private suspend fun WatchDelivery.deliver(head: WatchOp) {
-    var op = if (head.step == Step.QUEUED) head else restart(head, head.retries) ?: return
+    var op = if (head.step == Step.QUEUED && !head.needsNewId(now())) head else restart(head, head.retries) ?: return
     while (true) {
         // La ricerca mantiene le righe visibili. Il nuovo invio attende dati freschi.
         val next = discovery.withLock {
@@ -104,7 +103,7 @@ private suspend fun WatchDelivery.deliver(head: WatchOp) {
             if (!attempt.cancelled && !attempt.hasAccepted && (op.fromWatch || attempt.offered)) cancelRemote(op)
             return
         }
-        op = restart(old, op.retries + 1) ?: return
+        op = restart(old, op.retries + 1, closed = attempt.received) ?: return
         delay(1_500)
     }
 }

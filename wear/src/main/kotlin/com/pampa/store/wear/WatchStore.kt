@@ -229,12 +229,15 @@ internal class WatchStore(
                 save(saved.copy(node = node, common = Capabilities.negotiate(capabilities, message.capabilities),
                     catalog = if (same) saved.catalog else null, updated = if (same) saved.updated else 0))
                 refresh()
-                greet(node)
-                // Una conferma in attesa si ripete anche se era già partita: il telefono può averla persa.
-                val active = installer.sessions.values.filter { it.phase.active && it.node == node &&
-                    it.offer.watchInstallId == identity.id }.map { it.status() }
+                hello(node)
+                // Ciò che il polso crede consegnato può essersi perso. Un'installazione riuscita la dice l'inventario: ripeterla
+                // farebbe tornare «installata» un'app che intanto l'utente ha tolto e sta installando di nuovo.
+                val sessions = installer.sessions.values.filter { it.node == node && it.offer.watchInstallId == identity.id &&
+                    (it.phase.active || it.phase != Phase.INSTALLED && it.expires > now) }.map { it.status() }
                 val unsent = saved.receipts.values.filter { it.node == node && !it.sent }.map { it.status }
-                (listOfNotNull(state.value.transfer?.status) + active + unsent).distinct().forEach { send(node, it) }
+                (listOfNotNull(state.value.transfer?.status) + sessions + unsent).distinct().forEach { send(node, it) }
+                // Per ultimo: con l'inventario il telefono decide gli aggiornamenti automatici.
+                inventory(node)
                 fetchCatalog(node)
             }
             is Offer -> transfers.accept(node, message)
@@ -244,10 +247,14 @@ internal class WatchStore(
     }
 
     private fun greet(node: String) {
+        hello(node)
+        inventory(node)
+    }
+
+    private fun hello(node: String) {
         send(node, Hello(identity.id, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong(),
             Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toList(), installer.allowed, saved.automatic,
             capabilities, identityRegenerated = identity.regenerated))
-        inventory(node)
     }
 
     private fun inventory(node: String) {

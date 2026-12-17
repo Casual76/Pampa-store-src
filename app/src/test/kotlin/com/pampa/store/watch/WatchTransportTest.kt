@@ -4,9 +4,10 @@ import com.google.android.gms.wearable.ChannelClient
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -31,13 +32,12 @@ class WatchTransportTest {
     @Test fun dopoLUltimoByteSiLasciaAlPolsoIlTempoDiChiudere() = runTest {
         val file = folder.newFile().apply { writeBytes(ByteArray(80_000)) }
         for ((after, expected) in listOf(5_000L to 5_000L, 60_000L to 10_000L)) {
-            val written = CompletableDeferred<Unit>()
-            val finished = CompletableDeferred<Int>()
-            val watch = launch { written.await(); delay(after); finished.complete(0) }
+            // I byte li scrive un thread vero: il tempo virtuale deve partire quando il telefono comincia ad aspettare.
+            val closed = async(start = CoroutineStart.LAZY) { delay(after); 0 }
             val began = currentTime
-            sendWatchFile(file, ByteArrayOutputStream(), finished, { if (it >= 1f) written.complete(Unit) }, {})
+            sendWatchFile(file, ByteArrayOutputStream(), closed, {}, {})
             assertEquals(expected, currentTime - began)
-            watch.cancel()
+            closed.cancel()
         }
     }
 

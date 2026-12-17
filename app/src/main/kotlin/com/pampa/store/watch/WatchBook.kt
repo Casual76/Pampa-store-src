@@ -62,7 +62,10 @@ internal data class WatchOp(
     fun ids() = (previousIds + operationId).takeLast(256)
 
     // Prima di accept l'ID resta lo stesso, ma solo finché il polso può ancora accettare quell'offerta.
-    fun needsNewId(now: Long) = accepted || step == Step.OFFER && now >= offerExpires
+    fun needsNewId(now: Long) = accepted || offerExpires in 1..now
+
+    // Prima di accept la richiesta nata sul polso vive con questo ID: la sostituisce la nuova offerta, non un annullamento.
+    fun leavesOffer(now: Long) = accepted || !fromWatch && needsNewId(now)
 
     /** Chi ha annullato non deve leggere «connessione interrotta» perché il polso ha visto chiudere il canale. */
     fun answer(status: Status) = if (cancelRequested && !committed && status.phase == Phase.FAILED &&
@@ -71,6 +74,7 @@ internal data class WatchOp(
     fun restart(newId: Boolean) = copy(
         operationId = if (newId) WearIds.newOperationId() else operationId,
         previousIds = if (newId) ids() else previousIds, step = Step.QUEUED, phase = null, progress = 0f,
+        offerExpires = if (newId) 0 else offerExpires,
     )
 }
 
@@ -83,9 +87,27 @@ internal data class WatchBook(
     val seenIds: List<String> = emptyList(),
     val operations: List<WatchOp> = emptyList(),
     val revisions: Map<String, String> = emptyMap(),
-    /** Annullamenti non partiti, da operazione a orologio. Si ripetono al saluto successivo. */
+    /** Annullamenti senza risposta, da operazione a orologio. Si ripetono a ogni saluto finché il polso dice com'è finita. */
     val cancels: Map<String, String> = emptyMap(),
 ) {
+    fun replace(op: WatchOp) = copy(
+        operations = operations.map { if (it.watchId == op.watchId && it.appId == op.appId) op else it },
+        seenIds = if (op.operationId in seenIds) seenIds else (seenIds + op.operationId).takeLast(256),
+    )
+
+    fun remember(operation: String, watch: String) = if (operation in cancels) this else
+        copy(cancels = cancels.entries.toList().takeLast(63).associate { it.toPair() } + (operation to watch))
+
+    /** Rimette in coda un invio lasciato a metà. Se il polso ha già chiuso quell'ID ne serve comunque uno nuovo. */
+    fun requeue(op: WatchOp, now: Long, closed: Boolean = false): WatchBook {
+        val base = if (op.leavesOffer(now)) remember(op.operationId, op.watchId) else this
+        return base.replace(op.restart(closed || op.needsNewId(now)))
+    }
+
+    /** Un processo nuovo non ha invii in corso. Senza questo la barra resta ferma finché non riparte il lavoro. */
+    fun recovered(now: Long) = operations.filter { it.runnable && it.step != Step.QUEUED }
+        .fold(this) { book, op -> book.requeue(op, now) }
+
     fun save(dir: File) {
         val temp = dir.resolve("watch-queue.tmp")
         temp.outputStream().use {

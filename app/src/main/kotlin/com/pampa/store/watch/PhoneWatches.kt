@@ -131,10 +131,7 @@ internal class PhoneWatches(private val context: Context, private val scope: Cor
             return true
         }
         val remaining = WORK_LIMIT_MS - (System.nanoTime() - started) / 1_000_000L
-        val manual = data.getBoolean("manual", true)
-        val finished = phone.runNext(watch, manual, remaining)
-        worker.continueQueue(self, manual, finished) { phone.next(watch, it) }
-        return finished
+        return worker.deliverNext(phone, self, watch, data.getBoolean("manual", true), remaining)
     }
 }
 
@@ -154,6 +151,17 @@ internal fun deliveryName(watch: String, manual: Boolean) = "watch-delivery-$wat
 private fun WorkManager.deliver(op: WatchOp, policy: ExistingWorkPolicy) =
     enqueueUniqueWork(deliveryName(op.watchId, op.manual), policy, deliveryWork(op.watchId, op.manual))
 
+/** Anche un lavoro fermato da Android o finito in errore libera l'orologio: chi aspettava non deve accorgersene dopo minuti. */
+internal suspend fun WorkManager.deliverNext(phone: WatchDelivery, self: UUID, watch: String, manual: Boolean, budget: Long): Boolean {
+    var finished = false
+    try {
+        finished = phone.runNext(watch, manual, budget)
+        return finished
+    } finally {
+        withContext(NonCancellable) { continueQueue(self, manual, finished) { phone.next(watch, it) } }
+    }
+}
+
 /** Un lavoro consegna una sola app. Prima di chiudere controlla che il resto della coda abbia chi la porta avanti. */
 internal suspend fun WorkManager.continueQueue(self: UUID, ranManual: Boolean, finished: Boolean, next: (Boolean) -> WatchOp?) {
     for (manual in listOf(true, false)) {
@@ -164,7 +172,7 @@ internal suspend fun WorkManager.continueQueue(self: UUID, ranManual: Boolean, f
         when {
             others.isEmpty() -> deliver(op, ExistingWorkPolicy.APPEND_OR_REPLACE)
             // Il gesto ha trovato l'orologio occupato e aspetta il rinvio di WorkManager, che cresce fino a minuti.
-            manual && !ranManual && finished && others.none { it.state == WorkInfo.State.RUNNING } ->
+            manual && !ranManual && others.none { it.state == WorkInfo.State.RUNNING } ->
                 deliver(op, ExistingWorkPolicy.REPLACE)
         }
     }
