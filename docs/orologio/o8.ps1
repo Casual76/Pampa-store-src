@@ -54,6 +54,8 @@ function Invoke-O8([string]$Programma, [string[]]$Argomenti, [switch]$Tollera) {
         $testo = $processo.StandardOutput.ReadToEndAsync()
         $errori = $processo.StandardError.ReadToEndAsync()
         $processo.WaitForExit()
+        $script:o8Uscita = $processo.ExitCode
+        $script:o8Errore = $errori.Result
         if ($processo.ExitCode -ne 0 -and !$Tollera) {
             throw "$([IO.Path]::GetFileName($Programma)) $($Argomenti -join ' ') -> $($processo.ExitCode). $($testo.Result) $($errori.Result)"
         }
@@ -62,7 +64,20 @@ function Invoke-O8([string]$Programma, [string[]]$Argomenti, [switch]$Tollera) {
 }
 
 function Invoke-Adb8([ValidateSet('telefono', 'orologio')][string]$Dove, [string[]]$Comando, [switch]$Tollera) {
-    Invoke-O8 $o8Adb (@('-s', $o8[$Dove]) + $Comando) -Tollera:$Tollera
+    $fine = (Get-Date).AddSeconds(60)
+    while ($true) {
+        $testo = Invoke-O8 $o8Adb (@('-s', $o8[$Dove]) + $Comando) -Tollera
+        if ($o8Uscita -eq 0) { return $testo }
+        # A schermo spento il Wi-Fi dell'orologio si addormenta e adb cade. Si ricollega e si ripete solo se il comando non è
+        # mai arrivato al dispositivo: un tocco o un'installazione a metà non si ripetono.
+        if ($o8Errore -notmatch "device ('[^']*' )?(not found|offline)") { break }
+        if ($Dove -ne 'orologio' -or (Get-Date) -gt $fine) { throw "adb non trova il dispositivo ($Dove). Se è l'orologio chiedere ad Alessio di accenderne lo schermo." }
+        Write-O8 'Orologio scollegato da adb: lo ricollego'
+        [void](Invoke-O8 $o8Adb @('connect', $o8.orologio) -Tollera)
+        Start-Sleep -Seconds 2
+    }
+    if ($Tollera) { return $testo }
+    throw "adb ($Dove) $(("$Comando" -split '\s')[0..2] -join ' ') -> $o8Uscita. $testo $o8Errore"
 }
 
 function Invoke-Shell8([string]$Dove, [string]$Comando, [switch]$Tollera) { Invoke-Adb8 $Dove @('shell', $Comando) -Tollera:$Tollera }
@@ -307,11 +322,16 @@ function Get-O8Riga([string]$Pacchetto) {
     $polso = Read-O8Registro 'orologio'
     $testo = "installata=$(Get-O8Codice 'orologio' $Pacchetto)"
     foreach ($op in @($telefono.operations | Where-Object { $_ -and $_.pkg -ceq $Pacchetto })) {
-        $testo += " | telefono v$($op.release.versionCode) $(if ($op.manual) { 'gesto' } else { 'automatico' }) $(if ($op.step) { $op.step } else { 'QUEUED' }) $($op.phase) $($op.reason)" +
-            " $([int](20 * $op.progress) * 5)% tentativi=$($op.retries)"
+        $testo += " | telefono v$($op.release.versionCode) $(if ($op.manual) { 'gesto' } else { 'automatico' }) $(if ($op.step) { $op.step } else { 'QUEUED' }) $($op.phase) $($op.reason) tentativi=$($op.retries)"
     }
     if ($polso.transfer -and $polso.transfer.offer.packageName -ceq $Pacchetto) {
-        $testo += " | polso $(if ($polso.transfer.own) { 'da solo' } else { 'dal telefono' }) $($polso.transfer.status.phase) $([int](20 * $polso.transfer.status.progress) * 5)%"
+        # I registri salvano solo i cambi di fase: la quota vera è il file che cresce sull'orologio.
+        $quota = ''
+        if ($polso.transfer.status.phase -eq 'receiving') {
+            $byte = Invoke-Shell8 'orologio' "run-as $o8Store stat -c %s no_backup/$($polso.transfer.offer.operationId)-part.apk" -Tollera
+            if ($byte -match '^\d+') { $quota = " $([int][Math]::Floor(20 * [long]$Matches[0] / $polso.transfer.offer.sizeBytes) * 5)%" }
+        }
+        $testo += " | polso $(if ($polso.transfer.own) { 'da solo' } else { 'dal telefono' }) $($polso.transfer.status.phase)$quota"
     }
     if ($polso.request -and $polso.request.packageName -ceq $Pacchetto) { $testo += " | richiesta $(if ($polso.request.own) { 'da solo' } else { 'al telefono' })" }
     $lavori = Invoke-Shell8 'orologio' "dumpsys jobscheduler $o8Store | grep -E '^ *JOB #.*$([regex]::Escape($o8Store))/|Unsatisfied constraints:'" -Tollera
@@ -321,17 +341,30 @@ function Get-O8Riga([string]$Pacchetto) {
     $testo
 }
 
+# Aspetta tenendo acceso lo schermo dell'orologio: spento, il suo Wi-Fi si addormenta e adb cade.
+function Wait-O8([int]$Secondi) {
+    $fine = (Get-Date).AddSeconds($Secondi)
+    while ((Get-Date) -lt $fine) {
+        [void](Invoke-Shell8 'orologio' 'input keyevent KEYCODE_WAKEUP' -Tollera)
+        Start-Sleep -Seconds ([Math]::Max(1, [Math]::Min(8, ($fine - (Get-Date)).TotalSeconds)))
+    }
+}
+
 # Scrive nel verbale ogni cambiamento di un'app, col tempo, finché arriva alla versione attesa.
-# Con -Percento si ferma prima, quando l'invio dal telefono ha raggiunto quella quota.
+# Con -Percento si ferma prima, quando sull'orologio è arrivata quella quota del file.
 function Trace-O8([ValidateSet('a', 'b', 'store')][string]$App, [int]$Fino, [int]$Secondi = 300, [int]$Percento = 0) {
     $cronometro = [Diagnostics.Stopwatch]::StartNew()
     $prima = ''
+    $sveglia = 0
     while ($cronometro.Elapsed.TotalSeconds -lt $Secondi) {
         # Un collegamento adb che cade per un momento non chiude la traccia.
-        try { $riga = Get-O8Riga $o8Nomi[$App] } catch { $riga = 'adb non risponde' }
+        try {
+            if ($cronometro.Elapsed.TotalSeconds -ge $sveglia) { [void](Invoke-Shell8 'orologio' 'input keyevent KEYCODE_WAKEUP' -Tollera); $sveglia = $cronometro.Elapsed.TotalSeconds + 8 }
+            $riga = Get-O8Riga $o8Nomi[$App]
+        } catch { $riga = 'adb non risponde' }
         if ($riga -cne $prima) { Write-O8 ("$App +{0:n1}s  {1}" -f $cronometro.Elapsed.TotalSeconds, $riga); $prima = $riga }
         if ($riga -match "^installata=$Fino(?!\d)") { return $true }
-        if ($Percento -and $riga -match 'telefono [^|]* SENDING [^|]*?(\d+)% ' -and [int]$Matches[1] -ge $Percento) { return $true }
+        if ($Percento -and $riga -match 'polso [^|]* receiving (\d+)%' -and [int]$Matches[1] -ge $Percento) { return $true }
         Start-Sleep -Milliseconds 300
     }
     Write-O8 "$App TEMPO SCADUTO: attesa la versione $Fino in $Secondi s"

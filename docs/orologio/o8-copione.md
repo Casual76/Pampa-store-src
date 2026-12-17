@@ -78,6 +78,11 @@ quelli partono quando il processo dello Store nasce, o tirando giù una delle sc
 
 Se l'orologio è tornato al quadrante, `Open-O8 orologio` riapre lo Store.
 
+**A schermo spento il Wi-Fi dell'orologio si addormenta e `adb` cade.** Non è un guasto e non ferma la prova: le funzioni si
+ricollegano da sole per un minuto. `Trace-O8` tiene acceso lo schermo mentre segue un invio, e per ogni attesa del copione si usa
+`Wait-O8 <secondi>`. Va scritto nel verbale che lo schermo era acceso. Se dopo un minuto non si ricollega si chiede ad Alessio di
+accendere lo schermo dell'orologio.
+
 ## Passi
 
 ### 1 · Preparazione (T+0, 12 minuti)
@@ -134,7 +139,7 @@ Al passo 3 lo Store era chiuso: prima `Open-O8 telefono orologio`, 20 secondi, p
 
 ### 6 · Lo Store aggiorna sé stesso (T+56, 6 minuti)
 
-`Set-O8Catalogo -A 3 -B 2 -Store 3`, «Cerca di nuovo», «Aggiorna» su Pampa Store. `Trace-O8 store 3`.
+`Set-O8Catalogo -A 3 -B 2 -Store 3`, «Cerca di nuovo», «Aggiorna» su Pampa Store. `Trace-O8 store 3 600`: pesa 36 MB.
 
 - [ ] Lo Store dell'orologio passa alla 3, si riapre, e il telefono lo vede ancora collegato con gli automatici attivi.
 - [ ] Si annota se Android ha chiesto una conferma.
