@@ -71,13 +71,18 @@ Sul telefono i pulsanti sono «Installa, FluidWeather, …», «Aggiorna, …»,
 la posizione dell'ultima lettura. Per questo, dopo «Aggiorna», si legge subito una volta con `Get-O8Schermo`, e **tutto il
 passaggio sta in un solo processo PowerShell**.
 
+**«Cerca di nuovo» in questo copione è `Open-O8 telefono orologio`.** Riapre dall'alto la pagina Orologio completa e ricontrolla
+l'orologio. Si usa anche prima di ogni tocco sul telefono, perché lì si scorre solo verso il basso. Non fa partire gli automatici:
+quelli partono quando il processo dello Store nasce, o tirando giù una delle schede principali per aggiornarla. Quindi dopo un
+`Hide-O8` o uno `Stop-O8` si riapre lo Store e si aspettano 20 secondi **prima** di cambiare il catalogo, tranne al passo 5.
+
 Se l'orologio è tornato al quadrante, `Open-O8 orologio` riapre lo Store.
 
 ## Passi
 
 ### 1 · Preparazione (T+0, 12 minuti)
 
-`$inizio = Get-Date`, `Save-O8Foto prima`, `Install-O8`, `Set-O8Catalogo -A 1 -B 1`, poi `Open-O8 telefono a`.
+`$inizio = Get-Date`, `Save-O8Foto prima`, `Install-O8`, `Set-O8Catalogo -A 1 -B 1`, poi `Open-O8 telefono orologio`.
 
 Alla prima apertura lo Store di prova può mostrare la sua notifica «aggiornamenti disponibili» per le app del telefono. Non si
 tocca: sparisce con il ripristino.
@@ -106,8 +111,7 @@ tocca: sparisce con il ripristino.
 
 ### 4 · Aggiornamento pesante, annullato e poi finito (T+32, 14 minuti)
 
-`Set-O8Catalogo -A 2 -B 1`. Con la pagina già aperta si usa «Cerca di nuovo», **non** si riapre lo Store: riaprirlo fa partire
-gli automatici.
+Al passo 3 lo Store era chiuso: prima `Open-O8 telefono orologio`, 20 secondi, poi `Set-O8Catalogo -A 2 -B 1` e «Cerca di nuovo».
 
 1. «Aggiorna» su A, `Get-O8Schermo telefono`, `Trace-O8 a 2 300 -Percento 30`, «Annulla» dal telefono.
 2. Lo stesso, con `Get-O8Schermo orologio` e «Annulla» dall'orologio.

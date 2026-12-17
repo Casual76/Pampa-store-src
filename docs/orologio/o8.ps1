@@ -226,10 +226,13 @@ function Install-O8 {
 }
 
 # Sempre il componente esatto: sull'S25 c'è anche lo Store vero, con lo stesso nome e lo stesso tipo di link.
-# Con un'app apre la sua scheda nella pagina Orologio del telefono.
-function Open-O8([ValidateSet('telefono', 'orologio')][string]$Dove, [ValidateSet('', 'a', 'b', 'store')][string]$App) {
+# Sul telefono 'orologio' apre la pagina Orologio dall'alto e ricontrolla l'orologio, come «Cerca di nuovo»; 'a' e 'b' la sola app.
+function Open-O8([ValidateSet('telefono', 'orologio')][string]$Dove, [ValidateSet('', 'orologio', 'a', 'b')][string]$Pagina) {
     if ($Dove -eq 'orologio') { $cosa = "-n $o8Store/com.pampa.store.wear.MainActivity" }
-    elseif ($App) { $cosa = "-a android.intent.action.VIEW -d pampastore://watch/$($o8Nomi[$App]) -n $o8Store/com.pampa.store.MainActivity" }
+    elseif ($Pagina) {
+        $link = if ($Pagina -eq 'orologio') { 'pampastore://watch' } else { "pampastore://watch/$($o8Nomi[$Pagina])" }
+        $cosa = "-a android.intent.action.VIEW -d $link -n $o8Store/com.pampa.store.MainActivity"
+    }
     else { $cosa = "-n $o8Store/com.pampa.store.MainActivity" }
     Start-O8 $Dove $cosa
 }
@@ -432,15 +435,19 @@ function Get-O8Schermo([string]$Dove, [int]$Tentativi = 3) {
 }
 
 # Tocca il primo testo che comincia così, maiuscole comprese: «Installa» non prende «App installate» né «Installazioni».
-# Scorre in basso se serve. Se lo schermo si muove troppo per leggerlo usa la posizione dell'ultima lettura, se c'è.
-function Push-O8Tocco([ValidateSet('telefono', 'orologio')][string]$Dove, [string]$Testo, [int]$Scorrimenti = 8) {
+# Se serve scorre fino in fondo, e sull'orologio poi risale; sul telefono si riparte dall'alto con Open-O8. Se lo schermo si
+# muove troppo per leggerlo usa la posizione dell'ultima lettura, se c'è.
+function Push-O8Tocco([ValidateSet('telefono', 'orologio')][string]$Dove, [string]$Testo, [int]$Scorrimenti = 16) {
     $misure = [regex]::Match((Invoke-Shell8 $Dove 'wm size'), '(\d+)x(\d+)\s*$')
     $largo = [int]$misure.Groups[1].Value; $alto = [int]$misure.Groups[2].Value
+    $da = .7; $a = .35; $prima = ''
+    # Sul telefono in basso c'è la barra delle schede, che sta sopra la pagina: lì non si tocca.
+    $limite = if ($Dove -eq 'telefono') { $alto * .87 } else { $alto }
     for ($i = 0; $i -le $Scorrimenti; $i++) {
         $letto = @(Get-O8Schermo $Dove)
         foreach ($voce in @($o8Visti[$Dove].Keys)) {
             $punto = $o8Visti[$Dove][$voce]
-            if ($voce -cnotmatch "^(?:$Testo)(?!\w)" -or $punto.Y -le 0 -or $punto.Y -ge $alto) { continue }
+            if ($voce -cnotmatch "^(?:$Testo)(?!\w)" -or $punto.Y -le 0 -or $punto.Y -ge $limite) { continue }
             # Sul telefono «Installa» e «Aggiorna» esistono anche per le app vere: si toccano solo quelli della pagina Orologio.
             if ($Dove -eq 'telefono' -and $voce -cmatch '^(Installa|Aggiorna|Install|Update|Apri|Open)(?!\w)' -and
                 $punto.Descrizione -cnotmatch "^(Installa|Aggiorna|Install|Update), ($($o8Titoli.Values -join '|')), ." -and
@@ -450,8 +457,14 @@ function Push-O8Tocco([ValidateSet('telefono', 'orologio')][string]$Dove, [strin
             return
         }
         if (!$letto) { throw "Schermo non leggibile e «$Testo» mai visto ($Dove)" }
+        $ora = ($letto | ForEach-Object { "$($_.Testo)|$($_.Descrizione)|$($_.Y)" }) -join '#'
+        if ($ora -ceq $prima) {
+            if ($Dove -eq 'telefono' -or $da -lt $a) { break }
+            $da, $a = $a, $da
+        }
+        $prima = $ora
         $meta = [int]($largo / 2)
-        [void](Invoke-O8Davanti $Dove "input swipe $meta $([int]($alto * .7)) $meta $([int]($alto * .35)) 300")
+        [void](Invoke-O8Davanti $Dove "input swipe $meta $([int]($alto * $da)) $meta $([int]($alto * $a)) 300")
         $o8Visti[$Dove].Clear()
         Start-Sleep -Milliseconds 600
     }
