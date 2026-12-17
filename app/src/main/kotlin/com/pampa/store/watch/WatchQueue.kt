@@ -35,7 +35,7 @@ internal fun WatchBook.enqueue(op: WatchOp, active: String?, now: Long): WatchBo
         it.watchId == op.watchId && it.step == Step.QUEUED && it.operationId != active
     } else -1
     val next = if (old != null && sameVersion) op.copy(previousIds = old.ids(),
-        replacedIds = if (op.manual) old.ids() else emptyList()) else op
+        replacedIds = if (op.manual) old.ids() else old.replacedIds) else op
     ops.add(if (position < 0) ops.size else position, next)
     return copy(operations = ops, seenIds = (seenIds + op.operationId).takeLast(256))
 }

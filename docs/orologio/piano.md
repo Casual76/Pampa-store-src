@@ -321,11 +321,12 @@ Ricontrollo O6 del 2026-12-16 (Claude Opus 5.5): **APPROVATO CON NOTE**.
      shell? Se nessuno dei due funziona, l'installazione si ferma su «identità»;
   4. «Annulla» con il socket TLS della piattaforma.
 
-Ricontrolli di O5 e dell'incontro telefono ↔ polso del 16 e 17/12/2026 (Claude Opus 5.5, tre revisori): i primi due
-**APPROVATO CON NOTE**, il terzo **DA CORREGGERE** per due regressioni medie nate dalle correzioni del secondo. Nessun rilievo
-alto, nessuna strada verso un APK non ammesso o un'installazione senza il gesto dovuto.
+Ricontrolli di O5 e dell'incontro telefono ↔ polso del 16 e 17/12/2026 (Claude Opus 5.5, quattro revisori): i primi due
+**APPROVATO CON NOTE**, il terzo **DA CORREGGERE** per due regressioni medie nate dalle correzioni del secondo, il quarto
+**APPROVATO CON NOTE** sulla loro chiusura. Nessun rilievo alto, nessuna strada verso un APK non ammesso.
 - **Chiusi dall'orchestratore:** R1–R5, R7–R13, R16 e R17 del primo; V1–V11 del secondo e la richiesta del polso arrivata
-  durante una ricerca; W1–W6 del terzo. Le regole nuove sono in [protocollo.md](protocollo.md), sezione «Identità e consegna».
+  durante una ricerca; W1–W6 del terzo; X1–X6 del quarto, con le prove per i buchi che aveva trovato. Le regole nuove sono in
+  [protocollo.md](protocollo.md), sezione «Identità e consegna».
 - **Aperti di proposito, da misurare o decidere in O8:** R6, R14, R15, R18, R19, N10 (vedi [o5-consegna.md](o5-consegna.md)) e
   V12, due finestre rare nei rinvii di WorkManager.
 - **Da aggiungere alla prova sul vero:**
@@ -338,4 +339,6 @@ alto, nessuna strada verso un APK non ammesso o un'installazione senza il gesto 
   7. barra al 100 %, togliere lo Store dai recenti, poi confermare o rifiutare sul polso: la conferma non deve sparire e un
      rifiuto non deve far tornare l'app;
   8. «Installa» sul polso, Bluetooth spento e Store chiuso, riaccendere dopo un minuto, poi «Annulla» sul polso: l'app non
-     deve arrivare.
+     deve arrivare;
+  9. «Aggiorna tutto» con due app, Store chiuso dai recenti quando la prima è al 100 %: devono arrivare tutte e due;
+  10. durante un invio Store chiuso e Bluetooth spento, «Annulla» sul polso, riaccendere: l'app non deve tornare.

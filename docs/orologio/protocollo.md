@@ -83,10 +83,12 @@ annulla l'operazione in corso, ma non un «Installa» toccato dopo.
 
 **Ogni messaggio può perdersi.** Se non arriva risposta, il telefono ripete la stessa offerta una volta dopo 8 secondi. A
 un ID che conosce già, il polso risponde con il suo ultimo stato. A ogni saluto il polso rimanda, **prima dell'inventario**,
-lo stato delle installazioni aperte e gli ultimi 16 rifiuti, errori o annullamenti dell'ultimo giorno. Non ripete `installed`:
-lo dice già l'inventario, e un esito vecchio chiuderebbe l'invio di un'app tolta e chiesta di nuovo. Il telefono ricorda ogni
-`cancel` e lo ripete a ogni saluto finché non arriva `cancelled`, `failed`, `decline` o `installed` per quell'ID. Un
-`installed` che risponde a un `cancel` di un ID già cambiato non chiude l'invio nuovo. Il polso **risponde
+lo stato delle installazioni aperte e gli ultimi 16 rifiuti, errori o annullamenti dell'ultimo giorno. Se li ha chiusi lui,
+per mano dell'utente o per scadenza, ripete anche il `cancel`: lo stato da solo non dice chi ha annullato. Non ripete un
+`installed` già consegnato: lo dice l'inventario, e un esito vecchio chiuderebbe l'invio di un'app tolta e chiesta di nuovo.
+Il telefono ricorda ogni `cancel` e lo ripete a ogni saluto, e prima di una nuova offerta, finché non arriva `cancelled`,
+`failed`, `decline` o `installed` per quell'ID. Un `installed` che risponde a un `cancel` di un ID già cambiato non chiude
+l'invio nuovo, nemmeno se arriva due volte. Il polso **risponde
 sempre** a un `cancel` del proprio telefono: se non ha mai visto l'ID lo ricorda come `cancelled` e non accetterà più
 quell'offerta.
 
@@ -97,7 +99,9 @@ Una richiesta del polso in attesa non occupa l'orologio. Un'offerta manuale con 
 
 Una sola operazione alla volta per orologio. Le fasi sono `accept`, `decline`, `receiving`, `verifying`,
 `installing`, `awaiting-confirmation`, `installed`, `failed` e `cancelled`. Un rifiuto o errore indica il motivo
-(`Reason`). Solo `network` e `stalled` ammettono un nuovo tentativo automatico. Un trasferimento interrotto
+(`Reason`). Solo `network` e `stalled` ammettono un nuovo tentativo automatico, con due eccezioni: `expired` risposto dal polso
+a un'offerta mai accettata si riprova una volta con un ID nuovo, e `busy` si riprova ogni 10 secondi, per tre minuti al massimo,
+se il polso sta ancora finendo un'app di cui manca la ricevuta. Un trasferimento interrotto
 riparte da zero. Si conserva solo l’APK completo e verificato. `cancel` è una richiesta, l’esito arriva con
 `status`. Dopo il commit prevale lo stato osservato su Android: `installed` per un ID noto vince sempre, anche dopo
 `cancelled` o un errore. `cancel` del telefono su una richiesta nata sul polso vuol dire «non ci sono riuscito»: il

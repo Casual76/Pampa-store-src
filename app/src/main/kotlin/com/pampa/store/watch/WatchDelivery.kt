@@ -374,13 +374,19 @@ internal class WatchDelivery(
                 val renewed = book.operations.singleOrNull { it.watchId == id && operation !in it.replacedIds &&
                     it.runnable && operation in it.previousIds } ?: return
                 val running = active[id]?.takeIf { it.op.operationId == renewed.operationId }
-                if (running == null) finish(renewed, Status(id, renewed.operationId, Phase.CANCELLED)) else {
+                if (running == null) {
+                    // L'offerta con l'ID nuovo può essere già arrivata.
+                    if (renewed.offerExpires > 0) save(book.remember(renewed.operationId, id))
+                    finish(renewed, Status(id, renewed.operationId, Phase.CANCELLED))
+                } else {
                     cancelling(renewed)
                     running.cancel(true)
                 }
-            } else if (message is Status && message.phase == Phase.INSTALLED && !cancelled) {
-                // Dopo un annullamento può essere un'app che intanto l'utente ha tolto: lo dice l'inventario.
+            } else if (message is Status && message.phase == Phase.INSTALLED) {
                 val previous = book.operations.singleOrNull { it.watchId == id && operation in it.previousIds } ?: return
+                // Dopo un annullamento può essere un'app che intanto l'utente ha tolto: lo dice l'inventario. La ricevuta può
+                // arrivare due volte, con il saluto e in risposta al cancel: da qui in poi quell'ID non conta più.
+                if (cancelled) return replace(previous.copy(previousIds = previous.previousIds - operation))
                 active[id]?.takeIf { it.op.operationId == previous.operationId }?.cancel(false)
                 finish(previous, message)
             }
@@ -450,24 +456,32 @@ internal class WatchDelivery(
         op.waiting?.let { cancelRemote(node, op.watchId, it) }
     }
 
-    private suspend fun cancelRemote(node: String, id: String, operation: String) {
+    private suspend fun cancelRemote(node: String, id: String, operation: String): Boolean {
         synchronized(this) {
-            if (book.associations[node] != id || node in book.pendingIdentity) return
+            if (book.associations[node] != id || node in book.pendingIdentity) return false
             if (operation !in book.cancels) save(book.remember(operation, id))
         }
-        try {
+        return try {
             link.message(node, Cancel(id, operation))
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // Si ripete al prossimo saluto.
+            false
         }
+    }
+
+    internal suspend fun freeWatch(id: String) {
+        val node = synchronized(this) { book.associations.entries.singleOrNull { it.value == id }?.key } ?: return
+        repeatCancels(node, id)
     }
 
     // Il polso risponde sempre a un annullamento, quindi la ripetizione finisce con la prima risposta.
     private suspend fun repeatCancels(node: String, id: String) {
         val operations = synchronized(this) { book.cancels.filterValues { it == id }.keys }
-        for (operation in operations) cancelRemote(node, id, operation)
+        // Se l'orologio non risponde è inutile aspettare anche gli altri: ogni invio può durare sei secondi.
+        for (operation in operations) if (!cancelRemote(node, id, operation)) return
     }
 
     @Synchronized fun expire() {

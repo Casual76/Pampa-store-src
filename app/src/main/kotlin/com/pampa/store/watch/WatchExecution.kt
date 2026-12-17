@@ -8,6 +8,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val WORK_LIMIT_MS = 570_000L
+private const val BUSY_WAIT_MS = 10_000L
+private const val BUSY_WAITS = 18
 
 // Il chiamante restituisce retry se un lavoro con vincoli diversi occupa già questo orologio.
 internal suspend fun WatchDelivery.runNext(id: String, manual: Boolean? = null, budget: Long = WORK_LIMIT_MS): Boolean {
@@ -69,7 +71,10 @@ private suspend fun WatchDelivery.restart(op: WatchOp, retries: Int, closed: Boo
 }
 
 private suspend fun WatchDelivery.deliver(head: WatchOp) {
+    // Un altro lavoro può essersi fermato dopo l'ultimo saluto: i suoi annullamenti passano prima della nuova offerta.
+    freeWatch(head.watchId)
     var op = if (head.step == Step.QUEUED && !head.needsNewId(now())) head else restart(head, head.retries) ?: return
+    var waits = 0
     while (true) {
         // La ricerca mantiene le righe visibili. Il nuovo invio attende dati freschi.
         val next = discovery.withLock {
@@ -83,15 +88,23 @@ private suspend fun WatchDelivery.deliver(head: WatchOp) {
             return
         }
         val (attempt, app) = next
+        val wasVerifying = verifying(op.watchId)
         val result = attempt.run { progress -> prepare(app, progress) }
+        // Il polso sta ancora finendo un'app di cui manca la ricevuta: si aspetta, senza consumare il tentativo.
+        val busy = result.reason == Reason.BUSY && waits < BUSY_WAITS && (wasVerifying || verifying(op.watchId))
+        val retry = busy || op.retries < 1 && when (result.reason) {
+            Reason.NETWORK, Reason.STALLED -> true
+            // Il polso può aver accettato la prima copia dell'offerta e averla già chiusa.
+            Reason.EXPIRED -> attempt.received && !attempt.hasAccepted
+            else -> false
+        }
         val old = synchronized(this) {
             val last = book.operations.singleOrNull { it.watchId == op.watchId && it.operationId == op.operationId }
                 ?: return
             if (!last.pending) return
             if (result.phase == Phase.AWAITING_CONFIRMATION) return
             val uncertain = attempt.sent && !attempt.received
-            if (attempt.cancelled || attempt.committed || uncertain || op.retries >= 1 ||
-                result.reason != Reason.NETWORK && result.reason != Reason.STALLED) {
+            if (attempt.cancelled || attempt.committed || uncertain || !retry) {
                 finish(last, if (attempt.received) last.answer(result) else result, awaitingReceipt = !attempt.received &&
                     (attempt.committed || attempt.cancelled || attempt.sent))
                 null
@@ -101,9 +114,14 @@ private suspend fun WatchDelivery.deliver(head: WatchOp) {
             if (!attempt.cancelled && !attempt.hasAccepted && (op.fromWatch || attempt.offered)) cancelRemote(op)
             return
         }
-        op = restart(old, op.retries + 1, closed = attempt.received) ?: return
-        delay(1_500)
+        op = restart(old, if (busy) op.retries else op.retries + 1, closed = attempt.received) ?: return
+        if (busy) waits++
+        delay(if (busy) BUSY_WAIT_MS else 1_500)
     }
+}
+
+private fun WatchDelivery.verifying(id: String) = book.operations.any {
+    it.watchId == id && it.awaitingReceipt && now() - it.finishedAt < BUSY_WAITS * BUSY_WAIT_MS
 }
 
 private fun WatchDelivery.begin(op: WatchOp): Pair<WatchAttempt, WatchApp>? {

@@ -628,6 +628,7 @@ internal class WatchResilienceTest : WatchPhoneFixture() {
     @Test fun lAnnulloDelPolsoValeAncheDopoIlCambioDiId() = runTest {
         val wish = renewedRequest()
         cancelOnWatch(wish)
+        assertTrue("con l'ID nuovo non è partito niente", phone.book.cancels.isEmpty())
         phone.runNext(id)
         assertEquals(1, offers.size)
         assertEquals(Phase.CANCELLED, last().phase)
@@ -654,6 +655,54 @@ internal class WatchResilienceTest : WatchPhoneFixture() {
         receive(Cancel(id, wish.operationId))
         assertEquals("il gesto è più recente", Step.QUEUED, last().step)
         assertFalse(last().fromWatch)
+    }
+
+    @Test fun ilGestoEProtettoDaTuttiGliIdDiPrima() = runTest {
+        val wish = renewedRequest()
+        onPrepare = { throw DeliveryFailure(Reason.UNAVAILABLE) }
+        phone.runNext(id)
+        phone.install(id, app.id)
+        for (old in listOf(wish.operationId) + last().previousIds) receive(Cancel(id, old))
+        assertEquals(Step.QUEUED, last().step)
+    }
+
+    @Test fun ilGestoRestaProtettoAncheDopoUnCambioDiId() = runTest {
+        start()
+        val wish = wish()
+        receive(wish)
+        onPrepare = { throw DeliveryFailure(Reason.UNAVAILABLE) }
+        onCancel = {}
+        phone.runNext(id)
+        onPrepare = {}
+        onOffer = { awaitCancellation() }
+        phone.install(id, app.id)
+        val gesture = last().operationId
+        val work = launch { phone.runNext(id) }
+        runCurrent()
+        work.cancelAndJoin()
+        assertNotEquals(gesture, last().operationId)
+        receive(Cancel(id, wish.operationId))
+        assertEquals(Step.QUEUED, last().step)
+    }
+
+    /** Il polso ripete il suo annullo a ogni saluto per un giorno: non deve fermare ciò che l'utente ha voluto dopo. */
+    @Test fun ilRitentativoAutomaticoDiUnGestoRestaProtetto() = runTest {
+        hello = hello.copy(autoUpdate = true)
+        inventory = listOf(installed)
+        start()
+        val wish = wish()
+        receive(wish)
+        receive(Cancel(id, wish.operationId))
+        receive(Status(id, wish.operationId, Phase.CANCELLED))
+        phone.install(id, app.id)
+        onOffer = { answer(it, Phase.DECLINE, Reason.BATTERY) }
+        phone.runNext(id)
+        assertEquals(Reason.BATTERY, last().reason)
+        now += 31 * 60_000
+        phone.refresh(true)
+        assertFalse(last().manual)
+        receive(Cancel(id, wish.operationId))
+        assertEquals(Step.QUEUED, last().step)
     }
 
     @Test fun lAnnulloDiUnaConfermaIncertaFermaAncheIlRitentativoAutomatico() = runTest {
@@ -733,6 +782,69 @@ internal class WatchResilienceTest : WatchPhoneFixture() {
         assertTrue(cancels.any { it.operationId == wish.operationId })
     }
 
+    @Test fun lAnnulloDelPolsoNonSiPerdeSeIlTelefonoMuoreSubitoDopo() = runTest {
+        val wish = renewedRequest()
+        onPrepare = { awaitCancellation() }
+        onCancel = { awaitCancellation() }
+        val work = launch { phone.runNext(id) }
+        runCurrent()
+        receive(Cancel(id, wish.operationId))
+        crash(work)
+        onCancel = {}
+        start()
+        assertNotEquals(Step.QUEUED, last().step)
+    }
+
+    @Test fun lAnnulloDelPolsoDuranteLInvioFermaSoloLInvio() = runTest {
+        val wish = renewedRequest()
+        onSend = { awaitCancellation() }
+        val work = launch { phone.runNext(id) }
+        runCurrent()
+        assertEquals(Step.SENDING, last().step)
+        val operation = last().operationId
+        receive(Cancel(id, wish.operationId))
+        work.join()
+        assertEquals(Phase.CANCELLED, last().phase)
+        assertEquals(listOf(operation), cancels.map { it.operationId })
+        assertTrue(phone.book.cancels.isEmpty())
+    }
+
+    @Test fun lAnnulloDelPolsoFraDueTentativiLiberaAncheLOffertaNuova() = runTest {
+        val wish = renewedRequest()
+        onOffer = { throw IOException() }
+        val work = launch { phone.runNext(id) }
+        runCurrent()
+        assertEquals(Step.QUEUED, last().step)
+        receive(Cancel(id, wish.operationId))
+        work.join()
+        assertEquals(Phase.CANCELLED, last().phase)
+        assertTrue("l'offerta può essere arrivata", last().operationId in phone.book.cancels)
+    }
+
+    @Test fun unAnnulloVecchioNonToccaUnaConferma() = runTest {
+        val wish = renewedRequest()
+        onSend = { answer(it, Phase.AWAITING_CONFIRMATION) }
+        phone.runNext(id)
+        receive(Cancel(id, wish.operationId))
+        assertEquals(Phase.AWAITING_CONFIRMATION, last().phase)
+        assertTrue(cancels.isEmpty())
+    }
+
+    @Test fun laRichiestaSiDimenticaDopoAccept() = runTest {
+        val wish = renewedRequest()
+        onSend = { awaitCancellation() }
+        val work = launch { phone.runNext(id) }
+        runCurrent()
+        assertEquals(Step.SENDING, last().step)
+        crash(work)
+        start()
+        cancels.clear()
+        onPrepare = { throw DeliveryFailure(Reason.UNAVAILABLE) }
+        phone.runNext(id)
+        assertEquals(Reason.UNAVAILABLE, last().reason)
+        assertTrue("l'offerta accettata l'ha già sostituita", cancels.none { it.operationId == wish.operationId })
+    }
+
     @Test fun dopoAcceptLaRichiestaNonSiAnnullaPiu() = runTest {
         val wish = renewedRequest()
         onSend = { awaitCancellation() }
@@ -780,6 +892,20 @@ internal class WatchResilienceTest : WatchPhoneFixture() {
         assertEquals("«Installata» senza averla mandata", Step.QUEUED, last().step)
         phone.runNext(id)
         assertEquals(2, offers.size)
+    }
+
+    @Test fun unInstallataRipetutaNonChiudeUnInvioNuovo() = runTest {
+        onSend = { answer(it, Phase.AWAITING_CONFIRMATION) }
+        onCancel = {}
+        runOne()
+        val old = offers.single()
+        phone.cancel(id, app.id)
+        now += 15_001
+        phone.expire()
+        phone.install(id, app.id)
+        // Il polso la manda con il saluto, perché sa di non averla consegnata, e poi in risposta al cancel.
+        repeat(2) { answer(old, Phase.INSTALLED) }
+        assertEquals("«Installata» senza averla mandata", Step.QUEUED, last().step)
     }
 
     @Test fun installataChiudeLAnnullamento() = runTest {
@@ -838,6 +964,189 @@ internal class WatchResilienceTest : WatchPhoneFixture() {
         phone.refresh()
         assertEquals("l'offerta può essere arrivata", offers.single().operationId, cancels.single().operationId)
         assertNotEquals(offers.single().operationId, last().operationId)
+    }
+
+    @Test fun fermatoDopoUnCambioDiIdTornaInCoda() = runTest {
+        onOffer = { awaitCancellation() }
+        start()
+        val wish = wish()
+        receive(wish)
+        val first = launch { phone.runNext(id) }
+        runCurrent()
+        first.cancelAndJoin()
+        now += 40_000
+        onPrepare = { awaitCancellation() }
+        val second = launch { phone.runNext(id) }
+        runCurrent()
+        assertNotEquals(wish.operationId, last().operationId)
+        assertEquals(Step.DOWNLOAD, last().step)
+        second.cancelAndJoin()
+        assertEquals("la barra non resta a metà", Step.QUEUED, last().step)
+    }
+
+    @Test fun unAutomaticoMortoInVerificaNonRiparteSubito() = runTest {
+        now = 10_000_000
+        hello = hello.copy(autoUpdate = true)
+        inventory = listOf(installed)
+        onSend = { report(1f); answer(it, Phase.VERIFYING) }
+        start(true)
+        val work = launch { phone.runNext(id, manual = false) }
+        runCurrent()
+        val operation = last().operationId
+        crash(work)
+        start(true)
+        assertEquals(operation, last().operationId)
+        assertEquals(Reason.STALLED, last().reason)
+    }
+
+    @Test fun unAcceptPersoEScadutoSulPolsoNonChiudeLaRichiesta() = runTest {
+        start()
+        val wish = wish()
+        receive(wish)
+        // Il polso accetta, ma la risposta si perde e intanto l'offerta scade.
+        onOffer = { awaitCancellation() }
+        val work = launch { phone.runNext(id) }
+        runCurrent()
+        work.cancelAndJoin()
+        onOffer = { if (it.operationId == wish.operationId) answer(it, Phase.FAILED, Reason.EXPIRED) else answer(it, Phase.ACCEPT) }
+        phone.refresh()
+        phone.runNext(id)
+        assertEquals("${last().reason}", Phase.INSTALLED, last().phase)
+        assertEquals(3, offers.size)
+    }
+
+    @Test fun unOffertaAccettataEScadutaNonRiparteDaSola() = runTest {
+        onSend = { answer(it, Phase.FAILED, Reason.EXPIRED) }
+        runOne()
+        assertEquals(Reason.EXPIRED, last().reason)
+        assertEquals(1, offers.size)
+    }
+
+    @Test fun unOrologioAvantiRifiutaDueVolteENonSiInsiste() = runTest {
+        onOffer = { answer(it, Phase.DECLINE, Reason.EXPIRED) }
+        runOne()
+        assertEquals(Reason.EXPIRED, last().reason)
+        assertEquals(2, offers.size)
+    }
+
+    /** Due app in coda. La prima è arrivata e il polso la verifica quando il processo del telefono muore. */
+    private suspend fun TestScope.secondWhileVerifying(): Offer {
+        data = WatchReleases(CachedCatalog(listOf(app, second)), WatchTrust.published)
+        onSend = { report(1f); answer(it, Phase.VERIFYING) }
+        start()
+        phone.install(id, app.id)
+        phone.install(id, second.id)
+        val work = launch { phone.runNext(id) }
+        runCurrent()
+        assertEquals(Step.WAITING, last().step)
+        crash(work)
+        start()
+        onSend = { answer(it, Phase.INSTALLED) }
+        return offers.single()
+    }
+    private val second = watchFixture("dev.pampa.fluidweather").copy(repository = RepositoryRef("Casual76", "FluidWeather"))
+    private fun second() = phone.state.value.operations.single { it.appId == second.id }
+
+    @Test fun laSecondaAppAspettaCheIlPolsoFinisca() = runTest {
+        val first = secondWhileVerifying()
+        onOffer = {
+            if (offers.size < 4) answer(it, Phase.DECLINE, Reason.BUSY)
+            else {
+                answer(first, Phase.INSTALLED)
+                answer(it, Phase.ACCEPT)
+            }
+        }
+        phone.runNext(id)
+        assertEquals(Phase.INSTALLED, last().phase)
+        assertEquals("${second().reason}", Phase.INSTALLED, second().phase)
+        assertEquals(4, offers.size)
+    }
+
+    @Test fun laRicevutaArrivataDopoOccupatoNonChiudeLaSeconda() = runTest {
+        val first = secondWhileVerifying()
+        onOffer = {
+            if (offers.size == 2) {
+                answer(it, Phase.DECLINE, Reason.BUSY)
+                answer(first, Phase.INSTALLED)
+            } else answer(it, Phase.ACCEPT)
+        }
+        phone.runNext(id)
+        assertEquals("${second().reason}", Phase.INSTALLED, second().phase)
+    }
+
+    @Test fun lAttesaDelPolsoOccupatoNonConsumaIlTentativo() = runTest {
+        secondWhileVerifying()
+        onOffer = {
+            when (offers.size) {
+                2 -> answer(it, Phase.DECLINE, Reason.BUSY)
+                3 -> throw IOException()
+                else -> answer(it, Phase.ACCEPT)
+            }
+        }
+        phone.runNext(id)
+        assertEquals("${second().reason}", Phase.INSTALLED, second().phase)
+    }
+
+    @Test fun laRicevutaDiUnAltroOrologioNonFaAspettare() = runTest {
+        secondWhileVerifying()
+        phone.save(phone.book.copy(operations = phone.book.operations.map { if (it.appId == app.id) it.copy(watchId = other) else it }))
+        onOffer = { answer(it, Phase.DECLINE, Reason.BUSY) }
+        phone.runNext(id)
+        assertEquals(Reason.BUSY, second().reason)
+        assertEquals(2, offers.size)
+    }
+
+    @Test fun lAttesaDelPolsoOccupatoFinisce() = runTest {
+        secondWhileVerifying()
+        onOffer = { answer(it, Phase.DECLINE, Reason.BUSY) }
+        phone.runNext(id)
+        assertEquals(Reason.BUSY, second().reason)
+        assertEquals(20, offers.size)
+    }
+
+    @Test fun unaRicevutaVecchiaNonFaAspettare() = runTest {
+        secondWhileVerifying()
+        now += 180_000
+        onOffer = { answer(it, Phase.DECLINE, Reason.BUSY) }
+        phone.runNext(id)
+        assertEquals(Reason.BUSY, second().reason)
+        assertEquals(2, offers.size)
+    }
+
+    @Test fun gliAnnullamentiRimastiPartonoPrimaDellOfferta() = runTest {
+        data = WatchReleases(CachedCatalog(listOf(app, second)), WatchTrust.published)
+        hello = hello.copy(autoUpdate = true)
+        inventory = listOf(installed)
+        var held: String? = null
+        onOffer = {
+            if (offers.size == 1) {
+                held = it.operationId
+                awaitCancellation()
+            } else if (held == null) answer(it, Phase.ACCEPT) else answer(it, Phase.DECLINE, Reason.BUSY)
+        }
+        onCancel = {
+            if (it.operationId == held) held = null
+            receive(Status(id, it.operationId, Phase.CANCELLED))
+        }
+        start(true)
+        val automatic = launch { phone.runNext(id, manual = false) }
+        runCurrent()
+        // Il gesto saluta prima che l'automatico si fermi.
+        phone.refresh()
+        phone.install(id, second.id)
+        automatic.cancelAndJoin()
+        phone.runNext(id, manual = true)
+        assertEquals("${second().reason}", Phase.INSTALLED, second().phase)
+    }
+
+    @Test fun senzaOrologioNonSiAspettaOgniAnnullamento() = runTest {
+        onCancel = { throw IOException() }
+        start()
+        val ids = List(5) { WearIds.newOperationId() }
+        ids.fold(phone.book) { book, operation -> book.remember(operation, id) }.save(folder.root)
+        start()
+        assertEquals(1, cancels.size)
+        assertEquals(ids, phone.book.cancels.keys.toList())
     }
 
     @Test fun unAutomaticoNonAnnullaUnaConfermaIncerta() = runTest {

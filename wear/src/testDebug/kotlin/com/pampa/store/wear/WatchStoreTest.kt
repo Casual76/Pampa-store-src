@@ -693,17 +693,71 @@ internal class WatchStoreTest : WatchFixture() {
         assertEquals(listOf(Reason.SIGNERS), statuses().map { it.reason })
     }
 
-    @Test fun alSalutoTornaAncheLAnnulloFattoSulPolso() = scenario { offer ->
-        send(offer)
-        waitFor<Status> { it.phase == WirePhase.ACCEPT }
-        cancel(offer.operationId)
-        waitFor<Status> { it.phase == WirePhase.CANCELLED }
+    private suspend fun WatchStore.greeting(): List<WearMessage> {
         flush()
         synchronized(link.messages) { link.messages.clear() }
         send(hello)
         waitFor<Inventory>()
         flush()
-        assertEquals(listOf(WirePhase.CANCELLED), statuses().map { it.phase })
+        return synchronized(link.messages) { link.messages.filter { it is Status || it is Cancel } }
+    }
+    private fun closedHere(offer: Offer) = listOf(Cancel(offer.watchInstallId, offer.operationId),
+        Status(offer.watchInstallId, offer.operationId, WirePhase.CANCELLED))
+
+    @Test fun alSalutoTornaAncheLAnnulloFattoSulPolso() = scenario { offer ->
+        send(offer)
+        waitFor<Status> { it.phase == WirePhase.ACCEPT }
+        cancel(offer.operationId)
+        waitFor<Status> { it.phase == WirePhase.CANCELLED }
+        assertEquals("lo stato da solo non dice chi ha annullato", closedHere(offer), greeting())
+        val next = store()
+        next.start()
+        assertEquals(closedHere(offer), next.greeting())
+    }
+
+    @Test fun alSalutoTornaAncheLAnnulloDiUnaRichiesta() = scenario { offer ->
+        request(entry)
+        val wish = waitFor<InstallRequest>()
+        cancel(wish.operationId)
+        assertEquals(closedHere(offer.copy(operationId = wish.operationId)), greeting())
+    }
+
+    @Test fun alSalutoTornaAncheLAnnulloDiUnaConferma() = scenario { original ->
+        val session = committed(original)
+        session.seal()
+        result(session, -1, confirm = true)
+        cancel(session.offer.operationId)
+        assertEquals(closedHere(session.offer), greeting())
+    }
+
+    @Test fun lAnnulloDelTelefonoNonGliTornaIndietro() = scenario { offer ->
+        send(offer)
+        waitFor<Status> { it.phase == WirePhase.ACCEPT }
+        send(Cancel(offer.watchInstallId, offer.operationId))
+        waitFor<Status> { it.phase == WirePhase.CANCELLED }
+        assertEquals(listOf(WirePhase.CANCELLED), greeting().map { (it as Status).phase })
+    }
+
+    @Test fun laRichiestaSostituitaNonSembraAnnullataDallUtente() = scenario { offer ->
+        request(entry)
+        waitFor<InstallRequest>()
+        send(offer)
+        waitFor<Status> { it.phase == WirePhase.ACCEPT }
+        assertTrue("il telefono annullerebbe l'offerta appena accettata", greeting().none { it is Cancel })
+    }
+
+    @Test fun alSalutoTornanoGliUltimiSediciRifiuti() = scenario { offer ->
+        shadowOf(checkNotNull(app.getSystemService(BatteryManager::class.java)))
+            .setIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY, 5)
+        val ids = List(20) { WearIds.newOperationId() }
+        for (id in ids) {
+            send(offer.copy(operationId = id))
+            waitFor<Status> { it.operationId == id }
+        }
+        flush()
+        // Le ricevute non ancora segnate come partite si ripetono tutte.
+        withTimeout(5_000) { while (saved.receipts.values.any { !it.sent }) delay(5) }
+        assertEquals(ids.takeLast(16), greeting().map { (it as Status).operationId })
     }
 
     @Test fun alSalutoTornaUnInstallazioneMaiAnnunciata() = scenario { original ->

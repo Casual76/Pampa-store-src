@@ -23,7 +23,14 @@ private val unsuccessful = setOf(WirePhase.DECLINE, WirePhase.FAILED, WirePhase.
 internal data class PendingRequest(val message: InstallRequest, val packageName: String, val expires: Long)
 
 @Serializable
-internal data class Receipt(val node: String, val status: Status, val expires: Long, val sent: Boolean = false)
+internal data class Receipt(
+    val node: String,
+    val status: Status,
+    val expires: Long,
+    val sent: Boolean = false,
+    /** Chiusa su questo orologio: il telefono deve saperlo anche se il Cancel si è perso. */
+    val closedHere: Boolean = false,
+)
 
 @Serializable
 internal data class StoreRecord(
@@ -239,6 +246,8 @@ internal class WatchStore(
                 val receipts = saved.receipts.values.filter { it.node == node }
                 val unsent = receipts.filterNot { it.sent }
                 val closed = receipts.filter { it.status.phase in unsuccessful }.takeLast(16)
+                // Lo stato da solo non dice chi ha annullato, e il telefono può aver già cambiato ID.
+                closed.filter { it.closedHere }.forEach { send(node, Cancel(identity.id, it.status.operationId)) }
                 (listOfNotNull(state.value.transfer?.status) + active + (unsent + closed).map { it.status }).distinct()
                     .forEach { send(node, it) }
                 // Per ultimo: con l'inventario il telefono decide gli aggiornamenti automatici.
@@ -436,6 +445,10 @@ internal class WatchStore(
                 remember(node, status, request.expires, notices)
                 send(node, status)
             }
+        }
+        val receipt = saved.receipts[id]
+        if (from == null && receipt?.status?.phase == WirePhase.CANCELLED) {
+            save(saved.copy(receipts = saved.receipts + (id to receipt.copy(closedHere = true))))
         }
     }
 }

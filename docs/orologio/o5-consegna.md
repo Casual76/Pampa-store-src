@@ -39,7 +39,8 @@ in coda, e lo sveglia. Alla fine, anche se Android lo ferma, il lavoro controlla
 imprevisto si riprova tre volte, perché un fallimento farebbe cadere anche i lavori in fila. Se Android ferma un lavoro a metà,
 l'operazione torna in coda. Se tutti i byte erano già partiti resta in attesa della ricevuta del polso. Un processo nuovo
 applica la stessa regola agli invii rimasti a metà appena legge il registro, senza aspettare il Wi-Fi. Un nuovo «Installa» su
-un invio dall'esito incerto libera prima il polso dal vecchio.
+un invio dall'esito incerto libera prima il polso dal vecchio. L'app successiva in coda può trovare il polso ancora occupato a
+verificare quella interrotta: se risponde `busy`, il telefono aspetta e riprova.
 
 La preparazione precede l’offerta. Si controllano prima vicinanza, inventario, permesso, release e
 preferenze, così da evitare download inutili. Il download non consuma il tempo dell’offerta e il polso
