@@ -14,6 +14,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -43,6 +44,9 @@ internal class AutonomyJobsTest {
     private val app = ApplicationProvider.getApplicationContext<WearApplication>()
     private val scheduler = checkNotNull(app.getSystemService(JobScheduler::class.java))
     private val sdk = android.os.Build.VERSION.SDK_INT
+
+    /** L'avvio dell'app gira a parte e, senza consenso, toglie i lavori del giro. */
+    @Before fun started() = runBlocking { app.enqueue { }.join() }
 
     @Test fun ilGestoELoScaricamentoDellUtenteDovEsiste() {
         assertTrue(scheduleDownload(app, "a", "dev.pampa.fluidify", 5_000))

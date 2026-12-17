@@ -453,15 +453,30 @@ internal class RoundTest : WatchFixture() {
         assertFalse(saved.alone)
     }
 
+    private fun takenByOthers() = shadowOf(app.packageManager).setInstallSourceInfo(name, "altro", null, null, "altro", null, 0)
+
     @Test fun cambiareProprietarioPrimaDelCommitFermaLAutomatico() = alone {
         shadowOf(app.packageManager).removePackage(OTHER)
         later(7 * DAY)
-        whileWriting = {
-            shadowOf(app.packageManager).setInstallSourceInfo(name, "altro", null, null, "altro", null, 0)
-        }
+        whileWriting = ::takenByOthers
         round()
         assertEquals(1L, version(name))
         assertTrue(state.value.sessions.none { it.phase.active })
+    }
+
+    /** Qui la sessione non esiste ancora: senza un controllo partirebbe una presa in carico, con la sua conferma. */
+    @Test fun cambiareProprietarioDuranteIlDownloadNonApreUnaConferma() = alone {
+        shadowOf(app.packageManager).removePackage(OTHER)
+        later(7 * DAY)
+        val arrived = published.arriving
+        published.arriving = { app, release, target ->
+            arrived(app, release, target)
+            takenByOthers()
+        }
+        round()
+        assertEquals(1, downloads())
+        assertEquals(1L, version(name))
+        assertTrue(state.value.sessions.isEmpty())
     }
 
     @Test fun ilLavoroFermatoLasciaIlGiroDaRiprendere() = alone {
