@@ -53,19 +53,22 @@ internal data class WatchOp(
     val timeLimit: Boolean = false,
     val dismissed: Boolean = false,
     val offerExpires: Long = 0,
+    /** L'ID con cui è nata la richiesta del polso, se qui è già cambiato. */
+    val requestId: String? = null,
+    /** Gli ID che un gesto nuovo ha sostituito: un loro annullo arrivato tardi non lo riguarda. */
+    val replacedIds: List<String> = emptyList(),
 ) {
     val pending get() = step != Step.DONE
     val runnable get() = pending && step != Step.CANCELLING && !committed
     val committed get() = phase == Phase.INSTALLING || phase == Phase.AWAITING_CONFIRMATION
     val accepted get() = phase == Phase.ACCEPT || step == Step.SENDING || step == Step.WAITING
+    /** La richiesta che sul polso aspetta ancora. Dopo accept l'ha sostituita l'offerta. */
+    val waiting get() = requestId?.takeUnless { accepted }
 
     fun ids() = (previousIds + operationId).takeLast(256)
 
     // Prima di accept l'ID resta lo stesso, ma solo finché il polso può ancora accettare quell'offerta.
     fun needsNewId(now: Long) = accepted || offerExpires in 1..now
-
-    // Prima di accept la richiesta nata sul polso vive con questo ID: la sostituisce la nuova offerta, non un annullamento.
-    fun leavesOffer(now: Long) = accepted || !fromWatch && needsNewId(now)
 
     /** Chi ha annullato non deve leggere «connessione interrotta» perché il polso ha visto chiudere il canale. */
     fun answer(status: Status) = if (cancelRequested && !committed && status.phase == Phase.FAILED &&
@@ -75,6 +78,7 @@ internal data class WatchOp(
         operationId = if (newId) WearIds.newOperationId() else operationId,
         previousIds = if (newId) ids() else previousIds, step = Step.QUEUED, phase = null, progress = 0f,
         offerExpires = if (newId) 0 else offerExpires,
+        requestId = waiting ?: operationId.takeIf { newId && fromWatch && !accepted },
     )
 }
 
@@ -99,14 +103,24 @@ internal data class WatchBook(
         copy(cancels = cancels.entries.toList().takeLast(63).associate { it.toPair() } + (operation to watch))
 
     /** Rimette in coda un invio lasciato a metà. Se il polso ha già chiuso quell'ID ne serve comunque uno nuovo. */
-    fun requeue(op: WatchOp, now: Long, closed: Boolean = false): WatchBook {
-        val base = if (op.leavesOffer(now)) remember(op.operationId, op.watchId) else this
-        return base.replace(op.restart(closed || op.needsNewId(now)))
+    fun requeue(op: WatchOp, now: Long, closed: Boolean = false, stopped: Boolean = false): WatchBook {
+        // Il polso tiene per 30 secondi anche un'offerta a cui non si è vista la risposta, e un lavoro fermato riparte quando vuole Android.
+        val renew = op.needsNewId(now) || stopped && !op.fromWatch && op.offerExpires > 0
+        // Prima di accept la richiesta nata sul polso vive con questo ID: la sostituisce la nuova offerta, non un annullamento.
+        val base = if (op.accepted || renew && !op.fromWatch) remember(op.operationId, op.watchId) else this
+        return base.replace(op.restart(closed || renew))
     }
 
-    /** Un processo nuovo non ha invii in corso. Senza questo la barra resta ferma finché non riparte il lavoro. */
-    fun recovered(now: Long) = operations.filter { it.runnable && it.step != Step.QUEUED }
-        .fold(this) { book, op -> book.requeue(op, now) }
+    /** Il lavoro si è fermato, per mano di Android o perché il processo è morto. La barra non deve restare a metà. */
+    fun interrupted(op: WatchOp, now: Long) = when {
+        // I byte sono arrivati tutti: decide ancora il polso, e forse l'utente ha già la conferma davanti.
+        op.step == Step.WAITING -> replace(op.copy(step = Step.DONE, phase = Phase.FAILED, reason = Reason.STALLED,
+            progress = 0f, awaitingReceipt = true, finishedAt = now, deadline = 0, dismissed = false))
+        op.step == Step.QUEUED && op.offerExpires == 0L -> this
+        else -> requeue(op, now, stopped = true)
+    }
+
+    fun recovered(now: Long) = operations.filter { it.runnable }.fold(this) { book, op -> book.interrupted(op, now) }
 
     fun save(dir: File) {
         val temp = dir.resolve("watch-queue.tmp")

@@ -362,14 +362,24 @@ internal class WatchDelivery(
             else -> return
         }
         if (book.associations[node] != id || node in book.pendingIdentity) return
-        if (message is Status && message.phase in closing && operation in book.cancels) {
+        val cancelled = operation in book.cancels
+        if (message is Status && message.phase in closing && cancelled) {
             save(book.copy(cancels = book.cancels - operation))
         }
         val op = book.operations.singleOrNull { it.watchId == id && it.operationId == operation }
         if (op == null) {
-            if (message is Cancel && operation !in book.seenIds) {
-                save(book.copy(seenIds = (book.seenIds + operation).takeLast(256)))
-            } else if (message is Status && message.phase == Phase.INSTALLED) {
+            if (message is Cancel) {
+                if (operation !in book.seenIds) save(book.copy(seenIds = (book.seenIds + operation).takeLast(256)))
+                // Il polso manda Cancel quando decide l'utente o scade la richiesta: vale anche se qui l'ID è già cambiato.
+                val renewed = book.operations.singleOrNull { it.watchId == id && operation !in it.replacedIds &&
+                    it.runnable && operation in it.previousIds } ?: return
+                val running = active[id]?.takeIf { it.op.operationId == renewed.operationId }
+                if (running == null) finish(renewed, Status(id, renewed.operationId, Phase.CANCELLED)) else {
+                    cancelling(renewed)
+                    running.cancel(true)
+                }
+            } else if (message is Status && message.phase == Phase.INSTALLED && !cancelled) {
+                // Dopo un annullamento può essere un'app che intanto l'utente ha tolto: lo dice l'inventario.
                 val previous = book.operations.singleOrNull { it.watchId == id && operation in it.previousIds } ?: return
                 active[id]?.takeIf { it.op.operationId == previous.operationId }?.cancel(false)
                 finish(previous, message)
@@ -407,7 +417,8 @@ internal class WatchDelivery(
     }
 
     private fun cancelling(op: WatchOp) {
-        save(book.remember(op.operationId, op.watchId).replace(op.copy(step = Step.CANCELLING, awaitingReceipt = true,
+        val freed = op.waiting?.let { book.remember(it, op.watchId) } ?: book
+        save(freed.remember(op.operationId, op.watchId).replace(op.copy(step = Step.CANCELLING, awaitingReceipt = true,
             cancelRequested = true, deadline = now() + 15_000)))
     }
 
@@ -419,7 +430,8 @@ internal class WatchDelivery(
             if (attempt != null && attempt.op.operationId == current.operationId) {
                 cancelling(current)
                 attempt.cancel(true)
-                return
+                // L'invio in corso annulla da sé il proprio ID, non quello della richiesta.
+                return@synchronized current.waiting?.let { current.copy(operationId = it, requestId = null) } ?: return
             }
             if (!current.committed && !current.fromWatch && current.step in setOf(Step.QUEUED, Step.DOWNLOAD)) {
                 finish(current, Status(id, current.operationId, Phase.CANCELLED))
@@ -434,6 +446,8 @@ internal class WatchDelivery(
     internal suspend fun cancelRemote(op: WatchOp) {
         val node = synchronized(this) { book.associations.entries.singleOrNull { it.value == op.watchId }?.key } ?: return
         cancelRemote(node, op.watchId, op.operationId)
+        // Chi rinuncia prima di accept deve liberare anche la richiesta, che sul polso aspetta con il suo ID.
+        op.waiting?.let { cancelRemote(node, op.watchId, it) }
     }
 
     private suspend fun cancelRemote(node: String, id: String, operation: String) {

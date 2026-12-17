@@ -3,6 +3,7 @@ package com.pampa.store.wear
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.os.BatteryManager
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -662,6 +663,92 @@ internal class WatchStoreTest : WatchFixture() {
         waitFor<Inventory>()
         flush()
         assertTrue("dopo un giorno è storia", statuses().isEmpty())
+    }
+
+    @Test fun alSalutoTornaAncheUnRifiutoSenzaInstallazione() = scenario { offer ->
+        shadowOf(checkNotNull(app.getSystemService(BatteryManager::class.java)))
+            .setIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY, 5)
+        send(offer)
+        waitFor<Status> { it.phase == WirePhase.DECLINE }
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        send(hello)
+        waitFor<Inventory>()
+        flush()
+        assertEquals(listOf(Reason.BATTERY), statuses().map { it.reason })
+    }
+
+    @Test fun alSalutoTornaAncheUnErroreDiVerifica() = scenario { original ->
+        val offer = original.complete()
+        send(offer)
+        receive(offer)
+        inputClosed(phone, WearPaths.apk(offer.operationId), true)
+        finish(offer, WirePhase.FAILED, Reason.SIGNERS)
+        waitFor<Status> { it.phase == WirePhase.FAILED }
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        send(hello)
+        waitFor<Inventory>()
+        flush()
+        assertEquals(listOf(Reason.SIGNERS), statuses().map { it.reason })
+    }
+
+    @Test fun alSalutoTornaAncheLAnnulloFattoSulPolso() = scenario { offer ->
+        send(offer)
+        waitFor<Status> { it.phase == WirePhase.ACCEPT }
+        cancel(offer.operationId)
+        waitFor<Status> { it.phase == WirePhase.CANCELLED }
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        send(hello)
+        waitFor<Inventory>()
+        flush()
+        assertEquals(listOf(WirePhase.CANCELLED), statuses().map { it.phase })
+    }
+
+    @Test fun alSalutoTornaUnInstallazioneMaiAnnunciata() = scenario { original ->
+        val session = committed(original)
+        flush()
+        link.loseStatus = true
+        shadowOf(app.packageManager).installPackage(watchPackageInfo(entry.packageName, 2, signature))
+        result(session, 0)
+        flush()
+        link.loseStatus = false
+        synchronized(link.messages) { link.messages.clear() }
+        send(hello)
+        waitFor<Inventory>()
+        flush()
+        assertEquals(listOf(WirePhase.INSTALLED), statuses().map { it.phase })
+    }
+
+    @Test fun unAltroTelefonoNonRiceveGliEsitiDelPrimo() = scenario { original ->
+        result(committed(original), PackageInstaller.STATUS_FAILURE_ABORTED)
+        waitFor<Status> { it.phase == WirePhase.FAILED }
+        flush()
+        greetAnotherPhone()
+    }
+
+    @Test fun unAltroTelefonoNonRiceveLaConfermaDelPrimo() = scenario { original ->
+        val session = committed(original)
+        session.seal()
+        result(session, -1, confirm = true)
+        waitFor<Status> { it.phase == WirePhase.AWAITING_CONFIRMATION }
+        flush()
+        greetAnotherPhone()
+    }
+
+    private suspend fun greetAnotherPhone() {
+        val sent = mutableListOf<String>()
+        val next = WatchStore(app, scope, object : PhoneLink {
+            override fun nearby(node: String) = node == "nuovo"
+            override fun catalog(node: String, path: String): ByteArray? = null
+            override fun send(node: String, path: String, bytes: ByteArray) { synchronized(sent) { sent += path } }
+        }, trust)
+        next.start()
+        next.send(hello, "nuovo")
+        withTimeout(5_000) { while (synchronized(sent) { Endpoint.INVENTORY.path !in sent }) delay(5) }
+        next.flush()
+        assertTrue(synchronized(sent) { Endpoint.STATUS.path !in sent })
     }
 
     @Test fun unaInstallazioneRiuscitaNonSiAnnunciaDiNuovo() = scenario { original ->

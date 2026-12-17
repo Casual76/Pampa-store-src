@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
+private val unsuccessful = setOf(WirePhase.DECLINE, WirePhase.FAILED, WirePhase.CANCELLED)
+
 @Serializable
 internal data class PendingRequest(val message: InstallRequest, val packageName: String, val expires: Long)
 
@@ -232,10 +234,13 @@ internal class WatchStore(
                 hello(node)
                 // Ciò che il polso crede consegnato può essersi perso. Un'installazione riuscita la dice l'inventario: ripeterla
                 // farebbe tornare «installata» un'app che intanto l'utente ha tolto e sta installando di nuovo.
-                val sessions = installer.sessions.values.filter { it.node == node && it.offer.watchInstallId == identity.id &&
-                    (it.phase.active || it.phase != Phase.INSTALLED && it.expires > now) }.map { it.status() }
-                val unsent = saved.receipts.values.filter { it.node == node && !it.sent }.map { it.status }
-                (listOfNotNull(state.value.transfer?.status) + sessions + unsent).distinct().forEach { send(node, it) }
+                val active = installer.sessions.values.filter { it.phase.active && it.node == node &&
+                    it.offer.watchInstallId == identity.id }.map { it.status() }
+                val receipts = saved.receipts.values.filter { it.node == node }
+                val unsent = receipts.filterNot { it.sent }
+                val closed = receipts.filter { it.status.phase in unsuccessful }.takeLast(16)
+                (listOfNotNull(state.value.transfer?.status) + active + (unsent + closed).map { it.status }).distinct()
+                    .forEach { send(node, it) }
                 // Per ultimo: con l'inventario il telefono decide gli aggiornamenti automatici.
                 inventory(node)
                 fetchCatalog(node)

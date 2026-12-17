@@ -104,7 +104,11 @@ internal class WatchWorkerTest : WatchPhoneFixture() {
         return work.id
     }
     class EndlessWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
-        override suspend fun doWork(): Result = awaitCancellation()
+        // Con awaitCancellation() nessuno tiene vivo il lavoro: se passa il garbage collector, WorkManager lo dà per fallito.
+        override suspend fun doWork(): Result {
+            delay(3_600_000)
+            return Result.success()
+        }
     }
 
     @Test fun ilGestoCheAspettavaParteAppenaLAutomaticoLasciaIlPosto() = runTest {

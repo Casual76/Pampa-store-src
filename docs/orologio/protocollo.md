@@ -72,15 +72,21 @@ release prima di accettare. Il canale si collega solo all’offerta accettata, s
 che avanza: conta lo stallo, 30 secondi senza un byte nuovo, più un limite ampio che serve solo a liberare il posto.
 
 **L'ID resta lo stesso finché il polso non ha accettato**, anche se il telefono riprova. Vale però solo entro la scadenza
-della prima offerta e finché il polso non ha chiuso quell'ID: dopo, il telefono ne usa uno nuovo. Prima cambia ID, poi manda
-`cancel` per il vecchio, così la risposta non tocca il tentativo nuovo. Se la richiesta è nata sul polso e non era ancora
-stata accettata, il `cancel` non parte: la chiuderebbe. La sostituisce la nuova offerta.
+della prima offerta e finché il polso non ha chiuso quell'ID: dopo, il telefono ne usa uno nuovo. Lo cambia subito anche se il
+suo lavoro si ferma con un'offerta senza risposta, perché il polso può averla accettata. Prima cambia ID, poi manda `cancel`
+per il vecchio, così la risposta non tocca il tentativo nuovo.
+
+**Una richiesta nata sul polso aspetta con il suo ID** finché non accetta un'offerta. Se il telefono cambia ID, per quella
+richiesta non manda `cancel`: la chiuderebbe. La sostituisce la nuova offerta. Il telefono ricorda però l'ID di partenza: se
+rinuncia, o se l'utente annulla dal telefono, manda il `cancel` anche per quello. Un `cancel` del polso per un ID precedente
+annulla l'operazione in corso, ma non un «Installa» toccato dopo.
 
 **Ogni messaggio può perdersi.** Se non arriva risposta, il telefono ripete la stessa offerta una volta dopo 8 secondi. A
 un ID che conosce già, il polso risponde con il suo ultimo stato. A ogni saluto il polso rimanda, **prima dell'inventario**,
-lo stato delle installazioni aperte e quello dei rifiuti o errori dell'ultimo giorno. Non ripete `installed`: lo dice già
-l'inventario, e un esito vecchio chiuderebbe l'invio di un'app tolta e chiesta di nuovo. Il telefono ricorda ogni `cancel` e
-lo ripete a ogni saluto finché non arriva `cancelled`, `failed`, `decline` o `installed` per quell'ID. Il polso **risponde
+lo stato delle installazioni aperte e gli ultimi 16 rifiuti, errori o annullamenti dell'ultimo giorno. Non ripete `installed`:
+lo dice già l'inventario, e un esito vecchio chiuderebbe l'invio di un'app tolta e chiesta di nuovo. Il telefono ricorda ogni
+`cancel` e lo ripete a ogni saluto finché non arriva `cancelled`, `failed`, `decline` o `installed` per quell'ID. Un
+`installed` che risponde a un `cancel` di un ID già cambiato non chiude l'invio nuovo. Il polso **risponde
 sempre** a un `cancel` del proprio telefono: se non ha mai visto l'ID lo ricorda come `cancelled` e non accetterà più
 quell'offerta.
 

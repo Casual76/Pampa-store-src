@@ -13,9 +13,11 @@ internal const val WORK_LIMIT_MS = 570_000L
 internal suspend fun WatchDelivery.runNext(id: String, manual: Boolean? = null, budget: Long = WORK_LIMIT_MS): Boolean {
     val free = synchronized(this) { (manual != false || next(id, true) == null) && running.add(id) }
     if (!free) return false
+    var started: WatchOp? = null
     try {
         expire()
         val head = next(id, manual) ?: return true
+        started = head
         val complete = withTimeoutOrNull(budget) {
             deliver(head)
             true
@@ -31,7 +33,7 @@ internal suspend fun WatchDelivery.runNext(id: String, manual: Boolean? = null, 
         }
         return true
     } catch (e: CancellationException) {
-        interrupted(id)
+        started?.let { interrupted(it) }
         throw e
     } finally {
         synchronized(this) {
@@ -41,15 +43,11 @@ internal suspend fun WatchDelivery.runNext(id: String, manual: Boolean? = null, 
     }
 }
 
-/** Android ha fermato il lavoro, per esempio perché è caduto il Wi-Fi. La barra non deve restare a metà. */
-private fun WatchDelivery.interrupted(id: String) = synchronized(this) {
-    val op = active[id]?.op?.let(::current) ?: return@synchronized
-    when (op.step) {
-        Step.QUEUED -> Unit
-        // I byte sono arrivati tutti: decide ancora il polso.
-        Step.WAITING -> finish(op, op.failure(Reason.STALLED), awaitingReceipt = true)
-        else -> save(book.requeue(op, now()))
-    }
+private fun WatchDelivery.interrupted(head: WatchOp) = synchronized(this) {
+    // L'ID può essere cambiato durante il lavoro.
+    val op = book.operations.singleOrNull { it.watchId == head.watchId && it.appId == head.appId && it.runnable }
+        ?: return@synchronized
+    save(book.interrupted(op, now()))
 }
 
 private fun WatchOp.failure(reason: Reason) = Status(watchId, operationId, Phase.FAILED, reason)

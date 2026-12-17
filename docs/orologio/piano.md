@@ -321,10 +321,11 @@ Ricontrollo O6 del 2026-12-16 (Claude Opus 5.5): **APPROVATO CON NOTE**.
      shell? Se nessuno dei due funziona, l'installazione si ferma su «identità»;
   4. «Annulla» con il socket TLS della piattaforma.
 
-Ricontrolli di O5 e dell'incontro telefono ↔ polso del 16 e 17/12/2026 (Claude Opus 5.5, due revisori): **APPROVATO CON
-NOTE** entrambi, nessun rilievo alto, nessuna strada verso un APK non ammesso o un'installazione senza il gesto dovuto.
+Ricontrolli di O5 e dell'incontro telefono ↔ polso del 16 e 17/12/2026 (Claude Opus 5.5, tre revisori): i primi due
+**APPROVATO CON NOTE**, il terzo **DA CORREGGERE** per due regressioni medie nate dalle correzioni del secondo. Nessun rilievo
+alto, nessuna strada verso un APK non ammesso o un'installazione senza il gesto dovuto.
 - **Chiusi dall'orchestratore:** R1–R5, R7–R13, R16 e R17 del primo; V1–V11 del secondo e la richiesta del polso arrivata
-  durante una ricerca. Le regole nuove sono in [protocollo.md](protocollo.md), sezione «Identità e consegna».
+  durante una ricerca; W1–W6 del terzo. Le regole nuove sono in [protocollo.md](protocollo.md), sezione «Identità e consegna».
 - **Aperti di proposito, da misurare o decidere in O8:** R6, R14, R15, R18, R19, N10 (vedi [o5-consegna.md](o5-consegna.md)) e
   V12, due finestre rare nei rinvii di WorkManager.
 - **Da aggiungere alla prova sul vero:**
@@ -333,4 +334,8 @@ NOTE** entrambi, nessun rilievo alto, nessuna strada verso un APK non ammesso o 
   3. perdere il Wi-Fi durante un automatico con un gesto in attesa, e misurare quanto passa;
   4. riavviare il telefono durante un automatico e restare senza Wi-Fi: la riga deve tornare «in coda»;
   5. rifiutare sul polso con il telefono lontano, poi aprire la pagina sul telefono;
-  6. «Installa» sul polso mentre la pagina del telefono sta cercando.
+  6. «Installa» sul polso mentre la pagina del telefono sta cercando;
+  7. barra al 100 %, togliere lo Store dai recenti, poi confermare o rifiutare sul polso: la conferma non deve sparire e un
+     rifiuto non deve far tornare l'app;
+  8. «Installa» sul polso, Bluetooth spento e Store chiuso, riaccendere dopo un minuto, poi «Annulla» sul polso: l'app non
+     deve arrivare.
