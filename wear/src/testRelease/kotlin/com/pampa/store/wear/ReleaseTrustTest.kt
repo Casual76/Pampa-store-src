@@ -19,4 +19,9 @@ class ReleaseTrustTest {
             }
         }
     }
+
+    @Test fun laReleaseLeggeSoloLaFontePubblicata() {
+        assertTrue(releaseSource(android.app.Application()) is PublishedSource)
+        assertThrows(ClassNotFoundException::class.java) { Class.forName("com.pampa.store.wear.LocalSource") }
+    }
 }
