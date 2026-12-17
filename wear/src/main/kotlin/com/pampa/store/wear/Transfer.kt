@@ -10,7 +10,7 @@ import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.serialization.Serializable
 
-private const val MAX_DURATION = 30 * 60_000L
+internal const val MAX_DURATION = 30 * 60_000L
 private const val STALL = 30_000L
 
 @Serializable
@@ -19,6 +19,8 @@ internal data class Transfer(
     val status: Status,
     val deadline: Long = System.currentTimeMillis() + MAX_DURATION,
     val elapsedDeadline: Long = SystemClock.elapsedRealtime() + MAX_DURATION,
+    /** Scaricata dal polso. Il telefono non ne sa niente: non si interroga e non riceve stati. */
+    val own: Boolean = false,
 ) {
     fun remaining(now: Long): Long {
         val remaining = minOf(deadline - now, elapsedDeadline - SystemClock.elapsedRealtime())
@@ -38,6 +40,7 @@ internal class Transfers(private val store: WatchStore) {
     private var lastProgress = SystemClock.elapsedRealtime()
     private var worker: Job? = null
 
+    private fun Transfer.peer() = if (own) NOBODY else checkNotNull(saved.node)
     private fun Offer.partial() = File(directory, "${operationId}-part.apk")
     private fun Offer.copyFile() = File(directory, "verified-$operationId.apk")
 
@@ -58,6 +61,7 @@ internal class Transfers(private val store: WatchStore) {
         when {
             session?.offer?.operationId == offer.operationId -> store.installedEvent(session)
             current.remaining(store.now) <= 0 -> fail(offer, Reason.EXPIRED)
+            current.own && current.status.phase == WirePhase.RECEIVING -> Unit // [Autonomy.restore]
             current.status.phase == WirePhase.ACCEPT -> {
                 offer.partial().delete()
                 schedule()
@@ -72,37 +76,72 @@ internal class Transfers(private val store: WatchStore) {
         val id = offer.operationId
         // Il telefono ripete l'offerta quando ha perso la risposta.
         store.known(node, id)?.let { return store.send(node, it) }
-        if (id in saved.receipts) return
+        if (id in saved.receipts || saved.ownId(id)) return
         val pending = saved.request
         val name = offer.packageName
         if (saved.receipts.size >= 256 && saved.receipts.values.none { it.expires <= store.now }) {
             store.send(node, Status(saved.watch, id, WirePhase.DECLINE, Reason.BUSY))
             return
         }
-        val matches = pending != null && offer.manual && pending.packageName == name &&
+        val matches = pending != null && !pending.own && offer.manual && pending.packageName == name &&
             pending.message.channel == offer.channel && pending.message.catalogRevision == offer.catalogRevision
         if (!matches && pending?.message?.operationId == id) return
-        if (saved.transfer != null || installer.sessions[name]?.phase?.active == true)
+        val own = saved.transfer?.takeIf { it.own }
+        // Un gesto sul polso finisce. Un download automatico no: il telefono ha la precedenza.
+        if (pending?.own == true || own?.offer?.manual == true || saved.transfer != null && own == null ||
+            installer.sessions[name]?.let { it.phase.active && it.offer != own?.offer } == true)
             return store.finish(offer, WirePhase.DECLINE, Reason.BUSY)
         if (name !in installable) return store.finish(offer, WirePhase.DECLINE, Reason.PACKAGE)
-        val battery = checkNotNull(store.context.getSystemService(BatteryManager::class.java))
-        val policy = OfferPolicy(store.now, installer.allowed, saved.automatic, directory.usableSpace,
-            battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY), battery.isCharging,
-            installer.installed(name)?.versionCode, saved.channels[name])
-        policy.decline(offer)?.let {
+        policy(name, own = false).decline(offer)?.let {
             store.finish(offer, WirePhase.DECLINE, it, replaceRequest = matches)
             return
         }
+        if (own != null) store.autonomy.giveWay()
         val accepted = Status(saved.watch, id, WirePhase.ACCEPT)
         val base = if (matches) store.replacingRequest(id) else saved
-        val next = base.copy(transfer = Transfer(offer, accepted, store.now + MAX_DURATION),
-            notices = base.notices - name)
+        val next = base.copy(transfer = Transfer(offer, accepted, store.now + MAX_DURATION)).withoutNotice(name)
         if (!store.save(next, durable = true)) {
             store.finish(offer, WirePhase.DECLINE, Reason.SPACE, replaceRequest = matches)
             return
         }
         schedule()
         store.send(node, accepted)
+    }
+
+    /** Le stesse condizioni per un'offerta del telefono e per un download del polso, che ha un consenso suo. */
+    fun policy(name: String, own: Boolean): OfferPolicy {
+        val battery = checkNotNull(store.context.getSystemService(BatteryManager::class.java))
+        val replaceable = saved.transfer?.takeIf { it.own }?.offer
+        val reclaimed = if (replaceable == null) 0 else replaceable.partial().length() + replaceable.copyFile().length()
+        return OfferPolicy(store.now, installer.allowed, if (own) saved.alone else saved.automatic,
+            directory.usableSpace + reclaimed, battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+            battery.isCharging, installer.installed(name)?.versionCode, saved.channels[name])
+    }
+
+    /** Comincia un download del polso e dice dove scriverlo. [stop] lo interrompe, come si chiude un canale. */
+    fun download(offer: Offer, stop: () -> Unit): File? {
+        val file = offer.partial()
+        file.delete()
+        val started = saved.request?.takeIf { it.message.operationId == offer.operationId }?.deadline
+        val receiving = Transfer(offer, Status(saved.watch, offer.operationId, WirePhase.RECEIVING),
+            started ?: (store.now + MAX_DURATION), own = true)
+        val request = saved.request?.takeUnless { it.message.operationId == offer.operationId }
+        if (!store.save(saved.copy(request = request, transfer = receiving).withoutNotice(offer.packageName), durable = true)) {
+            store.save(saved.copy(request = request).withNotice(offer.packageName, Reason.SPACE))
+            return null
+        }
+        closeChannel = stop
+        channelKey = null
+        monitor()
+        return file
+    }
+
+    /** I byte ci sono tutti: da qui la strada è quella di un APK arrivato dal telefono. */
+    fun downloaded(offer: Offer): Boolean {
+        val current = saved.transfer?.takeIf { it.offer == offer && it.status.phase == WirePhase.RECEIVING } ?: return false
+        closeChannel = null
+        if (current.remaining(store.now) <= 0) fail(offer, Reason.EXPIRED) else received(offer)
+        return saved.transfer?.offer == offer
     }
 
     private fun schedule() {
@@ -135,7 +174,7 @@ internal class Transfers(private val store: WatchStore) {
                 lastProgress = SystemClock.elapsedRealtime()
                 val status = current.status.copy(progress = bytes.toFloat() / offer.sizeBytes)
                 store.state.value = store.state.value.copy(transfer = current.copy(status = status))
-                store.send(checkNotNull(saved.node), status)
+                store.send(current.peer(), status)
             }
             SystemClock.elapsedRealtime() - lastProgress < STALL -> Unit
             // La chiusura del canale si può perdere. Se i byte ci sono tutti decide l'impronta.
@@ -212,11 +251,13 @@ internal class Transfers(private val store: WatchStore) {
     fun update(offer: Offer, phase: WirePhase): Boolean {
         val current = saved.transfer?.takeIf { it.offer == offer } ?: return false
         val status = Status(saved.watch, offer.operationId, phase)
-        if (!store.save(saved.copy(transfer = current.copy(status = status)), durable = true)) {
+        // Un'app del giro ne esce quando i suoi byte ci sono: se qualcosa muore dopo, il giro riprende da quelle rimaste.
+        val round = if (current.own) saved.round?.minus(offer.packageName) else saved.round
+        if (!store.save(saved.copy(transfer = current.copy(status = status), round = round), durable = true)) {
             fail(offer, Reason.SPACE)
             return false
         }
-        store.send(checkNotNull(saved.node), status)
+        store.send(current.peer(), status)
         return true
     }
 
@@ -251,9 +292,11 @@ internal class Transfers(private val store: WatchStore) {
                 }
             }
             if (saved.transfer?.offer != offer) return
-            installer.install(apk, checkNotNull(saved.node)) {
+            installer.install(apk, current.peer()) {
                 if (current.remaining(store.now) <= 0) throw Rejected(Reason.EXPIRED)
-                if (!offer.manual && !saved.automatic) throw Rejected(Reason.AUTO_UPDATE_OFF)
+                if (!offer.manual && !(if (current.own) saved.alone else saved.automatic)) throw Rejected(Reason.AUTO_UPDATE_OFF)
+                // Da solo il polso aggiorna ciò che gestisce già. Una prima installazione la rifiuta l'installer.
+                if (current.own && !offer.manual && !installer.managed(offer.packageName)) throw Rejected(Reason.POLICY)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
