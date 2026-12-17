@@ -59,8 +59,9 @@ tempo di interrompere l'invio. Le altre versioni di A e B pesano 10 KB.
 Prima del passo 7 si avvisa che il Bluetooth del telefono si spegne tre volte, per circa 10 minuti in tutto, che le cuffie si
 scollegano e che il telefono potrebbe bloccarsi: in quel caso gli si chiede di sbloccarlo.
 
-Per tutta la prova lo schermo del telefono resta acceso finché è al cavo (`svc power stayon true` in `Install-O8`). `Remove-O8`
-rimette il valore di prima. Sull'orologio non si cambia nessuna impostazione: le funzioni lo svegliano prima di leggere.
+**Non si scrive nessuna impostazione**, né sul telefono né sull'orologio: del telefono si cambia solo il Bluetooth, al passo 7. Il
+telefono tiene già lo schermo acceso quando è al cavo. Se si spegne lo stesso ci si ferma e si chiede ad Alessio. L'orologio lo
+svegliano le funzioni prima di leggere.
 
 ## Come si tocca
 
@@ -167,8 +168,8 @@ chiede ad Alessio di sbloccare. Non si prova a sbloccarlo. Quello che nel fratte
 
 ## Ripristino (da T+90, 15 minuti)
 
-`Save-O8Log fine $inizio`, poi `Remove-O8`. Rimette lo schermo del telefono e il Bluetooth com'erano, toglie lo Store di prova dai
-due dispositivi, A e B, e confronta le foto `prima` e `dopo`.
+`Save-O8Log fine $inizio`, poi `Remove-O8`. Riaccende il Bluetooth se era acceso, toglie lo Store di prova dai due
+dispositivi, A e B, e confronta le foto `prima` e `dopo`.
 
 - [ ] Nessuna differenza. Nessun «RESTA SUL DISPOSITIVO».
 - [ ] Bluetooth acceso, orologio collegato, debug senza fili acceso, accoppiamento intatto.

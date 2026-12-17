@@ -217,8 +217,6 @@ function Install-O8 {
     foreach ($app in 'a', 'b', 'store') { if (Get-O8Codice 'orologio' $o8Nomi[$app]) { throw "Già sull'orologio: $($o8Nomi[$app]). Non disinstallare, chiedere." } }
     if (Get-O8Codice 'telefono' $o8Store) { throw 'Store di prova già sul telefono. Non disinstallare, chiedere.' }
     [void](Test-O8Apk)
-    # Lo schermo del telefono resta acceso finché è al cavo. Remove-O8 rimette il valore di prima.
-    [void](Invoke-Shell8 'telefono' 'svc power stayon true')
     Write-O8 (Invoke-Adb8 'telefono' @('install', '--user', '0', (Join-Path $o8Dir 'store-telefono.apk')))
     Write-O8 (Invoke-Adb8 'orologio' @('install', '--user', '0', (Join-Path $o8Dir 'store-2.apk')))
     foreach ($dove in 'telefono', 'orologio') { [void](Invoke-Shell8 $dove "pm grant --user 0 $o8Store android.permission.POST_NOTIFICATIONS") }
@@ -478,11 +476,9 @@ l -b system | grep -E 'ANR in @NOSTRO@( |$)'
     }
 }
 
-# Rimette le impostazioni del telefono, toglie solo i pacchetti di prova e verifica che il resto sia come prima.
+# Riaccende il Bluetooth se era acceso, toglie solo i pacchetti di prova e verifica che il resto sia come prima.
 function Remove-O8 {
     $prima = [IO.File]::ReadAllText((Join-Path $o8Verbale 'prima-telefono.txt'))
-    $acceso = [regex]::Match($prima, '(?m)^global stay_on_while_plugged_in = (\w+)').Groups[1].Value
-    [void](Invoke-Shell8 'telefono' $(if ($acceso -match '^\d+$') { "settings put global stay_on_while_plugged_in $acceso" } else { 'settings delete global stay_on_while_plugged_in' }))
     if ($prima -match '(?m)^global bluetooth_on = [^0]' -and (Invoke-Shell8 'telefono' 'settings get global bluetooth_on').Trim() -eq '0') { Set-O8Bluetooth $true }
     foreach ($dove in 'orologio', 'telefono') {
         foreach ($nome in $o8Nomi.Values) {
