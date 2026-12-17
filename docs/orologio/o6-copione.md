@@ -73,12 +73,14 @@ Se si ferma su «identità», si scrive quale messaggio e se `Get-O6Polso` legge
      conferma» (N5 nel piano). Non si tocca «Annulla».
    - [ ] Lo stesso con un rifiuto, per la app B: telefono, «Installa» su B; sull'orologio conferma e «Continua su Android». Con la
      finestra di Android davanti `Close-O8Processo orologio`, poi «Annulla» nella finestra di Android. Telefono e orologio dicono
-     **rifiutata**, non «non riuscita», e niente riparte da solo.
+     **rifiutata**, non «non riuscita», e niente riparte da solo. Se `Close-O8Processo` dice «ANCORA VIVO o ripartito»: «non
+     provato», perché il rifiuto passa dalla strada normale.
 2. **Dal polso, con lo Store del telefono chiuso.** `Hide-O8 telefono`. Orologio: Catalogo, ClasseViva Expressive, «Installa»,
    conferma. `Trace-O8 b 1`. In O8 il primo tentativo era fallito.
    - [ ] Arriva al primo tentativo.
 3. **Lo Store aggiorna sé stesso (C3).** `Open-O8 telefono orologio`, 20 secondi, `Set-O8Catalogo -A 1 -B 1 -Store 3`,
    `Open-O8 telefono orologio`, «Aggiorna» su Pampa Store, `Trace-O8 store 3 600`.
+   - [ ] La prima `Open-O8`, a processo nuovo, trova l'orologio da sola: non resta «Nessun orologio collegato».
    - [ ] Senza toccare niente, entro un minuto il telefono mostra la versione nuova e nessun «Aggiorna» per Pampa Store.
 4. **La pagina scorre e si ricontrolla (C4).** `Get-O8Schermo telefono`, si sceglie un pulsante e si trascina da lì:
    `Invoke-O8Davanti telefono 'input swipe X Y X Y-600 300'`.
@@ -86,7 +88,8 @@ Se si ferma su «identità», si scrive quale messaggio e se `Get-O6Polso` legge
    - [ ] `Invoke-O8Davanti telefono 'input keyevent KEYCODE_HOME'`, `Wait-O8 20`, `Set-O8Catalogo -A 2 -B 2 -Store 3`, poi
      `Open-O8 telefono`: gli «Aggiorna» nuovi appaiono senza «Cerca di nuovo». Sotto i 15 secondi la pagina non ricontrolla, è
      voluto. Se si apre un'altra pagina: «non provato».
-5. **«Aggiorna tutto».** `Push-O8Tocco telefono 'Aggiorna tutto'`, `Trace-O8 a 2 600`, e appena finisce `Hide-O8 telefono`, poi `Trace-O8 b 2 300`.
+5. **«Aggiorna tutto».** `Push-O8Tocco telefono 'Aggiorna tutto'`, `Trace-O8 a 2 600`, e appena finisce `Hide-O8 telefono`,
+   poi `Trace-O8 b 2 300`.
    - [ ] Arrivano tutte e due, senza conferme, anche con lo Store chiuso a metà. Si annota l'ordine.
 
 ### 4 · Se avanza tempo (entro T+65)
@@ -102,7 +105,8 @@ Se si ferma su «identità», si scrive quale messaggio e se `Get-O6Polso` legge
 
 Alessio, come al passo 2, ma: prima un codice con una cifra sbagliata, poi quello giusto, e **interruttore «Spegni il debug» acceso**.
 
-- [ ] Codice sbagliato: il telefono dice «Codice rifiutato» e spiega come riprovare.
+- [ ] Codice sbagliato: il telefono dice «Codice rifiutato» e spiega come riprovare. **Lo riferisce Alessio**: su quella pagina c'è
+  l'indirizzo, quindi l'operatore non la legge.
 - [ ] Alla fine il telefono dice che l'orologio ha accettato lo spegnimento, e sull'orologio «Debug wireless» è spento.
 - [ ] `Open-O8 telefono orologio`: «Collegato». La consegna funziona senza debug.
 

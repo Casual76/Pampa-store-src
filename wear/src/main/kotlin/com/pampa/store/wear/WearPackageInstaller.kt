@@ -303,8 +303,8 @@ internal class WearPackageInstaller(
                 record(session.copy(phase = phase, reason = when (phase) {
                     Phase.FAILED -> if (expired) Reason.EXPIRED else Reason.SIGNERS
                     Phase.SUPERSEDED -> Reason.DOWNGRADE
-                    // Il processo era morto con la finestra di Android davanti, e il rifiuto ha tolto la sessione. Lo si dice
-                    // subito: l'esito vero arriva dopo, e il telefono tiene il primo che riceve.
+                    // Il processo era morto con la finestra di Android davanti, e quasi sempre è un rifiuto che ha tolto la
+                    // sessione. Lo si dice subito: l'esito vero arriva dopo, e il telefono tiene il primo che riceve.
                     Phase.INTERRUPTED -> if (session.phase == Phase.CONFIRM && session.confirmation != null &&
                         info == null && !rebooted) Reason.USER_DECLINED else Reason.INSTALLER
                     else -> null

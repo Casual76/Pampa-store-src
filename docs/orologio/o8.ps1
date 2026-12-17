@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 # O8 (consegna telefono -> orologio) e O6 (prima installazione dal telefono). Si carica con:  . .\o8.ps1 -Telefono <seriale> -Orologio <ip:porta>
-# Non disinstalla e non modifica niente fuori dai quattro pacchetti di prova. Non spegne il debug senza fili.
+# Non disinstalla e non modifica niente fuori dai tre pacchetti di prova e dall'APK delle prove strumentali. Non spegne il debug senza fili.
 # Legge e tocca lo schermo solo quando davanti c'è una nostra app: il controllo si fa sul dispositivo, prima di leggere.
 # Notifiche, Bluetooth, rete e log si filtrano sul dispositivo: del resto qui non arriva niente. Non cattura immagini.
 param(
@@ -85,7 +85,7 @@ function Invoke-Adb8([ValidateSet('telefono', 'orologio')][string]$Dove, [string
 # Toglie indirizzi IPv4, IPv6 e Bluetooth, porte e identificativi di adb da un testo. Gira sul dispositivo, in coda al comando: le
 # eccezioni di rete di Java portano l'indirizzo nel messaggio. Gli orari dei log restano, perché hanno solo due «:».
 $script:o8Pulisci = "sed -E -e 's/([0-9]{1,3}[.]){3}[0-9]{1,3}(:[0-9]+)?/<ip>/g' -e 's/([0-9A-Fa-f]{1,4}:){4,7}[0-9A-Fa-f]{1,4}(%[A-Za-z0-9]+)?(]:[0-9]+)?/<ip>/g'" +
-    " -e 's/[0-9A-Fa-f:]*::[0-9A-Fa-f:]*[0-9A-Fa-f](%[A-Za-z0-9]+)?(]:[0-9]+)?/<ip>/g' -e 's/([Pp]ort[a]?[ =:]+)[0-9]+/\1<n>/g' -e 's/adb-[A-Za-z0-9]+(-[A-Za-z0-9]+)?/adb-<id>/g'"
+    " -e 's/([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}/<ip>/g' -e 's/[0-9A-Fa-f:]*::[0-9A-Fa-f:]*[0-9A-Fa-f](%[A-Za-z0-9]+)?(]:[0-9]+)?/<ip>/g' -e 's/([Pp]ort[a]?[ =:]+)[0-9]+/\1<n>/g' -e 's/adb-[A-Za-z0-9]+(-[A-Za-z0-9]+)?/adb-<id>/g'"
 
 function Invoke-Shell8([string]$Dove, [string]$Comando, [switch]$Tollera) { Invoke-Adb8 $Dove @('shell', $Comando) -Tollera:$Tollera }
 
@@ -598,6 +598,9 @@ function Reset-O6 {
 
 # Riaccende il Bluetooth se era acceso, toglie solo i pacchetti di prova e verifica che il resto sia come prima.
 function Remove-O8 {
+    if ((Invoke-Shell8 'telefono' "pm list packages --user 0 $o8Store.test" -Tollera) -match '\.test') {
+        Write-O8 "telefono, $o8Store.test: $(Invoke-Adb8 'telefono' @('uninstall', '--user', '0', "$o8Store.test") -Tollera)"
+    }
     $prima = [IO.File]::ReadAllText((Join-Path $o8Verbale 'prima-telefono.txt'))
     if ($prima -match '(?m)^global bluetooth_on = [^0]' -and (Invoke-Shell8 'telefono' 'settings get global bluetooth_on').Trim() -eq '0') { Set-O8Bluetooth $true }
     foreach ($dove in 'orologio', 'telefono') {

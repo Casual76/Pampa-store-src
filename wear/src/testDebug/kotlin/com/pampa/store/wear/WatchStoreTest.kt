@@ -101,6 +101,41 @@ internal class WatchStoreTest : WatchFixture() {
         assertTrue(app.packageManager.packageInstaller.mySessions.isEmpty())
     }
 
+    /** Android ferma un'installazione senza aver mai chiesto niente. */
+    @Test fun unoStopDiAndroidSenzaConfermaNonEUnRifiuto() = scenario { offer ->
+        val session = committed(offer)
+        forget()
+        result(session, PackageInstaller.STATUS_FAILURE_ABORTED)
+        flush()
+        assertEquals(listOf(Reason.INSTALLER), statuses().map { it.reason })
+    }
+
+    @Test fun unaConfermaPersaConIlRiavvioNonEUnRifiuto() = scenario { offer ->
+        val key = android.provider.Settings.Global.BOOT_COUNT
+        android.provider.Settings.Global.putInt(app.contentResolver, key, 1)
+        val session = waiting(offer)
+        kill()
+        android.provider.Settings.Global.putInt(app.contentResolver, key, 2)
+        app.packageManager.packageInstaller.abandonSession(session.sessionId)
+        val next = store()
+        next.start()
+        next.flush()
+        assertEquals(listOf(Reason.INSTALLER), statuses().map { it.reason })
+    }
+
+    /** Il registro della versione prima, e la sessione sparita: dell'utente non si sa niente. */
+    @Test fun unaConfermaSenzaIntentSparitaNonEUnRifiuto() = scenario { offer ->
+        val session = waiting(offer)
+        kill()
+        val file = File(app.noBackupFilesDir, "session-${entry.packageName}.json")
+        file.writeText(org.json.JSONObject(file.readText()).apply { remove("confirmation") }.toString())
+        app.packageManager.packageInstaller.abandonSession(session.sessionId)
+        val next = store()
+        next.start()
+        next.flush()
+        assertEquals(listOf(Reason.INSTALLER), statuses().map { it.reason })
+    }
+
     /** `protocollo.md`: a ogni saluto gli stati, e prima dell'inventario. */
     @Test fun ancheIlSalutoSpontaneoPortaGliStatiPersi() = scenario { offer ->
         val session = waiting(offer)
@@ -131,6 +166,19 @@ internal class WatchStoreTest : WatchFixture() {
         val next = store()
         next.start()
         assertFalse(next.state.value.automatic)
+    }
+
+    /** Il registro è di un'identità di prima, ma la scelta c'è scritta. */
+    @Test fun conUnIdentitaNuovaRestaLaSceltaSugliAutomatici() = scenario {
+        for (chosen in listOf(true, false)) {
+            val file = File(app.noBackupFilesDir, "watch-store.json")
+            file.writeText(diskJson.encodeToString(StoreRecord.serializer(),
+                StoreRecord(WearIds.newOperationId(), "altro", automatic = chosen)))
+            val next = store()
+            next.start()
+            assertEquals(chosen, next.state.value.automatic)
+            assertNull(next.saved.node)
+        }
     }
 
     @Test fun unNuovoIdManualeSostituisceSoloLaStessaRichiesta() = scenario { offer ->

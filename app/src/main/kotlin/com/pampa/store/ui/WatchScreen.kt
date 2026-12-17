@@ -23,16 +23,17 @@ private const val RECHECK_MS = 15_000L
 
 /**
  * Cerca l'orologio entrando nella pagina e tornandoci. Non se un controllo è in corso, né pochi secondi dopo l'ultimo: ogni
- * controllo toglie per un momento «Installa» e «Aggiorna», e con un orologio muto dura otto secondi.
+ * controllo toglie per un momento «Installa» e «Aggiorna», e con un orologio muto dura otto secondi. La prima volta sempre:
+ * a processo nuovo risulta occupato anche chi sta solo leggendo il proprio registro.
  */
 @Composable
 internal fun WatchRecheck(checking: () -> Boolean, refresh: () -> Unit) {
     val busy by rememberUpdatedState(checking)
     val check by rememberUpdatedState(refresh)
-    var last by remember { mutableLongStateOf(-RECHECK_MS) }
+    var last by remember { mutableLongStateOf(-1) }
     LifecycleResumeEffect(Unit) {
         val now = SystemClock.elapsedRealtime()
-        if (now - last >= RECHECK_MS && !busy()) {
+        if (last < 0 || now - last >= RECHECK_MS && !busy()) {
             last = now
             check()
         }

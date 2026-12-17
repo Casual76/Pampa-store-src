@@ -2,7 +2,7 @@
 
 ## Evidence
 
-- Source visual truth: `C:\Users\casua\.codex\generated_images\01a03116-f87b-7551-93bb-47be49a6fc3d\exec-82c2d628-7c8a-48ce-a342-13251d28d42c.png`
+- Source visual truth: `%USERPROFILE%\.codex\generated_images\01a03116-f87b-7551-93bb-47be49a6fc3d\exec-82c2d628-7c8a-48ce-a342-13251d28d42c.png`
 - Implementation screenshot: `C:\VibeCoded Projects\Pampa-store-src\artifacts\qa\home-release-final-v2.png`
 - First-pass implementation: `C:\VibeCoded Projects\Pampa-store-src\artifacts\qa\home-first-pass.png`
 - First-pass comparison: `C:\VibeCoded Projects\Pampa-store-src\artifacts\qa\home-comparison-first-pass.png`
@@ -84,7 +84,7 @@ final result: passed
 
 ## Fluid Engine 4.0 R35 & Hub Pampa Account — Collaudo reale Tab S9 (2026-12-08)
 
-Collaudo su dispositivo fisico **Samsung Galaxy Tab S9 (`R52X50DKRBW`, 1600×2560 @ 120 Hz)** su `com.pampa.store.debug` (`1.9.1-debug`, commit `b88d269`), eseguito su `PC_fisso` (`GPT-6.2 Sol xhigh`) con ispezione visiva nativa su tutti i 14 screenshot `.png` e sull'intero walkthrough video `.mp4` (`Antigravity gemini-4-neon xhigh`).
+Collaudo su dispositivo fisico **Samsung Galaxy Tab S9 (1600×2560 @ 120 Hz)** su `com.pampa.store.debug` (`1.9.1-debug`, commit `b88d269`), eseguito su `PC_fisso` (`GPT-6.2 Sol xhigh`) con ispezione visiva nativa su tutti i 14 screenshot `.png` e sull'intero walkthrough video `.mp4` (`Antigravity gemini-4-neon xhigh`).
 
 ### Evidenze raccolte (`D:\pampa-store-qa\run1\` su `PC_fisso`)
 
@@ -121,7 +121,7 @@ Collaudo su dispositivo fisico **Samsung Galaxy Tab S9 (`R52X50DKRBW`, 1600×256
 Collaudo dedicato alla **vera variante `release`** con R8 (`isMinifyEnabled = true`), `isShrinkResources = true`, ART Baseline Profile e tutti i 21 moduli `engine-*` in variante `release`, compilata con il flag QA opt-in `-Ppampa.qaReleaseAsDebugId=true` (`com.pampa.store.debug`, `1.9.1-r8qa`, `8.795.209 B`, SHA-256 `05d9552f9f31ed98117d26820f986a8f416f8e44c6cd5aa6e82027a182e69757`) per coesistere con la release di produzione `com.pampa.store` (`1.9.1`).
 
 - **Nota diagnostica build:** un tentativo intermedio di applicare `isMinifyEnabled = true` sulla variante `debug` aveva fatto collegare da AGP `engine-ui/src/debug/.../RecordedLayerGraph.kt` (reflection debug-only `ComposeDependencies`, assente in `src/release/` che è no-op). Spostando il flag QA opt-in dentro `buildTypes.release` (`COMPOSE_DEPS_HITS=0`), si testa esattamente il bytecode e le risorse R8 di produzione.
-- **Esecuzione su Tab S9 (`R52X50DKRBW`):** `Claude Opus 5.5` primario (`xhigh`) su `PC_fisso`, finestra `10:46–11:02 CET`, chiuso alle `10:53:57 CET` senza `screenrecord`, con ripristino completo + disinstallazione `.debug` + post-check indipendente `Fluid engine v4` 100% pulito (`com.pampa.store` `1.9.1` intatta).
+- **Esecuzione su Tab S9:** `Claude Opus 5.5` primario (`xhigh`) su `PC_fisso`, finestra `10:46–11:02 CET`, chiuso alle `10:53:57 CET` senza `screenrecord`, con ripristino completo + disinstallazione `.debug` + post-check indipendente `Fluid engine v4` 100% pulito (`com.pampa.store` `1.9.1` intatta).
 - **Ispezione visiva indipendente offline:** **Codex `gpt-6.2-sol` (`xhigh`)** su tutti gli 8 `.png` e i log in `D:\pampa-store-qa\run2b\` (sola lettura, zero `adb` / `device_*`).
 
 ### Evidenze raccolte (`D:\pampa-store-qa\run2b\` su `PC_fisso`)

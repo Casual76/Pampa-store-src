@@ -142,10 +142,10 @@ internal class WatchStore(
     val uptime get() = elapsed()
 
     fun start() {
-        saved = runCatching { diskJson.decodeFromString<StoreRecord>(registry.readFully().decodeToString()) }
-            .getOrNull()?.takeIf { it.watch == identity.id && it.schema == 1 }
+        val read = runCatching { diskJson.decodeFromString<StoreRecord>(registry.readFully().decodeToString()) }.getOrNull()
+        saved = read?.takeIf { it.watch == identity.id && it.schema == 1 }
             // Un registro che c'è ma non si legge non riaccende ciò che l'utente può aver spento.
-            ?: StoreRecord(identity.id, automatic = !registry.baseFile.exists())
+            ?: StoreRecord(identity.id, automatic = read?.automatic ?: !registry.baseFile.exists())
         saved.transfer?.let { current ->
             val offer = current.offer
             if (saved.node == null && !current.own || offer.watchInstallId != identity.id || WearCodec.encode(offer) == null ||

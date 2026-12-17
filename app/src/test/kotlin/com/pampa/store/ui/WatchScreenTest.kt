@@ -45,7 +45,8 @@ class WatchScreenTest {
         val owner = object : LifecycleOwner {
             override val lifecycle = LifecycleRegistry(this)
         }
-        var checking = false
+        // A processo nuovo risulta occupato finché non ha letto il registro: entrando si cerca lo stesso.
+        var checking = true
         var checks = 0
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) { WatchRecheck({ checking }) { checks++ } }
@@ -58,6 +59,7 @@ class WatchScreenTest {
         assertEquals(0, checks)
         back()
         assertEquals("entrando", 1, checks)
+        checking = false
         repeat(3) { back() }
         assertEquals("ritorni rapidi", 1, checks)
         advance(16)

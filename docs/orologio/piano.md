@@ -396,7 +396,11 @@ verso un'installazione senza il gesto dovuto né verso un'attività che non sia 
   ricevitore dell'autoaggiornamento e la conferma in tutte le pagine.
 - **N4.** Anche il saluto spontaneo porta gli stati aperti e i rifiuti, come dice [protocollo.md](protocollo.md).
 - **N7.** Un registro illeggibile non riaccende gli automatici. **N8** in parte: fuori dalle pagine delle operazioni la conferma in
-  attesa occupa una riga sola, senza «Annulla» sotto il dito. **N9, N10.** Via nomi e seriali dai file, via un parametro inutile.
+  attesa occupa una riga sola, senza «Annulla» sotto il dito. **N9, N10.** Via nomi utente e seriali dai file (restano nella
+  storia di git), via un parametro inutile.
+
+Ricontrollo delle correzioni, stesso revisore: **APPROVATO CON NOTE**. Chiusi R1 (a processo nuovo la pagina Orologio poteva
+aprirsi senza cercare l'orologio), R3 (con un'identità nuova resta la scelta sugli automatici), R4 e le prove mancanti di R5.
 
 Limiti, lasciati così:
 
@@ -404,6 +408,8 @@ Limiti, lasciati così:
   Riaprirla e annullare può interromperla. Da osservare sull'orologio.
 - **N6.** Se il processo muore nei pochi millisecondi fra la richiesta di Android e la sua scrittura, resta «Installazione in corso»
   fino alla scadenza. Si annulla dalla prima pagina, e Android non ripete la richiesta.
+- **R2.** Se il processo muore con la finestra di Android davanti, l'utente dice «Sì» e poi l'installazione fallisce, il telefono
+  dice «rifiutata» anche se mancava spazio: tiene il primo motivo. Sul polso resta quello vero. Cambia solo il testo.
 
 - Un lavoro in background sul telefono dura al massimo 570 s. A 186 KB/s ci stanno circa 106 MB: i 100 MB ammessi dal contratto
   passano con pochissimo margine. Le app di oggi pesano da 4 a 37 MB.

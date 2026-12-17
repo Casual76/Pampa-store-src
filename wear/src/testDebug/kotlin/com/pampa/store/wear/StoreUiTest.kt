@@ -162,7 +162,7 @@ class StoreUiTest {
             compose.runOnIdle { state.value = state.value.copy(sessions = listOf(session)) }
             compose.onNode(hasScrollAction()).performScrollToNode(waiting)
             // Fuori dalle pagine delle operazioni «Annulla» non compare sotto il dito di chi sta facendo altro.
-            if (!operations) compose.onNode(cancel).assertDoesNotExist()
+            if (!operations) assertThrows(AssertionError::class.java) { compose.onNode(hasScrollAction()).performScrollToNode(cancel) }
             tap(waiting)
             compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Continua su Android", substring = true))
             tap(cancel)
