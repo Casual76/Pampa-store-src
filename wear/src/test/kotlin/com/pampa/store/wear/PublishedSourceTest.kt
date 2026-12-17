@@ -86,11 +86,15 @@ class PublishedSourceTest {
 
     /** Ogni lettura riceve qualcosa in tempo, quindi il limite di 500 ms non scatta mai. Tutto insieme durerebbe 9 secondi. */
     @Test fun unElencoCheArrivaAGocceHaUnLimite() {
-        val page = pages.getValue(INDEX)
-        answer = { MockResponse().setBody(page).throttleBody(page.length / 30L, 300, TimeUnit.MILLISECONDS) }
-        val start = System.nanoTime()
-        assertEquals(Trouble.UNREACHABLE, trouble { read(METEO) })
-        assertTrue(System.nanoTime() - start < 5_000_000_000)
+        for (path in listOf(INDEX, "/Casual76/FluidWeather/main/manifest.json")) {
+            val page = pages.getValue(path)
+            answer = {
+                if (it.path == path) MockResponse().setBody(page).throttleBody(page.length / 30L, 300, TimeUnit.MILLISECONDS) else null
+            }
+            val start = System.nanoTime()
+            assertEquals(path, Trouble.UNREACHABLE, trouble { read(METEO).version(METEO) })
+            assertTrue(path, System.nanoTime() - start < 5_000_000_000)
+        }
     }
 
     @Test fun unManifestRottoOMancanteNonTogliLeAltre() {

@@ -56,10 +56,12 @@ ferma subito il download automatico, senza avvisi.
 ## Quando qualcosa si interrompe
 
 - **Download a metà:** il parziale si butta. Il gesto torna in attesa con lo stesso limite di 30 minuti. Il giro riprende
-  da quell'app.
+  dalle altre, con quell'app in fondo.
 - **Byte completi:** non si riscarica niente. L'app esce dal giro e `InstallJob` finisce anche dopo un riavvio. Così il
   giro continua anche quando aggiornare lo Store chiude il processo.
-- **Wi-Fi caduto:** il gesto lo dice. Il giro tace, mette quell'app in fondo e riprova alla prossima occasione.
+- **Wi-Fi caduto:** il gesto lo dice. Il giro tace e riprova alla prossima occasione. Se l'errore di rete arriva prima
+  dell'avviso di Android, quell'app aspetta il giorno dopo.
+- **App che non finisce mai:** dopo un giorno il giro ricomincia da tutte le app, con le rimaste in fondo.
 - **Server guasto o connessione interrotta durante i byte:** «Il download è stato interrotto». «Ritirata» si dice solo se il
   server risponde 404 o 410.
 - **Richiesta scaduta con l'orologio addormentato:** quando il lavoro parte si ricontrolla l'ora, e non si scarica niente.
@@ -76,6 +78,9 @@ in carico chiede una conferma.
 
 Solo l'inventario. Le operazioni del polso non hanno un nodo, quindi non compaiono nel saluto, negli stati o nelle ricevute.
 Le regole sono in [protocollo.md](protocollo.md), «Identità e consegna».
+
+Se il telefono arriva con una versione che il polso ha già, il polso risponde `already-installed` e manda subito
+l'inventario: il telefono la segna come installata, e nessuno dei due mostra un errore.
 
 ## O8
 
@@ -104,3 +109,7 @@ Niente di tutto questo è stato provato su un orologio. Per non aspettare 7 gior
 
 17/12/2026, Claude Opus 5.5 indipendente: **APPROVATO CON NOTE**. Nessuna strada verso un'installazione senza gesto o consenso,
 né verso un APK non ammesso. N1–N7 sono chiusi con le loro prove, N8 è la nota sui doppioni qui sopra. D1 e D2 aspettano O8.
+
+Ricontrollo dell'unione con l'incontro telefono ↔ polso, stesso giorno (Claude Opus 5.5, un altro revisore): **APPROVATO CON
+NOTE**. Chiusi R1 (un'app che non finisce mai fermava le altre), R2 («Già installata» mostrata come errore) e R3 (quattro
+regole giuste senza una prova).

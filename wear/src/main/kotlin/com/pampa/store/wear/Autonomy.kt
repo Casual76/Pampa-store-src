@@ -283,7 +283,10 @@ internal class Autonomy(
         try {
             val listings = wifi.use(free = true) { connect ->
                 if (!ready || !free) return@use null
-                if (saved.round == null) store.save(saved.copy(quiet = saved.quiet.round(), round = candidates()))
+                // Dopo un giorno si ricomincia da tutte, con le rimaste in fondo e nel loro ordine: un'app che non finisce mai
+                // terrebbe aperto il giro per sempre.
+                if (saved.round == null || saved.quiet.due) store.save(saved.copy(quiet = saved.quiet.round(),
+                    round = candidates().sortedBy { saved.round.orEmpty().indexOf(it) }))
                 read(saved.round.orEmpty().toSet(), connect)
             } ?: return
             for (name in saved.round.orEmpty()) {
@@ -300,12 +303,7 @@ internal class Autonomy(
             }
             store.save(saved.copy(round = null))
         } catch (failure: OwnFailure) {
-            automatic?.takeIf { it.status.phase == WirePhase.RECEIVING }?.let { current ->
-                discard(current)
-                // In fondo al giro: se la rete cade sempre su quest'app, le altre non la aspettano.
-                val name = current.offer.packageName
-                store.save(saved.copy(round = saved.round?.let { if (name in it) it - name + name else it }))
-            }
+            automatic?.takeIf { it.status.phase == WirePhase.RECEIVING }?.let(::postpone)
             // Senza Wi-Fi il giro non comincia o riprende più tardi da dov'era. Un indice che non si legge lo chiude.
             if (failure.trouble != Trouble.NO_WIFI && failure.trouble != Trouble.LOST) store.save(saved.copy(round = null))
         } finally {
@@ -313,11 +311,18 @@ internal class Autonomy(
         }
     }
 
-    /** Il giro riprenderà da quest'app. Se però non è bastato il tempo che Android concede, la si lascia a domani. */
+    /** Se non è bastato il tempo che Android concede, quest'app si lascia a domani. */
     fun roundStopped(late: Boolean) {
         val current = automatic?.takeIf { it.status.phase == WirePhase.RECEIVING } ?: return
-        discard(current)
+        postpone(current)
         if (late) store.save(saved.copy(round = saved.round?.minus(current.offer.packageName)))
+    }
+
+    /** In fondo al giro: con la rete che cade sempre su quest'app, o una carica troppo corta, le altre non la aspettano. */
+    private fun postpone(current: Transfer) {
+        discard(current)
+        val name = current.offer.packageName
+        store.save(saved.copy(round = saved.round?.let { it - name + name }))
     }
 
     private fun candidates(): List<String> = installable.filter { installer.installed(it) != null }

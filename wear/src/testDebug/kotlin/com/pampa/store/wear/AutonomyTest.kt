@@ -145,6 +145,51 @@ internal class AutonomyTest : WatchFixture() {
         assertClean(this)
     }
 
+    /** Dopo «occupato» il telefono rinuncia e manda sempre il suo annullo, che riguarda solo la sua offerta. */
+    @Test fun occupatoEPoiAnnullatoNonToccaIlGesto() = scenario { offer ->
+        publish(name)
+        serve()
+        val id = ask()
+        link.online = true
+        for (app in listOf(name, OTHER)) {
+            val other = offer.copy(operationId = WearIds.newOperationId(), packageName = app)
+            send(other)
+            assertEquals(Reason.BUSY, waitFor<Status> { it.operationId == other.operationId }.reason)
+            send(Cancel(saved.watch, other.operationId))
+            assertEquals(id, saved.request?.message?.operationId)
+        }
+        download(id)
+        assertEquals(Phase.COMMITTED, state.value.sessions.single().phase)
+    }
+
+    @Test fun laConfermaDelGestoFermaLaStessaApp() = scenario { offer ->
+        publish(name)
+        serve()
+        val id = ask()
+        download(id)
+        state.value.sessions.single().run { seal(); result(this, -1, confirm = true) }
+        link.online = true
+        send(offer)
+        assertEquals(Reason.BUSY, waitFor<Status> { it.operationId == offer.operationId }.reason)
+        assertEquals(id to Phase.CONFIRM, state.value.sessions.single().let { it.offer.operationId to it.phase })
+        assertTrue(state.value.notices.isEmpty())
+    }
+
+    /** Il telefono era lento, l'utente ha fatto dal polso, poi il telefono arriva: è tutto a posto, e si dice così. */
+    @Test fun lOffertaInRitardoPerUnAppGiaAggiornataNonEUnErrore() = scenario { offer ->
+        publish(name)
+        serve()
+        download(ask())
+        applied(state.value.sessions.single())
+        link.online = true
+        forget()
+        send(offer)
+        flush()
+        assertEquals(Reason.ALREADY_INSTALLED, (sent().first() as Status).reason)
+        assertEquals(2L, (sent().last() as Inventory).apps.single { it.packageName == name }.versionCode)
+        assertTrue(state.value.notices.isEmpty())
+    }
+
     @Test fun unTelefonoNuovoSiAssociaAncheDuranteUnDownloadDelPolso() = scenario { offer ->
         publish(name)
         val id = ask()

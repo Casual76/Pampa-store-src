@@ -362,6 +362,41 @@ internal class RoundTest : WatchFixture() {
         assertEquals(listOf(1L, 2L), listOf(name, OTHER).map { version(it) })
     }
 
+    @Test fun unAppCheNonFinisceMaiNonFermaIGiorniDopo() = alone {
+        later(7 * DAY)
+        for (version in 2L..3L) {
+            publish(OTHER, version)
+            repeat(2) {
+                val job = halfway({ it == name }) { round() }
+                wifi.drop()
+                job.join()
+            }
+            assertEquals(listOf(1L, version), listOf(name, OTHER).map { version(it) })
+            later(DAY)
+        }
+    }
+
+    @Test fun unaCaricaSempreCortaNonFermaLeAltre() = alone {
+        later(7 * DAY)
+        repeat(2) {
+            val job = halfway({ it == name }) { round() }
+            job.cancel()
+            autonomy.roundStopped(late = false)
+            job.join()
+            later(DAY)
+        }
+        assertEquals(listOf(1L, 2L), listOf(name, OTHER).map { version(it) })
+    }
+
+    @Test fun seIlTelefonoETornatoLaReteCheCadeNonRiapreIlGiro() = alone {
+        val job = busy()
+        link.online = true
+        send(hello)
+        wifi.drop()
+        job.join()
+        assertNull(saved.round)
+    }
+
     @Test fun unAppCheAspettaGiaLaConfermaNonSiRiscarica() = alone {
         later(7 * DAY)
         request(entry)

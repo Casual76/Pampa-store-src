@@ -410,6 +410,8 @@ internal class WatchStore(
         // Anche il timer vede lo stallo, e le parole del protocollo parlano del telefono.
         val why = trouble ?: Trouble.STALLED.takeIf { own && reason == Reason.STALLED }
         val show = offer.packageName in installable && when {
+            // L'app c'è già: può averla scaricata il polso mentre il telefono era lontano.
+            reason == Reason.ALREADY_INSTALLED -> false
             offer.manual -> true
             // Di notte nessuno aspetta: ciò che si risolve da solo al prossimo giro non diventa un avviso.
             own -> reason !in setOf(Reason.NETWORK, Reason.STALLED, Reason.UNAVAILABLE, Reason.EXPIRED, Reason.BATTERY)
@@ -419,6 +421,8 @@ internal class WatchStore(
             if (show) withNotice(offer.packageName, reason, why) else this
         }
         send(node, status)
+        // Con l'inventario il telefono chiude la sua riga come installata.
+        if (reason == Reason.ALREADY_INSTALLED) inventory(node)
     }
 
     private fun remember(node: String, status: Status, expires: Long, replaceRequest: Boolean = false,

@@ -1125,6 +1125,17 @@ internal class WatchResilienceTest : WatchPhoneFixture() {
         assertTrue("offerte: ${offers.size}", offers.size in 10..14)
     }
 
+    /** Il polso rifiuta perché intanto ha fatto da solo, e manda subito l'inventario. */
+    @Test fun seIlPolsoLHaGiaInstallataNonEUnErrore() = runTest {
+        onOffer = {
+            answer(it, Phase.DECLINE, Reason.ALREADY_INSTALLED)
+            receive(Inventory(id, listOf(installed.copy(versionCode = it.versionCode))))
+        }
+        runOne()
+        assertEquals(Phase.INSTALLED, last().phase)
+        assertNull(last().reason)
+    }
+
     @Test fun lAttesaDelPolsoOccupatoNonConsumaIlTentativo() = runTest {
         secondWhileVerifying()
         onOffer = {
