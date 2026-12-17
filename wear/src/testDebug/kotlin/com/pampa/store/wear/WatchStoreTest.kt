@@ -701,7 +701,7 @@ internal class WatchStoreTest : WatchFixture() {
         flush()
         return synchronized(link.messages) { link.messages.filter { it is Status || it is Cancel } }
     }
-    private fun closedHere(offer: Offer) = listOf(Cancel(offer.watchInstallId, offer.operationId),
+    private fun userCancelled(offer: Offer) = listOf(Cancel(offer.watchInstallId, offer.operationId),
         Status(offer.watchInstallId, offer.operationId, WirePhase.CANCELLED))
 
     @Test fun alSalutoTornaAncheLAnnulloFattoSulPolso() = scenario { offer ->
@@ -709,17 +709,17 @@ internal class WatchStoreTest : WatchFixture() {
         waitFor<Status> { it.phase == WirePhase.ACCEPT }
         cancel(offer.operationId)
         waitFor<Status> { it.phase == WirePhase.CANCELLED }
-        assertEquals("lo stato da solo non dice chi ha annullato", closedHere(offer), greeting())
+        assertEquals("lo stato da solo non dice chi ha annullato", userCancelled(offer), greeting())
         val next = store()
         next.start()
-        assertEquals(closedHere(offer), next.greeting())
+        assertEquals(userCancelled(offer), next.greeting())
     }
 
     @Test fun alSalutoTornaAncheLAnnulloDiUnaRichiesta() = scenario { offer ->
         request(entry)
         val wish = waitFor<InstallRequest>()
         cancel(wish.operationId)
-        assertEquals(closedHere(offer.copy(operationId = wish.operationId)), greeting())
+        assertEquals(userCancelled(offer.copy(operationId = wish.operationId)), greeting())
     }
 
     @Test fun alSalutoTornaAncheLAnnulloDiUnaConferma() = scenario { original ->
@@ -727,7 +727,43 @@ internal class WatchStoreTest : WatchFixture() {
         session.seal()
         result(session, -1, confirm = true)
         cancel(session.offer.operationId)
-        assertEquals(closedHere(session.offer), greeting())
+        assertEquals(userCancelled(session.offer), greeting())
+    }
+
+    @Test fun alSalutoTornanoTuttiGliAnnulliDellUtente() = scenario { offer ->
+        val ids = List(3) { WearIds.newOperationId() }
+        for (id in ids) {
+            send(offer.copy(operationId = id))
+            waitFor<Status> { it.operationId == id && it.phase == WirePhase.ACCEPT }
+            cancel(id)
+        }
+        assertEquals(ids, greeting().filterIsInstance<Cancel>().map { it.operationId })
+    }
+
+    @Test fun unaRichiestaScadutaNonTornaComeAnnullo() = scenario {
+        val start = System.currentTimeMillis()
+        this@WatchStoreTest.now = start
+        request(entry)
+        val wish = waitFor<InstallRequest>()
+        this@WatchStoreTest.now = start + 15 * 60_000
+        refresh()
+        assertEquals(Reason.EXPIRED, state.value.notices[entry.packageName])
+        assertEquals("fermerebbe l'aggiornamento automatico",
+            listOf(Status(wish.watchInstallId, wish.operationId, WirePhase.CANCELLED)), greeting())
+    }
+
+    @Test fun occupatoNonChiudeLaRichiestaENonLasciaTraccia() = scenario { offer ->
+        request(entry)
+        val wish = waitFor<InstallRequest>()
+        send(offer.copy(packageName = OTHER))
+        waitFor<Status> { it.phase == WirePhase.ACCEPT }
+        for (id in List(3) { WearIds.newOperationId() } + wish.operationId) {
+            send(offer.copy(operationId = id))
+            assertEquals(Reason.BUSY, waitFor<Status> { it.operationId == id }.reason)
+        }
+        assertEquals("si può ancora annullare", wish, state.value.request?.message)
+        assertNull(state.value.notices[entry.packageName])
+        assertEquals(emptyMap<String, Receipt>(), saved.receipts)
     }
 
     @Test fun lAnnulloDelTelefonoNonGliTornaIndietro() = scenario { offer ->

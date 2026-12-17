@@ -83,8 +83,10 @@ annulla l'operazione in corso, ma non un «Installa» toccato dopo.
 
 **Ogni messaggio può perdersi.** Se non arriva risposta, il telefono ripete la stessa offerta una volta dopo 8 secondi. A
 un ID che conosce già, il polso risponde con il suo ultimo stato. A ogni saluto il polso rimanda, **prima dell'inventario**,
-lo stato delle installazioni aperte e gli ultimi 16 rifiuti, errori o annullamenti dell'ultimo giorno. Se li ha chiusi lui,
-per mano dell'utente o per scadenza, ripete anche il `cancel`: lo stato da solo non dice chi ha annullato. Non ripete un
+lo stato delle installazioni aperte e gli ultimi 16 rifiuti, errori o annullamenti dell'ultimo giorno. Se ha annullato l'utente,
+ripete anche il `cancel`: lo stato da solo non lo dice. Una richiesta scaduta invece no: non è una scelta, e fermerebbe
+l'aggiornamento automatico che arriva dopo. Un rifiuto `busy` non lascia traccia sul polso, perché il telefono può riprovare:
+niente ricevuta, niente avviso, e la richiesta dell'utente resta aperta. Non ripete un
 `installed` già consegnato: lo dice l'inventario, e un esito vecchio chiuderebbe l'invio di un'app tolta e chiesta di nuovo.
 Il telefono ricorda ogni `cancel` e lo ripete a ogni saluto, e prima di una nuova offerta, finché non arriva `cancelled`,
 `failed`, `decline` o `installed` per quell'ID. Un `installed` che risponde a un `cancel` di un ID già cambiato non chiude

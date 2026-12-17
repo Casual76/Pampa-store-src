@@ -321,14 +321,15 @@ Ricontrollo O6 del 2026-12-16 (Claude Opus 5.5): **APPROVATO CON NOTE**.
      shell? Se nessuno dei due funziona, l'installazione si ferma su «identità»;
   4. «Annulla» con il socket TLS della piattaforma.
 
-Ricontrolli di O5 e dell'incontro telefono ↔ polso del 16 e 17/12/2026 (Claude Opus 5.5, quattro revisori): i primi due
+Ricontrolli di O5 e dell'incontro telefono ↔ polso del 16 e 17/12/2026 (Claude Opus 5.5, cinque revisori): i primi due
 **APPROVATO CON NOTE**, il terzo **DA CORREGGERE** per due regressioni medie nate dalle correzioni del secondo, il quarto
-**APPROVATO CON NOTE** sulla loro chiusura. Nessun rilievo alto, nessuna strada verso un APK non ammesso.
+**APPROVATO CON NOTE** sulla loro chiusura, il quinto **DA CORREGGERE** per una riga. Nessun rilievo alto, nessuna strada verso
+un APK non ammesso.
 - **Chiusi dall'orchestratore:** R1–R5, R7–R13, R16 e R17 del primo; V1–V11 del secondo e la richiesta del polso arrivata
-  durante una ricerca; W1–W6 del terzo; X1–X6 del quarto, con le prove per i buchi che aveva trovato. Le regole nuove sono in
-  [protocollo.md](protocollo.md), sezione «Identità e consegna».
+  durante una ricerca; W1–W6 del terzo; X1–X6 del quarto e Y1–Y3 del quinto, con le prove per i buchi che avevano trovato. Le
+  regole nuove sono in [protocollo.md](protocollo.md), sezione «Identità e consegna».
 - **Aperti di proposito, da misurare o decidere in O8:** R6, R14, R15, R18, R19, N10 (vedi [o5-consegna.md](o5-consegna.md)) e
-  V12, due finestre rare nei rinvii di WorkManager.
+  V12, due finestre rare nei rinvii di WorkManager; Y4, l'attesa su «occupato» che si somma al limite di tempo del lavoro.
 - **Da aggiungere alla prova sul vero:**
   1. annullare dal telefono con l'orologio fuori portata durante la conferma, poi «Installa» appena torna;
   2. spegnere il Bluetooth per un istante subito dopo il tocco su «Installa»;
@@ -341,4 +342,7 @@ Ricontrolli di O5 e dell'incontro telefono ↔ polso del 16 e 17/12/2026 (Claude
   8. «Installa» sul polso, Bluetooth spento e Store chiuso, riaccendere dopo un minuto, poi «Annulla» sul polso: l'app non
      deve arrivare;
   9. «Aggiorna tutto» con due app, Store chiuso dai recenti quando la prima è al 100 %: devono arrivare tutte e due;
-  10. durante un invio Store chiuso e Bluetooth spento, «Annulla» sul polso, riaccendere: l'app non deve tornare.
+  10. durante un invio Store chiuso e Bluetooth spento, «Annulla» sul polso, riaccendere: l'app non deve tornare;
+  11. automatici accesi, «Aggiorna» sul polso e subito lontano dal telefono: tornando dopo 20 minuti l'aggiornamento deve
+     arrivare da solo;
+  12. durante l'attesa della seconda app il polso non deve dire «Riprova più tardi», e «Annulla» resta se l'ha chiesta lui.

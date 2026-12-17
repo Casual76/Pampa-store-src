@@ -82,8 +82,9 @@ internal class Transfers(private val store: WatchStore) {
         val matches = pending != null && offer.manual && pending.packageName == name &&
             pending.message.channel == offer.channel && pending.message.catalogRevision == offer.catalogRevision
         if (!matches && pending?.message?.operationId == id) return
+        // Il telefono può riprovare fra poco: nessuna ricevuta, nessun avviso, e la richiesta dell'utente resta aperta.
         if (saved.transfer != null || installer.sessions[name]?.phase?.active == true)
-            return store.finish(offer, WirePhase.DECLINE, Reason.BUSY)
+            return store.send(node, Status(saved.watch, id, WirePhase.DECLINE, Reason.BUSY))
         if (name !in installable) return store.finish(offer, WirePhase.DECLINE, Reason.PACKAGE)
         val battery = checkNotNull(store.context.getSystemService(BatteryManager::class.java))
         val policy = OfferPolicy(store.now, installer.allowed, saved.automatic, directory.usableSpace,

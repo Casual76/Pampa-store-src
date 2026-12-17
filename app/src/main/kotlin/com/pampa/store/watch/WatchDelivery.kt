@@ -440,6 +440,8 @@ internal class WatchDelivery(
                 return@synchronized current.waiting?.let { current.copy(operationId = it, requestId = null) } ?: return
             }
             if (!current.committed && !current.fromWatch && current.step in setOf(Step.QUEUED, Step.DOWNLOAD)) {
+                // Fra due tentativi l'offerta può essere già arrivata.
+                if (current.offerExpires > 0) save(book.remember(current.operationId, id))
                 finish(current, Status(id, current.operationId, Phase.CANCELLED))
                 return
             }

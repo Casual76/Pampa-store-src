@@ -821,6 +821,19 @@ internal class WatchResilienceTest : WatchPhoneFixture() {
         assertTrue("l'offerta può essere arrivata", last().operationId in phone.book.cancels)
     }
 
+    @Test fun lAnnulloDalTelefonoFraDueTentativiLiberaAncheLOfferta() = runTest {
+        onOffer = { throw IOException() }
+        start()
+        phone.install(id, app.id)
+        val work = launch { phone.runNext(id) }
+        runCurrent()
+        assertEquals(Step.QUEUED, last().step)
+        phone.cancel(id, app.id)
+        work.join()
+        assertEquals(Phase.CANCELLED, last().phase)
+        assertTrue("l'offerta può essere arrivata", offers.single().operationId in phone.book.cancels)
+    }
+
     @Test fun unAnnulloVecchioNonToccaUnaConferma() = runTest {
         val wish = renewedRequest()
         onSend = { answer(it, Phase.AWAITING_CONFIRMATION) }
@@ -906,6 +919,24 @@ internal class WatchResilienceTest : WatchPhoneFixture() {
         // Il polso la manda con il saluto, perché sa di non averla consegnata, e poi in risposta al cancel.
         repeat(2) { answer(old, Phase.INSTALLED) }
         assertEquals("«Installata» senza averla mandata", Step.QUEUED, last().step)
+    }
+
+    @Test fun unInstallataToglieSoloIlSuoId() = runTest {
+        onSend = { answer(it, Phase.AWAITING_CONFIRMATION) }
+        onCancel = {}
+        runOne()
+        val first = offers.single()
+        phone.cancel(id, app.id)
+        now += 15_001
+        phone.expire()
+        onOffer = { awaitCancellation() }
+        phone.install(id, app.id)
+        val work = launch { phone.runNext(id) }
+        runCurrent()
+        val second = last().operationId
+        work.cancelAndJoin()
+        answer(first, Phase.INSTALLED)
+        assertEquals(listOf(second), last().previousIds)
     }
 
     @Test fun installataChiudeLAnnullamento() = runTest {
@@ -1074,6 +1105,26 @@ internal class WatchResilienceTest : WatchPhoneFixture() {
         assertEquals("${second().reason}", Phase.INSTALLED, second().phase)
     }
 
+    /** Come il polso vero: a un ID già rifiutato risponde con lo stesso rifiuto. Deve bastare per una verifica di cento secondi. */
+    @Test fun lAttesaDuraQuantoLaVerificaEOgniOffertaHaUnIdNuovo() = runTest {
+        val first = secondWhileVerifying()
+        val declined = mutableSetOf<String>()
+        val begin = currentTime
+        onOffer = {
+            if (it.operationId in declined || currentTime - begin < 100_000) {
+                declined += it.operationId
+                answer(it, Phase.DECLINE, Reason.BUSY)
+            } else {
+                answer(first, Phase.INSTALLED)
+                answer(it, Phase.ACCEPT)
+            }
+        }
+        phone.runNext(id)
+        assertEquals("${second().reason}", Phase.INSTALLED, second().phase)
+        assertEquals(offers.size, offers.map { it.operationId }.toSet().size)
+        assertTrue("offerte: ${offers.size}", offers.size in 10..14)
+    }
+
     @Test fun lAttesaDelPolsoOccupatoNonConsumaIlTentativo() = runTest {
         secondWhileVerifying()
         onOffer = {
@@ -1137,6 +1188,22 @@ internal class WatchResilienceTest : WatchPhoneFixture() {
         automatic.cancelAndJoin()
         phone.runNext(id, manual = true)
         assertEquals("${second().reason}", Phase.INSTALLED, second().phase)
+    }
+
+    @Test fun ancheUnAutomaticoLiberaPrimaIlPolso() = runTest {
+        hello = hello.copy(autoUpdate = true)
+        inventory = listOf(installed)
+        start(true)
+        val old = WearIds.newOperationId()
+        phone.save(phone.book.remember(old, id))
+        var free = false
+        onOffer = {
+            free = cancels.any { cancel -> cancel.operationId == old }
+            answer(it, Phase.ACCEPT)
+        }
+        phone.runNext(id, manual = false)
+        assertEquals("${last().reason}", Phase.INSTALLED, last().phase)
+        assertTrue(free)
     }
 
     @Test fun senzaOrologioNonSiAspettaOgniAnnullamento() = runTest {
