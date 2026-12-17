@@ -847,6 +847,8 @@ internal class WatchStoreTest : WatchFixture() {
         result(session, 0)
         waitFor<Status> { it.phase == WirePhase.INSTALLED }
         flush()
+        // flush aspetta l'invio. Che sia partito lo si annota subito dopo, sulla stessa coda di questa prova.
+        yield()
         synchronized(link.messages) { link.messages.clear() }
         // L'utente la toglie e la chiede di nuovo: un «installata» vecchio chiuderebbe l'invio nuovo.
         shadowOf(app.packageManager).removePackage(entry.packageName)

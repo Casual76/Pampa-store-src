@@ -5,7 +5,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.pampa.store.platform.archivePackageInfo
 import com.pampa.store.platform.verifyApkFileMetadata
+import com.pampa.store.wear.protocol.WatchProblem
+import com.pampa.store.wear.protocol.WatchReleaseResult
 import com.pampa.store.wear.protocol.WatchTrust
+import com.pampa.store.wear.protocol.WearInfo
+import com.pampa.store.wear.protocol.select
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -33,7 +37,7 @@ internal class LocalWatchCatalog private constructor(
         }
         val repository = if (base == WatchTrust.STORE_PACKAGE) catalog.storeReleases.repository
             else apps.singleOrNull()?.repository ?: return WatchReleaseResult.Invalid(WatchProblem.PACKAGE)
-        return variants.singleOrNull().select(packageName, repository, channel, trust)
+        return variants.singleOrNull().select(packageName, repository, channel.watch, trust)
     }
 
     /** Nessun URL remoto. Il polso deve comunque riverificare i byte scritti nella sessione. */

@@ -17,6 +17,10 @@ class WatchTrust private constructor(
     fun matchesRepository(packageName: String, owner: String, repository: String): Boolean =
         owner == "Casual76" && repositories[catalogPackageName(packageName)] == repository
 
+    /** Il solo repository da cui leggere e scaricare un pacchetto. */
+    fun repository(packageName: String): RepositoryRef? =
+        repositories[catalogPackageName(packageName)]?.let { RepositoryRef("Casual76", it) }
+
     /** Sul polso usare il nome completo e tutti i firmatari correnti letti dall'APK. */
     fun matches(packageName: String, signers: List<String>): Boolean {
         if (catalogPackageName(packageName) == null) return false

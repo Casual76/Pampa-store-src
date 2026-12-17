@@ -109,6 +109,10 @@ riparte da zero. Si conserva solo l’APK completo e verificato. `cancel` è una
 `cancelled` o un errore. `cancel` del telefono su una richiesta nata sul polso vuol dire «non ci sono riuscito»: il
 polso libera la richiesta e lo dice all'utente.
 
+**Ciò che il polso scarica da solo non riguarda il telefono.** Non compare nel saluto né negli stati. Il telefono vede il
+risultato nell'inventario. Durante un download chiesto con un gesto un'offerta riceve `busy`. Durante uno automatico
+l'offerta ha la precedenza: il polso lo lascia cadere, senza stati, e risponde `accept`. Vedi [o7-autonomia.md](o7-autonomia.md).
+
 ## Fiducia condivisa
 
 `WatchTrust` vive in `:wear-protocol` perché sia il telefono sia il polso dipendono da questo modulo

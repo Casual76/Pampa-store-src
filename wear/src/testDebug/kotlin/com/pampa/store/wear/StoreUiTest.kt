@@ -153,20 +153,84 @@ class StoreUiTest {
         compose.runOnIdle { assertTrue(enabled) }
     }
 
+    private fun transfer(phase: com.pampa.store.wear.protocol.Phase, own: Boolean, progress: Float = 0f) = Transfer(offer,
+        com.pampa.store.wear.protocol.Status(offer.watchInstallId, offer.operationId, phase, progress = progress), own = own)
+
+    @Test fun ilDownloadDelPolsoDiceDaDoveArrivaESiAnnulla() {
+        val receiving = com.pampa.store.wear.protocol.Phase.RECEIVING
+        val state = mutableStateOf(StoreState(allowed = true, transfer = transfer(receiving, own = true, progress = .42f)))
+        val cancelled = mutableListOf<String>()
+        home(state.value, {}, {}, current = { state.value }, cancel = cancelled::add, direction = LayoutDirection.Rtl)
+        val list = compose.onNode(hasScrollAction())
+        list.performScrollToNode(hasText("Scarico dal Wi-Fi 42%", substring = true))
+        compose.onNode(hasText("FluidWeather", substring = true) and hasText("Scarico dal Wi-Fi 42%", substring = true) and
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertExists()
+        tap(hasContentDescription("Annulla FluidWeather"))
+        compose.runOnIdle {
+            assertEquals(listOf(offer.operationId), cancelled)
+            state.value = StoreState(allowed = true, transfer = transfer(receiving, own = false, progress = .42f))
+        }
+        list.performScrollToNode(hasText("Ricezione 42%", substring = true))
+        val pending = PendingRequest(com.pampa.store.wear.protocol.InstallRequest(offer.watchInstallId, offer.operationId, "meteo"),
+            weather.packageName, Long.MAX_VALUE, own = true)
+        compose.runOnIdle { state.value = StoreState(allowed = true, request = pending) }
+        list.performScrollToNode(hasText("In attesa del Wi-Fi", substring = true))
+        compose.runOnIdle { state.value = StoreState(allowed = true, request = pending.copy(own = false)) }
+        list.performScrollToNode(hasText("In attesa del telefono", substring = true))
+    }
+
+    @Test fun ilConsensoSenzaTelefonoEUnInterruttoreAParteSpentoDiSerie() {
+        val state = mutableStateOf(StoreState(allowed = true, automatic = true))
+        var automatic = 0
+        home(state.value, {}, { automatic++ }, current = { state.value },
+            alone = { state.value = state.value.copy(alone = it) }, direction = LayoutDirection.Rtl)
+        tap(hasText("Impostazioni"))
+        val control = hasText("Aggiorna anche senza telefono") and
+            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
+        val list = compose.onNode(hasScrollAction())
+        list.performScrollToNode(control)
+        compose.onNode(control).assertIsOff().performClick()
+        compose.runOnIdle {
+            assertTrue(state.value.alone)
+            assertEquals(0, automatic)
+        }
+        compose.onNode(control and hasText("Attivo")).assertIsOn()
+        list.performScrollToNode(hasText("7 giorni", substring = true))
+    }
+
+    @Test @Config(qualifiers = "en-rUS-round-watch")
+    fun ogniMotivoDelPolsoHaLeSueParole() {
+        val state = mutableStateOf(StoreState(allowed = true))
+        home(state.value, {}, {}, current = { state.value })
+        val seen = mutableSetOf<String>()
+        for (trouble in Trouble.entries) {
+            compose.runOnIdle {
+                state.value = StoreState(allowed = true, notices = mapOf(weather.packageName to trouble.reason),
+                    troubles = mapOf(weather.packageName to trouble))
+            }
+            val alert = hasText("FluidWeather", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
+            compose.onNode(hasScrollAction()).performScrollToNode(alert)
+            seen += compose.onNode(alert).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+        }
+        assertEquals(Trouble.entries.size, seen.size)
+        assertTrue(seen.none { "Keep the phone" in it })
+    }
+
     private fun tap(matcher: SemanticsMatcher) {
         compose.onNode(hasScrollAction()).performScrollToNode(matcher)
         compose.onNode(matcher).assertHasClickAction().performClick()
     }
 
     private fun home(state: StoreState, request: (CatalogEntry) -> Unit, automatic: (Boolean) -> Unit,
-        current: () -> StoreState = { state }, notifications: () -> Unit = {}, dismiss: (String) -> Unit = {}) {
+        current: () -> StoreState = { state }, notifications: () -> Unit = {}, dismiss: (String) -> Unit = {},
+        cancel: (String) -> Unit = {}, alone: (Boolean) -> Unit = {}, direction: LayoutDirection = LayoutDirection.Ltr) {
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f), LocalLayoutDirection provides direction) {
                 Box(Modifier.size(192.dp)) {
                     FluidWearTheme {
                         FluidMotionPolicyProvider {
                             AppScaffold {
-                                StoreContent(current(), null, {}, request, {}, automatic, { _, _ -> }, {}, {}, notifications, dismiss)
+                                StoreContent(current(), null, {}, request, cancel, automatic, { _, _ -> }, {}, {}, notifications, dismiss, alone)
                             }
                         }
                     }

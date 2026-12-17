@@ -1,6 +1,14 @@
 package com.pampa.store.data
 
+import com.pampa.store.wear.protocol.RepositoryRef
+import com.pampa.store.wear.protocol.StoreIndexEntry
+import com.pampa.store.wear.protocol.WatchProblem
+import com.pampa.store.wear.protocol.WatchReleaseResult
 import com.pampa.store.wear.protocol.WatchTrust
+import com.pampa.store.wear.protocol.WatchVerdict
+import com.pampa.store.wear.protocol.WatchVersions
+import com.pampa.store.wear.protocol.WearInfo
+import com.pampa.store.wear.protocol.WearRelease
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond

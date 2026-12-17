@@ -10,7 +10,7 @@ import android.os.PersistableBundle
 import kotlinx.coroutines.Job
 
 private const val INSTALL_JOB = 1
-private const val OPERATION = "operationId"
+internal const val OPERATION = "operationId"
 
 internal fun scheduleInstall(context: Context, id: String): Boolean {
     val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
@@ -22,15 +22,21 @@ internal fun scheduleInstall(context: Context, id: String): Boolean {
     return scheduler.schedule(job.setExpedited(false).setOverrideDeadline(0).build()) == JobScheduler.RESULT_SUCCESS
 }
 
-/** Una sola consegna alla volta. Android mantiene il wake lock fino al termine o a onStopJob. */
-internal class InstallJob : JobService() {
+/** Un lavoro di Android sulla coda seriale. Il sistema tiene il wake lock fino al termine o a onStopJob. */
+internal abstract class SerialJob : JobService() {
+    protected val app get() = application as WearApplication
     private var running: Job? = null
 
+    /** Null se i parametri non sono più validi: il lavoro finisce subito. */
+    protected abstract fun work(params: JobParameters): (suspend WatchStore.() -> Unit)?
+
+    /** Dopo aver fermato il lavoro. Vero per farlo ripartire. */
+    protected open fun stopped(params: JobParameters): Boolean = true
+
     override fun onStartJob(params: JobParameters): Boolean {
-        val id = params.extras.getString(OPERATION) ?: return false
-        val app = application as WearApplication
+        val work = work(params) ?: return false
         val task = app.enqueue {
-            app.store.runInstall(id)
+            app.store.work()
             app.store.flush()
         }
         running = task
@@ -48,6 +54,14 @@ internal class InstallJob : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         running?.cancel()
         running = null
-        return true
+        return stopped(params)
+    }
+}
+
+/** Una sola consegna alla volta. */
+internal class InstallJob : SerialJob() {
+    override fun work(params: JobParameters): (suspend WatchStore.() -> Unit)? {
+        val id = params.extras.getString(OPERATION) ?: return null
+        return { runInstall(id) }
     }
 }

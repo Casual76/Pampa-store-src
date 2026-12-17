@@ -13,6 +13,24 @@ import android.os.PowerManager
 internal const val OPEN_OPERATION = "com.pampa.store.wear.OPEN_OPERATION"
 private const val CHANNEL = "installations"
 
+private const val DOWNLOADS = "downloads"
+
+/** Chiesta da Android a un trasferimento dell'utente. Silenziosa: chi l'ha avviato sta guardando lo schermo. */
+internal fun downloadNotification(context: Context, name: String): Notification {
+    context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+        NotificationChannel(DOWNLOADS, context.getString(R.string.downloads), NotificationManager.IMPORTANCE_LOW))
+    val open = PendingIntent.getActivity(context, 0,
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+    return Notification.Builder(context, DOWNLOADS)
+        .setContentTitle(appName(name))
+        .setContentText(context.getString(R.string.downloading_alone))
+        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setContentIntent(open)
+        .setLocalOnly(true)
+        .setOngoing(true)
+        .build()
+}
+
 internal fun notifyInstall(context: Context, session: InstallSession) {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     val id = session.sessionId

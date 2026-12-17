@@ -105,4 +105,5 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

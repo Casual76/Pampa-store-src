@@ -3,7 +3,6 @@ package com.pampa.store.watch
 import com.pampa.store.data.*
 import com.pampa.store.wear.protocol.*
 import java.io.File
-import java.net.URI
 import java.security.MessageDigest
 
 internal interface LocalReleases {
@@ -31,7 +30,7 @@ internal data class WatchApp(
         if (problem != null) return null
         return CatalogEntry(id, packageName, name.short(128), release.version.short(128),
             release.versionCode, release.sizeBytes, description.short(512), iconUrl,
-            ReleaseChannel.valueOf(channel.name))
+            channel.watch)
     }
 }
 
@@ -66,9 +65,7 @@ internal class WatchReleases(
                 existing != null && !trust.matches(pkg, existing.signers) -> Reason.SIGNERS
                 result is WatchReleaseResult.Invalid -> if (result.reason == WatchProblem.SIGNERS) Reason.SIGNERS else Reason.POLICY
                 release == null -> Reason.UNAVAILABLE
-                hello.sdkInt < release.minSdk -> Reason.SDK
-                release.abis.isNotEmpty() && release.abis.none { it in hello.abis } -> Reason.ABI
-                else -> null
+                else -> release.problemOn(hello.sdkInt, hello.abis)
             }
             apps += WatchApp(id, app?.name?.ifBlank { base } ?: STORE_APP_NAME, pkg, channel, valid,
                 if (store) hello.versionCode else existing?.versionCode, problem,
@@ -97,29 +94,6 @@ internal class WatchReleases(
         return if (app.id == STORE_APP_ID) catalog.storeReleases.repository
         else catalog.apps.single { it.id == app.id && it.packageName == app.packageName }.repository
     }
-}
-
-internal class DeliveryFailure(val reason: Reason) : Exception()
-
-internal fun apkUrl(pkg: String, repo: RepositoryRef, release: WearRelease): String {
-    if (!WatchTrust.published.matchesRepository(pkg, repo.repoOwner, repo.repoName) || release.problem() != null) {
-        throw DeliveryFailure(Reason.POLICY)
-    }
-    return "https://github.com/${repo.repoOwner}/${repo.repoName}/releases/download/${release.releaseTag}/${release.apkAsset}"
-}
-
-internal inline fun followApk(initial: String, visit: (String) -> String?) {
-    var url = initial
-    repeat(6) {
-        if (!ApkOrigins.isAllowed(url)) throw DeliveryFailure(Reason.POLICY)
-        val location = visit(url) ?: return
-        url = try {
-            URI(url).resolve(location).toString()
-        } catch (_: IllegalArgumentException) {
-            throw DeliveryFailure(Reason.POLICY)
-        }
-    }
-    throw DeliveryFailure(Reason.POLICY)
 }
 
 internal fun compactCatalog(rows: List<CatalogEntry>): ByteArray? {

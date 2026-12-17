@@ -1,5 +1,10 @@
 package com.pampa.store.data
 
+import com.pampa.store.wear.protocol.RepositoryRef
+import com.pampa.store.wear.protocol.STORE_INDEX_OWNER
+import com.pampa.store.wear.protocol.STORE_INDEX_REPOSITORY
+import com.pampa.store.wear.protocol.StoreIndexEntry
+import com.pampa.store.wear.protocol.rawUrl
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -112,11 +117,8 @@ class CatalogClient(
     }
 }
 
-internal fun AppEntry.withIndexIdentity(indexEntry: StoreIndexEntry): AppEntry {
-    val sourceRepository = indexEntry.repository()
-    val distributionRepository = repository.takeIf { it.isConfigured } ?: sourceRepository
-    return copy(id = indexEntry.id, repository = distributionRepository)
-}
+internal fun AppEntry.withIndexIdentity(indexEntry: StoreIndexEntry): AppEntry =
+    copy(id = indexEntry.id, repository = indexEntry.distribution(repository))
 
 object BuildVersion {
     var name: String = "dev"

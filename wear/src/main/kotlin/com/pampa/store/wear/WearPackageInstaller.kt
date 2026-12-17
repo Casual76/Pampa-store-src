@@ -128,9 +128,14 @@ internal class WearPackageInstaller(
                     PackageManager.CERT_INPUT_SHA256)
             ) throw Rejected(Reason.SIGNERS)
         }
-        return if (name == context.packageName || (previous.updateOwner ?: previous.installer) == context.packageName)
-            InstallKind.UPDATE else InstallKind.ADOPTION
+        return if (previous.managed()) InstallKind.UPDATE else InstallKind.ADOPTION
     }
+
+    private fun InventoryEntry.managed() =
+        packageName == context.packageName || (updateOwner ?: installer) == context.packageName
+
+    /** Falso anche per un'app installata da altri: aggiornarla è una presa in carico e chiede una conferma. */
+    fun managed(name: String): Boolean = installed(name)?.managed() == true
 
     suspend fun install(apk: VerifiedApk, node: String, checkPolicy: () -> Unit = {}) {
         val offer = apk.offer

@@ -10,12 +10,15 @@ import com.pampa.store.wear.protocol.*
 import com.pampa.store.wear.protocol.Phase as WirePhase
 import java.io.File
 import kotlinx.coroutines.*
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.*
 import org.robolectric.Shadows.shadowOf
 
 internal const val OTHER = "dev.antigravity.classevivaexpressive.debug"
 
-internal class FakePhone(private val phone: String) : PhoneLink {
+internal class FakePhone(var phone: String) : PhoneLink {
     var online = true
     var checkNearby: () -> Unit = {}
     var loseStatus = false
@@ -38,6 +41,97 @@ internal class FakePhone(private val phone: String) : PhoneLink {
     }
 }
 
+/** Una connessione ferma. Come su Android, e a differenza della JVM, chi la chiude interrompe la lettura. */
+internal class StuckConnection(url: String) : java.net.HttpURLConnection(java.net.URL(url)) {
+    val waiting = java.util.concurrent.CountDownLatch(1)
+    private val closed = java.util.concurrent.CountDownLatch(1)
+    override fun getResponseCode(): Int {
+        waiting.countDown()
+        closed.await()
+        throw java.net.SocketException("Socket closed")
+    }
+    override fun disconnect() = closed.countDown()
+    override fun connect() = Unit
+    override fun usingProxy() = false
+}
+
+/** Un Wi-Fi che si accende, manca o cade a comando. Le pagine arrivano da un server locale. */
+internal class FakeWifi : Wifi {
+    var available = true
+    /** Accendersi richiede tempo. Intanto può succedere altro. */
+    var opening: suspend () -> Unit = {}
+    val uses = mutableListOf<Boolean>()
+    val urls: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+    var held = 0
+    var stuck: StuckConnection? = null
+    private var lost = CompletableDeferred<Unit>()
+    private val started = lazy { MockWebServer().also { it.start() } }
+    val server by started
+
+    fun drop() = lost.complete(Unit)
+    /** Non aspetta una risposta ancora rallentata: il suo filo finisce da solo. */
+    fun close() { if (started.isInitialized()) runCatching { server.shutdown() } }
+
+    override suspend fun <T> use(free: Boolean, work: suspend (Connect) -> T): T {
+        uses += free
+        opening()
+        if (!available) {
+            delay(20)
+            throw OwnFailure(Trouble.NO_WIFI)
+        }
+        if (held == 0) lost = CompletableDeferred()
+        held++
+        try {
+            return lost.before {
+                work { url ->
+                    urls += url
+                    stuck ?: server.url(java.net.URI(url).path).toUrl().openConnection() as java.net.HttpURLConnection
+                }
+            }
+        } finally {
+            held--
+        }
+    }
+}
+
+/** L'elenco lo decide il test. Indirizzi, redirect, misure e tempi del download sono quelli veri. */
+internal class FakeSource(private val trust: WatchTrust) : ReleaseSource {
+    val apps = mutableMapOf<String, WearInfo>()
+    val troubles = mutableMapOf<String, Trouble>()
+    val reads = mutableListOf<Set<String>>()
+    var failure: OwnFailure? = null
+    var reading: (check: () -> Unit) -> Unit = {}
+    var arriving: (name: String, release: WearRelease, target: File) -> Unit = { _, _, _ -> }
+    /** Le app il cui download resta a metà finché qualcuno non lo ferma. */
+    var half: (name: String) -> Boolean = { false }
+
+    override fun read(packages: Set<String>, connect: Connect, check: () -> Unit): Map<String, Listing> {
+        reads += packages
+        reading(check)
+        failure?.let { throw it }
+        return packages.associateWith { name ->
+            val repository = checkNotNull(trust.repository(name))
+            Listing(repository, troubles[name]) { apps[name].select(name, repository, it, trust) }
+        }
+    }
+
+    override fun download(name: String, listing: Listing, release: WearRelease, target: File, connect: Connect,
+        check: () -> Unit) {
+        arriving(name, release, target)
+        val home = "https://github.com/${listing.repository.repoOwner}/${listing.repository.repoName}/releases/download"
+        val url = "$home/${release.releaseTag}/${release.apkAsset}"
+        if (half(name)) {
+            connect(url)
+            target.writeBytes(ByteArray((release.sizeBytes / 2).toInt()))
+            while (true) {
+                check()
+                Thread.sleep(5)
+            }
+        }
+        downloadApk(url, target, release.sizeBytes, connect, 1_500, check)
+    }
+}
+
 /** Il polso vero, con un telefono finto e un orologio regolabile. */
 internal abstract class WatchFixture {
     protected val app = ApplicationProvider.getApplicationContext<Application>()
@@ -54,10 +148,21 @@ internal abstract class WatchFixture {
     }
 
     protected var now: Long? = null
-    private var whileWriting: (() -> Unit)? = null
+    /** Dall'accensione. Un riavvio lo riporta verso zero. */
+    protected var uptime: Long? = null
+    protected val wifi = FakeWifi()
+    protected val published by lazy { FakeSource(trust).also { it.arriving = ::arrived } }
+    private fun arrived(name: String, release: WearRelease, target: File) {
+        val copy = File(app.noBackupFilesDir, "verified-${target.name.removeSuffix("-part.apk")}.apk")
+        shadowOf(app.packageManager).setPackageArchiveInfo(copy.path, watchPackageInfo(name, release.versionCode, signature))
+    }
+    protected var whileWriting: (() -> Unit)? = null
     protected fun store(): WatchStore {
         lateinit var store: WatchStore
-        store = WatchStore(app, scope, link, trust) {
+        // Ogni processo ha la sua coda: chiuderlo non tocca quello dopo.
+        val process = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job))
+        store = WatchStore(app, process, link, trust, published, wifi,
+            { uptime ?: android.os.SystemClock.elapsedRealtime() }) {
             if (whileWriting != null && store.installer.sessions.values.any { it.phase == Phase.WRITING })
                 whileWriting.also { whileWriting = null }?.invoke()
             now ?: System.currentTimeMillis()
@@ -97,15 +202,31 @@ internal abstract class WatchFixture {
             }
         } finally {
             scope.cancel()
+            wifi.close()
         }
     }
 
     protected val signature = Signature(byteArrayOf(8))
     protected val trust = WatchTrust.testing(setOf(".debug"),
-        listOf(entry.packageName, OTHER).associateWith { setOf(signature.sha256()) })
+        listOf(entry.packageName, OTHER, app.packageName).associateWith { setOf(signature.sha256()) })
     protected val source by lazy {
         File(app.cacheDir, "telefono.apk").apply {
             writeWatchApk()
+        }
+    }
+
+    protected fun File.heavier(bytes: Int) {
+        val light = File(app.cacheDir, "leggero.apk").also { copyTo(it, overwrite = true) }
+        java.util.zip.ZipFile(light).use { archive ->
+            java.util.zip.ZipOutputStream(outputStream()).use { zip ->
+                zip.setLevel(0)
+                for (old in archive.entries()) {
+                    zip.putNextEntry(java.util.zip.ZipEntry(old.name))
+                    archive.getInputStream(old).use { it.copyTo(zip) }
+                }
+                zip.putNextEntry(java.util.zip.ZipEntry("assets/peso"))
+                zip.write(ByteArray(bytes))
+            }
         }
     }
 
@@ -138,4 +259,64 @@ internal abstract class WatchFixture {
         installer.onResult(session.sessionId, Intent().putExtra(PackageInstaller.EXTRA_STATUS, status).apply {
             if (confirm) putExtra(Intent.EXTRA_INTENT, Intent(CONFIRM_ACTION))
         })
+
+    /** Il processo muore: niente di ciò che stava facendo continua e nessuno mette in ordine. */
+    protected suspend fun WatchStore.kill() = scope.coroutineContext.job.cancelAndJoin()
+    protected suspend fun WatchStore.reborn(): WatchStore {
+        kill()
+        return store().also { it.start() }
+    }
+    protected fun later(milliseconds: Long) {
+        uptime = checkNotNull(uptime) + milliseconds
+    }
+
+    protected fun charging(value: Boolean = true) =
+        shadowOf(checkNotNull(app.getSystemService(BatteryManager::class.java))).setIsCharging(value)
+
+    protected fun release(version: Long = 2) = WearRelease("$version.0", version, 33, 36, emptyList(), "v$version",
+        "app-$version.apk", source.length(), source.digest(), "Novità $version")
+
+    /** Pubblica [release] e la serve. [change] la altera per fingere una fonte sbagliata. */
+    protected fun publish(name: String, version: Long = 2, change: WearRelease.() -> WearRelease = { this }) {
+        published.apps[name] = WearInfo(name, listOf(signature.sha256()), stable = release(version).change())
+    }
+
+    protected fun serve(answer: (RecordedRequest) -> MockResponse = { apk() }) {
+        wifi.server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = answer(request)
+        }
+    }
+    protected fun apk() = MockResponse().setBody(okio.Buffer().write(source.readBytes()))
+
+    /** Esegue [work] nel processo del polso e torna quando un download è a metà. */
+    protected suspend fun WatchStore.halfway(only: (String) -> Boolean = { true }, work: suspend WatchStore.() -> Unit): Job {
+        published.half = only
+        val job = scope.launch { work() }
+        until { state.value.transfer?.offer?.let { only(it.packageName) && it.partial().length() > 0 } == true }
+        // Vale solo per questo: il prossimo arriva intero.
+        published.half = { false }
+        return job
+    }
+
+    protected fun install(name: String, version: Long = 1, managed: Boolean = true) {
+        val packages = shadowOf(app.packageManager)
+        packages.installPackage(watchPackageInfo(name, version, signature))
+        if (managed) packages.setInstallSourceInfo(name, app.packageName, null, null, app.packageName, null,
+            PackageInstaller.PACKAGE_SOURCE_STORE)
+    }
+
+    /** Android applica la sessione e lo dice. */
+    protected fun WatchStore.applied(session: InstallSession) {
+        install(session.offer.packageName, session.offer.versionCode, managed = false)
+        result(session, PackageInstaller.STATUS_SUCCESS)
+    }
+
+    protected suspend fun WatchStore.forget() {
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+    }
+    protected fun sent() = synchronized(link.messages) { link.messages.toList() }
+    protected fun jobs() = checkNotNull(app.getSystemService(android.app.job.JobScheduler::class.java)).allPendingJobs
+    protected fun partials() = app.noBackupFilesDir.listFiles().orEmpty().filter { it.extension == "apk" }.map { it.name }
+    protected suspend fun until(condition: () -> Boolean) = withTimeout(5_000) { while (!condition()) delay(5) }
 }

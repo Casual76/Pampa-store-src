@@ -34,6 +34,10 @@
     <string name="no_news">No release notes yet.</string>
     <string name="no_notes">No notes for this version.</string>
     <string name="automatic">Automatic updates</string>
+    <string name="alone">Update without the phone too</string>
+    <string name="alone_on">On</string>
+    <string name="alone_off">Off</string>
+    <string name="alone_hint">After 7 days without the phone, the watch updates installed apps by itself while charging on unmetered Wi-Fi.</string>
     <string name="enabled">On</string>
     <string name="disabled">Off</string>
     <string name="channel">Release channel</string>
@@ -46,6 +50,10 @@
     <string name="show_only">Preview only</string>
     <string name="waiting">Waiting for the phone</string>
     <string name="receiving">Receiving %1$d%%</string>
+    <string name="waiting_wifi">Waiting for Wi-Fi</string>
+    <string name="downloading">Downloading over Wi-Fi %1$d%%</string>
+    <string name="downloading_alone">Downloading over Wi-Fi</string>
+    <string name="downloads">Wi-Fi downloads</string>
     <string name="verifying">Verifying app</string>
     <string name="installing">Installing</string>
     <string name="confirm_needed">Confirmation required</string>
@@ -64,6 +72,14 @@
     <string name="policy">The app or its permissions do not meet installation requirements.</string>
     <string name="declined">Android cancelled the installation.</string>
     <string name="unavailable">The phone could not send the app. Check the catalog on your phone and try again.</string>
+    <string name="no_wifi">The phone isn’t nearby and Wi-Fi isn’t responding. Bring the phone closer or connect the watch to a network.</string>
+    <string name="wifi_lost">Wi-Fi was interrupted. Try again.</string>
+    <string name="wifi_stalled">The download stopped. Move closer to the Wi-Fi and try again.</string>
+    <string name="unreachable">The published catalog isn’t responding. Try again later.</string>
+    <string name="bad_manifest">This app’s published details aren’t valid. Try again later.</string>
+    <string name="not_published">This app isn’t published for watches on the selected channel.</string>
+    <string name="withdrawn">The version shown is no longer available. Open Pampa Store on the phone to refresh the catalog.</string>
+    <string name="stopped">The download was interrupted. Try again.</string>
     <string name="back">Back</string>
     <string name="google_terms">Google Play services for Wear OS 20.0.1 · Google LLC · Android SDK License. GPL § 7 permission excludes LibrePods.</string>
     <string name="engine_terms">Pampa Store and Fluid Engine · Alessio Pampaloni · GPL-3.0 with additional permission under section 7</string>

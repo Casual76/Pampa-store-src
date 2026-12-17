@@ -1,7 +1,9 @@
 package com.pampa.store.watch
 
 import com.pampa.store.data.watchFixture
+import com.pampa.store.wear.protocol.DeliveryFailure
 import com.pampa.store.wear.protocol.Reason
+import com.pampa.store.wear.protocol.apkUrl
 import java.net.HttpURLConnection
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking

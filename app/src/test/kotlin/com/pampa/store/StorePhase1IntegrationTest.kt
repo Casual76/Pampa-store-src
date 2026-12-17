@@ -485,7 +485,7 @@ class StorePhase1IntegrationTest {
         )
         // Indice con storeReleases + appA
         val index = StoreIndexManifest(
-            apps = listOf(com.pampa.store.data.StoreIndexEntry(id = appA.id, repoOwner = "Casual76", repoName = "Alpha")),
+            apps = listOf(com.pampa.store.wear.protocol.StoreIndexEntry(id = appA.id, repoOwner = "Casual76", repoName = "Alpha")),
             storeReleases = StoreReleaseChannels(stable = storeVer),
         )
         var appFetchCount = 0

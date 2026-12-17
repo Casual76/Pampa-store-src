@@ -1,10 +1,10 @@
 package com.pampa.store.watch
 
 import com.pampa.store.data.STORE_APP_ID
-import com.pampa.store.data.problem
 import com.pampa.store.wear.protocol.Phase
 import com.pampa.store.wear.protocol.Reason
 import com.pampa.store.wear.protocol.WearIds
+import com.pampa.store.wear.protocol.problem
 
 internal fun WatchOp.valid() = WearIds.isValid(watchId) && WearIds.isValid(operationId) &&
     appId.isNotBlank() && release.problem() == null

@@ -52,6 +52,10 @@ adb push fluidify-wear.apk "$dir/fluidify-wear.apk"
 adb push watch-catalog.json "$dir/watch-catalog.json"
 ```
 
+Sull'orologio lo Store di prova fa lo stesso quando scarica senza telefono. Legge `watch-catalog.json` e gli APK dalla
+**propria** cartella `/sdcard/Android/data/com.pampa.store.debug/files`, con lo stesso formato. Senza quel file dice che il
+catalogo non risponde. Non c'è una copia inclusa nell'APK.
+
 La release QA del telefono (`-Ppampa.qaReleaseAsDebugId=true`) legge solo la copia esterna per
 la prima installazione dello Store. Richiede Android 12 o successivo sul telefono, come in debug
 e in produzione. Per ripristinare il manifest incluso in debug basta togliere la copia esterna. Il file locale non autorizza

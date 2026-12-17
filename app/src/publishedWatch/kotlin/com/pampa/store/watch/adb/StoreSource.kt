@@ -3,12 +3,12 @@ package com.pampa.store.watch.adb
 import android.content.Context
 import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
-import com.pampa.store.data.WearRelease
 import com.pampa.store.data.watchRelease
-import com.pampa.store.watch.DeliveryFailure
 import com.pampa.store.watch.downloadWatchApk
+import com.pampa.store.wear.protocol.DeliveryFailure
 import com.pampa.store.wear.protocol.Reason
 import com.pampa.store.wear.protocol.WatchTrust
+import com.pampa.store.wear.protocol.WearRelease
 import java.io.File
 
 internal const val AdbStorePackage = WatchTrust.STORE_PACKAGE

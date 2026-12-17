@@ -1,5 +1,7 @@
 package com.pampa.store.data
 
+import com.pampa.store.wear.protocol.RepositoryRef
+import com.pampa.store.wear.protocol.StoreIndexEntry
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals

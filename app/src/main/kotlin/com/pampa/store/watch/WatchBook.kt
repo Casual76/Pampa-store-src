@@ -1,7 +1,6 @@
 package com.pampa.store.watch
 
 import com.pampa.store.data.Channel
-import com.pampa.store.data.WearRelease
 import com.pampa.store.wear.protocol.*
 import java.io.File
 import java.nio.file.Files

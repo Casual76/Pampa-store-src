@@ -5,7 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.pampa.store.data.*
 import com.pampa.store.platform.sha256Hex
 import com.pampa.store.watch.adb.StoreArchive
+import com.pampa.store.wear.protocol.DeliveryFailure
 import com.pampa.store.wear.protocol.Reason
+import com.pampa.store.wear.protocol.WatchReleaseResult
 import java.io.File
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*

@@ -5,8 +5,8 @@ import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
 import com.pampa.store.data.LocalWatchCatalog
 import com.pampa.store.data.WATCH_VM_SIGNER
-import com.pampa.store.data.WearRelease
 import com.pampa.store.wear.protocol.WatchTrust
+import com.pampa.store.wear.protocol.WearRelease
 import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
