@@ -1,16 +1,21 @@
 ﻿#requires -Version 5.1
 # O8, consegna telefono -> orologio. Si carica con:  . .\o8.ps1 -Telefono <seriale> -Orologio <ip:porta>
 # Non disinstalla e non modifica niente fuori dai quattro pacchetti di prova. Non spegne il debug senza fili.
+# Legge e tocca lo schermo solo quando davanti c'è una nostra app: il controllo si fa sul dispositivo, prima di leggere.
+# Notifiche, Bluetooth, rete e log si filtrano sul dispositivo: del resto qui non arriva niente. Non cattura immagini.
 param(
     [Parameter(Mandatory = $true)][string]$Telefono,
     [Parameter(Mandatory = $true)][string]$Orologio,
-    [string]$Cartella = $PSScriptRoot,
-    [string]$Verbale = (Join-Path $Cartella 'verbale'),
+    [string]$Cartella,
+    [string]$Verbale,
     [string]$Sdk = 'C:\Users\casua\AppData\Local\Android\Sdk',
     [string]$Java = 'java'
 )
 
 $ErrorActionPreference = 'Stop'
+# In Windows PowerShell 5.1 $PSScriptRoot è vuoto nei valori predefiniti dei parametri.
+if (!$Cartella) { $Cartella = $PSScriptRoot }
+if (!$Verbale) { $Verbale = Join-Path $Cartella 'verbale' }
 $script:o8 = @{ telefono = $Telefono; orologio = $Orologio }
 $script:o8Dir = $Cartella
 $script:o8Verbale = $Verbale
@@ -26,6 +31,9 @@ $script:o8File = "/sdcard/Android/data/$o8Store/files"
 $script:o8Apk = [ordered]@{ 'store-telefono.apk' = @($o8Store, 35) }
 foreach ($n in 2, 3) { $o8Apk["store-$n.apk"] = @($o8Store, $n) }
 foreach ($app in 'a', 'b') { foreach ($n in 1..5) { $o8Apk["$app-$n.apk"] = @($o8Nomi[$app], $n) } }
+$script:o8Titoli = @{ a = 'FluidWeather'; b = 'ClasseViva Expressive'; store = 'Pampa Store' }
+$script:o8Ammessi = @{}
+$script:o8Visti = @{ telefono = [ordered]@{}; orologio = [ordered]@{} }
 [void][IO.Directory]::CreateDirectory($o8Verbale)
 
 function Invoke-O8([string]$Programma, [string[]]$Argomenti, [switch]$Tollera) {
@@ -120,28 +128,50 @@ function Save-O8Foto([string]$Nome) {
         if ($polso -ne ($dove -eq 'orologio')) { throw "$dove non è il dispositivo atteso" }
         $righe = @(foreach ($voce in 'global bluetooth_on', 'global adb_enabled', 'global adb_wifi_enabled', 'global stay_on_while_plugged_in',
             'system screen_off_timeout', 'global zen_mode') { "$voce = $(Invoke-Shell8 $dove "settings get $voce")" })
-        $pacchetti = (Invoke-Shell8 $dove 'pm list packages') -split '\r?\n' | ForEach-Object { $_ -replace '^package:', '' } |
-            Where-Object { $_ -match 'pampa|fluid|antigravity|kazzen' } | Sort-Object
+        $pacchetti = (Invoke-Shell8 $dove "pm list packages --user 0 | grep -E 'pampa|fluid|antigravity|kazzen'" -Tollera) -split '\r?\n' |
+            ForEach-Object { ($_ -replace '^package:', '').Trim() } | Where-Object { $_ } | Sort-Object
         foreach ($pacchetto in $pacchetti) {
-            $info = Invoke-Shell8 $dove "dumpsys package $pacchetto"
+            $info = Invoke-Shell8 $dove "dumpsys package $pacchetto | grep -E 'versionCode=|InstallTime=|lastUpdateTime=|PackageName='"
             $campi = foreach ($campo in 'versionCode', 'firstInstallTime', 'lastUpdateTime', 'installerPackageName', 'updateOwnerPackageName') {
-                "$campo=$([regex]::Match($info, "(?m)\b$campo=([^\r\n]*?)(?: minSdk.*)?$").Groups[1].Value.Trim())"
+                "$campo=$([regex]::Match($info, "(?m)\b$campo=([^\r\n]*?)(?: minSdk.*)?\r?$").Groups[1].Value.Trim())"
             }
             $righe += "$pacchetto $($campi -join ' ')"
         }
         [IO.File]::WriteAllLines((Join-Path $o8Verbale "$Nome-$dove.txt"), [string[]]$righe)
-        [IO.File]::WriteAllText((Join-Path $o8Verbale "$Nome-$dove-bluetooth.txt"), (Invoke-Shell8 $dove 'dumpsys bluetooth_manager' -Tollera))
-        [IO.File]::WriteAllText((Join-Path $o8Verbale "$Nome-$dove-notifiche.txt"), (Invoke-Shell8 $dove 'dumpsys notification' -Tollera))
-        Write-O8 "Foto $Nome, $dove ($($pacchetti.Count) pacchetti)"
+        [IO.File]::WriteAllText((Join-Path $o8Verbale "$Nome-$dove-altro.txt"), "$(Get-O8Bluetooth $dove)`r`n$(Get-O8Notifiche $dove)`r`n")
+        Write-O8 "Foto $Nome, $dove ($(@($pacchetti).Count) pacchetti)"
     }
 }
 
-# Che cosa è cambiato fra due foto. Con -VereSole ignora i pacchetti di prova.
+# Acceso, quanti associati, quali attivi. Sul dispositivo degli indirizzi resta solo la fine: nessun nome, nessun indirizzo intero.
+function Get-O8Bluetooth([string]$Dove) {
+    $indirizzo = '([0-9A-FXx]{2}:){5}[0-9A-Fa-f]{2}'
+    $comando = ("echo acceso=`$(settings get global bluetooth_on);" +
+        " echo associati=`$(dumpsys bluetooth_manager | sed -n '/Bonded devices:/,/^ *`$/p' | grep -cE '$indirizzo');" +
+        " echo collegamenti=`$(dumpsys bluetooth_manager | grep -cE 'curState=Connected|STATE_CONNECTED');" +
+        " dumpsys bluetooth_manager | grep -oE '[A-Za-z0-9]*Active[A-Za-z]*Device[:=] *$indirizzo' | sed -E 's/(([0-9A-FXx]{2}:){4})/..:/' | sort -u")
+    Invoke-Shell8 $Dove $comando -Tollera
+}
+
+# Solo le notifiche dei pacchetti di prova. Sull'orologio anche quelle inoltrate dal telefono, che portano il nostro nome nella riga.
+function Get-O8Notifiche([string]$Dove) {
+    $nomi = (@($o8Nomi.Values) | Sort-Object | ForEach-Object { [regex]::Escape($_) }) -join '|'
+    $filtro = if ($Dove -eq 'telefono') { " pkg=($nomi) " } else { "($nomi)" }
+    Invoke-Shell8 $Dove "dumpsys notification | grep -F 'NotificationRecord(' | grep -E '$filtro' | cut -c1-260" -Tollera
+}
+
+# La rete di serie e il suo tipo, senza nomi di reti né indirizzi.
+function Get-O8Rete([string]$Dove) {
+    Invoke-Shell8 $Dove ("n=`$(dumpsys connectivity | grep -m1 'Active default network' | grep -oE '[0-9]+' | head -n1);" +
+        " echo rete=`$n; dumpsys connectivity | grep -F `"network{`$n}`" | grep -m1 -oE 'Transports: [A-Z_|]+'") -Tollera
+}
+
+# Che cosa è cambiato fra due foto. Con -VereSole guarda solo le app, e salta quelle di prova.
 function Compare-O8Foto([string]$Prima, [string]$Dopo, [switch]$VereSole) {
     $uguali = $true
     foreach ($dove in 'telefono', 'orologio') {
         $due = foreach ($nome in $Prima, $Dopo) { , @([IO.File]::ReadAllLines((Join-Path $o8Verbale "$nome-$dove.txt")) |
-            Where-Object { !$VereSole -or ($_ -split ' ')[0] -cnotin $o8Nomi.Values }) }
+            Where-Object { !$VereSole -or ($_ -notmatch '^(global|system) ' -and ($_ -split ' ')[0] -cnotin $o8Nomi.Values) }) }
         foreach ($riga in @(Compare-Object $due[0] $due[1])) {
             $uguali = $false
             Write-O8 "$dove $($riga.SideIndicator) $($riga.InputObject)"
@@ -152,48 +182,89 @@ function Compare-O8Foto([string]$Prima, [string]$Dopo, [switch]$VereSole) {
 }
 
 function Get-O8Codice([string]$Dove, [string]$Pacchetto) {
-    $riga = [regex]::Match((Invoke-Shell8 $Dove "pm list packages --show-versioncode $Pacchetto" -Tollera),
+    $riga = [regex]::Match((Invoke-Shell8 $Dove "pm list packages --user 0 --show-versioncode $Pacchetto"),
         "(?m)^package:$([regex]::Escape($Pacchetto)) versionCode:(\d+)")
     if ($riga.Success) { [int]$riga.Groups[1].Value } else { 0 }
 }
 
-function Read-O8Registro([string]$Dove) {
+function Get-O8Testo([string]$Dove) {
     $nome = if ($Dove -eq 'telefono') { 'watch-queue-v1.json' } else { 'watch-store.json' }
-    $testo = Invoke-Shell8 $Dove "run-as $o8Store cat no_backup/$nome" -Tollera
+    Invoke-Shell8 $Dove "run-as $o8Store cat no_backup/$nome" -Tollera
+}
+
+function Read-O8Registro([string]$Dove) {
+    $testo = Get-O8Testo $Dove
     if ($testo -notmatch '^\s*\{') { return $null }
     $testo | ConvertFrom-Json
+}
+
+# Nei registri dei due Store di prova ci devono essere solo i pacchetti di prova.
+function Test-O8SoloProva {
+    $bene = $true
+    foreach ($dove in 'telefono', 'orologio') {
+        $nomi = @([regex]::Matches((Get-O8Testo $dove), '"(?:pkg|packageName)"\s*:\s*"([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $altri = @($nomi | Where-Object { $_ -cnotin $o8Nomi.Values })
+        Write-O8 "Registro, $($dove): $($nomi.Count) pacchetti di prova$(if ($altri) { ", ESTRANEI: $($altri -join ', ')" })"
+        if ($altri) { $bene = $false }
+    }
+    $bene
 }
 
 # --- Installazione e catalogo --------------------------------------------------------------------
 
 function Install-O8 {
+    if (!(Test-Path -LiteralPath (Join-Path $o8Verbale 'prima-telefono.txt'))) { throw 'Prima serve Save-O8Foto prima' }
     foreach ($app in 'a', 'b', 'store') { if (Get-O8Codice 'orologio' $o8Nomi[$app]) { throw "Già sull'orologio: $($o8Nomi[$app]). Non disinstallare, chiedere." } }
     if (Get-O8Codice 'telefono' $o8Store) { throw 'Store di prova già sul telefono. Non disinstallare, chiedere.' }
     [void](Test-O8Apk)
-    Write-O8 (Invoke-Adb8 'telefono' @('install', (Join-Path $o8Dir 'store-telefono.apk')))
-    Write-O8 (Invoke-Adb8 'orologio' @('install', (Join-Path $o8Dir 'store-2.apk')))
-    foreach ($dove in 'telefono', 'orologio') { [void](Invoke-Shell8 $dove "pm grant $o8Store android.permission.POST_NOTIFICATIONS") }
-    [void](Invoke-Shell8 'orologio' "appops set $o8Store REQUEST_INSTALL_PACKAGES allow")
+    # Lo schermo del telefono resta acceso finché è al cavo. Remove-O8 rimette il valore di prima.
+    [void](Invoke-Shell8 'telefono' 'svc power stayon true')
+    Write-O8 (Invoke-Adb8 'telefono' @('install', '--user', '0', (Join-Path $o8Dir 'store-telefono.apk')))
+    Write-O8 (Invoke-Adb8 'orologio' @('install', '--user', '0', (Join-Path $o8Dir 'store-2.apk')))
+    foreach ($dove in 'telefono', 'orologio') { [void](Invoke-Shell8 $dove "pm grant --user 0 $o8Store android.permission.POST_NOTIFICATIONS") }
+    [void](Invoke-Shell8 'orologio' "appops set --user 0 $o8Store REQUEST_INSTALL_PACKAGES allow")
     Open-O8 'orologio'
     Open-O8 'telefono'
 }
 
 # Sempre il componente esatto: sull'S25 c'è anche lo Store vero, con lo stesso nome e lo stesso tipo di link.
-function Open-O8([string]$Dove, [string]$App) {
-    if ($Dove -eq 'orologio') { $comando = "am start -n $o8Store/com.pampa.store.wear.MainActivity" }
-    elseif ($App) { $comando = "am start -a android.intent.action.VIEW -d pampastore://watch/$($o8Nomi[$App]) -n $o8Store/com.pampa.store.MainActivity" }
-    else { $comando = "am start -n $o8Store/com.pampa.store.MainActivity" }
-    [void](Invoke-Shell8 $Dove $comando)
+# Con un'app apre la sua scheda nella pagina Orologio del telefono.
+function Open-O8([ValidateSet('telefono', 'orologio')][string]$Dove, [ValidateSet('', 'a', 'b', 'store')][string]$App) {
+    if ($Dove -eq 'orologio') { $cosa = "-n $o8Store/com.pampa.store.wear.MainActivity" }
+    elseif ($App) { $cosa = "-a android.intent.action.VIEW -d pampastore://watch/$($o8Nomi[$App]) -n $o8Store/com.pampa.store.MainActivity" }
+    else { $cosa = "-n $o8Store/com.pampa.store.MainActivity" }
+    Start-O8 $Dove $cosa
 }
 
-# Le versioni offerte. Esempio: Set-O8Catalogo -A 2 -B 1. Con -Polso le riceve anche l'orologio, per il gesto senza telefono.
-function Set-O8Catalogo([int]$A, [int]$B, [int]$Store, [switch]$Polso) {
+# Apre sull'orologio la prova A o B, che mostra versione e «Aperture: N».
+function Open-O8Prova([ValidateSet('a', 'b')][string]$App) { Start-O8 'orologio' "-n $($o8Nomi[$App])/com.pampa.store.wearprobe.ProbeActivity" }
+
+function Start-O8([string]$Dove, [string]$Cosa) {
+    $o8Visti[$Dove].Clear()
+    if ($Dove -eq 'orologio') { [void](Invoke-Shell8 $Dove 'input keyevent KEYCODE_WAKEUP') }
+    [void](Invoke-Shell8 $Dove "am start --user 0 $Cosa")
+    $fine = (Get-Date).AddSeconds(15)
+    while ($true) {
+        Start-Sleep -Milliseconds 700
+        try { [void](Invoke-O8Davanti $Dove ':'); return } catch { if ((Get-Date) -gt $fine) { throw } }
+    }
+}
+
+# Manda in sottofondo lo Store del telefono e ne chiude il processo, come fa Android quando gli serve memoria.
+function Hide-O8 {
+    [void](Invoke-O8Davanti 'telefono' 'input keyevent KEYCODE_HOME')
+    Start-Sleep -Seconds 2
+    $vivo = Invoke-Shell8 'telefono' "am kill --user 0 $o8Store; sleep 1; pidof $o8Store" -Tollera
+    Write-O8 "Store del telefono $(if ($vivo.Trim()) { 'ANCORA VIVO in sottofondo' } else { 'chiuso' })"
+}
+
+# Come «Termina»: serve a ripartire da un'apertura vera.
+function Stop-O8 { [void](Invoke-Shell8 'telefono' "am force-stop --user 0 $o8Store"); Write-O8 'Store del telefono terminato' }
+
+# Il catalogo di prova con i file indicati. Non usa dispositivi.
+function New-O8Catalogo([string[]]$File) {
     if (!$o8Dati) { [void](Test-O8Apk) }
-    $file = @()
-    if ($A) { $file += "a-$A.apk" }
-    if ($B) { $file += "b-$B.apk" }
-    if ($Store) { $file += "store-$Store.apk" }
-    $voci = @(foreach ($nome in $file) {
+    $voci = @(foreach ($nome in $File) {
         $dati = $o8Dati[$nome]
         @{ packageName = $o8Apk[$nome][0]; signers = @($o8Firma); stable = @{
             version = $dati.versione; versionCode = $dati.codice; minSdk = $dati.minimo; targetSdk = $dati.obiettivo; abis = @($dati.abi)
@@ -202,9 +273,23 @@ function Set-O8Catalogo([int]$A, [int]$B, [int]$Store, [switch]$Polso) {
     })
     $manifest = Join-Path $o8Verbale 'watch-catalog.json'
     [IO.File]::WriteAllText($manifest, (ConvertTo-Json -InputObject $voci -Depth 6))
+    $manifest
+}
+
+# Le versioni offerte. Esempio: Set-O8Catalogo -A 2 -B 1. Con -Polso le riceve anche l'orologio, per il gesto senza telefono.
+function Set-O8Catalogo([int]$A, [int]$B, [int]$Store, [switch]$Polso) {
+    $file = @()
+    if ($A) { $file += "a-$A.apk" }
+    if ($B) { $file += "b-$B.apk" }
+    if ($Store) { $file += "store-$Store.apk" }
+    $manifest = New-O8Catalogo $file
     foreach ($dove in @('telefono') + @(if ($Polso) { 'orologio' })) {
         # La cartella deve averla creata l'app: se la crea adb, l'app non la legge.
-        if ((Invoke-Shell8 $dove "ls -d $o8File" -Tollera) -notmatch 'files') { throw "Aprire prima lo Store di prova ($dove)" }
+        $fine = (Get-Date).AddSeconds(15)
+        while ((Invoke-Shell8 $dove "ls -d $o8File" -Tollera) -notmatch 'files') {
+            if ((Get-Date) -gt $fine) { throw "Aprire prima lo Store di prova ($dove)" }
+            Start-Sleep -Milliseconds 500
+        }
         foreach ($nome in $file) {
             $presente = Invoke-Shell8 $dove "sha256sum $o8File/$nome" -Tollera
             if (!$presente.StartsWith($o8Dati[$nome].sha)) { [void](Invoke-Adb8 $dove @('push', (Join-Path $o8Dir $nome), "$o8File/$nome")) }
@@ -228,27 +313,31 @@ function Get-O8Riga([string]$Pacchetto) {
         $testo += " | polso $(if ($polso.transfer.own) { 'da solo' } else { 'dal telefono' }) $($polso.transfer.status.phase) $([int](20 * $polso.transfer.status.progress) * 5)%"
     }
     if ($polso.request -and $polso.request.packageName -ceq $Pacchetto) { $testo += " | richiesta $(if ($polso.request.own) { 'da solo' } else { 'al telefono' })" }
-    $lavori = Invoke-Shell8 'orologio' "dumpsys jobscheduler $o8Store" -Tollera
-    foreach ($blocco in [regex]::Matches($lavori, '(?ms)^  JOB #\S+/2: .*?(?=^  JOB #|^\S|\z)')) {
-        $testo += " | lavoro 2 manca=$([regex]::Match($blocco.Value, '(?m)Unsatisfied constraints:([^\r\n]*)').Groups[1].Value.Trim())"
+    $lavori = Invoke-Shell8 'orologio' "dumpsys jobscheduler $o8Store | grep -E '^ *JOB #.*$([regex]::Escape($o8Store))/|Unsatisfied constraints:'" -Tollera
+    foreach ($lavoro in [regex]::Matches($lavori, '(?m)^ *JOB #\S+/2: [^\r\n]*\r?\n\s*Unsatisfied constraints:([^\r\n]*)')) {
+        $testo += " | lavoro 2 manca=$($lavoro.Groups[1].Value.Trim())"
     }
     $testo
 }
 
 # Scrive nel verbale ogni cambiamento di un'app, col tempo, finché arriva alla versione attesa.
-function Trace-O8([ValidateSet('a', 'b', 'store')][string]$App, [int]$Fino, [int]$Secondi = 300) {
+# Con -Percento si ferma prima, quando l'invio dal telefono ha raggiunto quella quota.
+function Trace-O8([ValidateSet('a', 'b', 'store')][string]$App, [int]$Fino, [int]$Secondi = 300, [int]$Percento = 0) {
     $cronometro = [Diagnostics.Stopwatch]::StartNew()
     $prima = ''
     while ($cronometro.Elapsed.TotalSeconds -lt $Secondi) {
-        $riga = Get-O8Riga $o8Nomi[$App]
+        # Un collegamento adb che cade per un momento non chiude la traccia.
+        try { $riga = Get-O8Riga $o8Nomi[$App] } catch { $riga = 'adb non risponde' }
         if ($riga -cne $prima) { Write-O8 ("$App +{0:n1}s  {1}" -f $cronometro.Elapsed.TotalSeconds, $riga); $prima = $riga }
         if ($riga -match "^installata=$Fino(?!\d)") { return $true }
-        Start-Sleep -Milliseconds 500
+        if ($Percento -and $riga -match 'telefono [^|]* SENDING [^|]*?(\d+)% ' -and [int]$Matches[1] -ge $Percento) { return $true }
+        Start-Sleep -Milliseconds 300
     }
     Write-O8 "$App TEMPO SCADUTO: attesa la versione $Fino in $Secondi s"
     $false
 }
 
+# Il Bluetooth del telefono. Senza l'orologio vicino il telefono può bloccarsi: lo si dice, non si prova a sbloccarlo.
 function Set-O8Bluetooth([bool]$Acceso) {
     [void](Invoke-Shell8 'telefono' "svc bluetooth $(if ($Acceso) { 'enable' } else { 'disable' })")
     $fine = (Get-Date).AddSeconds(15)
@@ -258,36 +347,114 @@ function Set-O8Bluetooth([bool]$Acceso) {
     } while ($letto -ne $Acceso -and (Get-Date) -lt $fine)
     if ($letto -ne $Acceso) { throw 'Il Bluetooth del telefono non ha cambiato stato' }
     Write-O8 "Bluetooth del telefono $(if ($Acceso) { 'acceso' } else { 'spento' })"
+    if (Test-O8Bloccato) { Write-O8 'TELEFONO BLOCCATO: fermarsi e chiedere ad Alessio di sbloccarlo.' }
+}
+
+function Test-O8Bloccato([string]$Dove = 'telefono') {
+    (Invoke-Shell8 $Dove "dumpsys activity activities | grep -c 'KeyguardShowing=true'" -Tollera).Trim() -notin '', '0'
 }
 
 # --- Schermo ---------------------------------------------------------------------------------------
 
-function Get-O8Schermo([string]$Dove) {
-    [void](Invoke-Shell8 $Dove 'uiautomator dump /sdcard/o8-ui.xml')
-    $xml = [xml](Invoke-Shell8 $Dove 'cat /sdcard/o8-ui.xml; rm /sdcard/o8-ui.xml')
-    foreach ($nodo in $xml.SelectNodes('//node')) {
-        $testo = @($nodo.GetAttribute('text'), $nodo.GetAttribute('content-desc') | Where-Object { $_ }) -join ' / '
-        if ($testo -and $nodo.GetAttribute('bounds') -match '\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]') {
-            [pscustomobject]@{ App = $nodo.GetAttribute('package'); Testo = $testo
+# Le app che si possono leggere e toccare: le nostre e, sull'orologio, il programma di installazione di Android.
+function Get-O8Ammessi([string]$Dove) {
+    if (!$o8Ammessi[$Dove]) {
+        $nomi = @($o8Nomi.Values)
+        if ($Dove -eq 'orologio') {
+            $sistema = (Invoke-Shell8 $Dove "pm list packages -s --user 0 | grep -E '[.]packageinstaller`$'" -Tollera) -split '\r?\n' |
+                ForEach-Object { ($_ -replace '^package:', '').Trim() } | Where-Object { $_ }
+            if (!$sistema) { Write-O8 'Programma di installazione non trovato: la conferma di Android la tocca Alessio.' }
+            $nomi += @($sistema)
+        }
+        $o8Ammessi[$Dove] = $nomi
+    }
+    $o8Ammessi[$Dove]
+}
+
+# Il controllo e l'azione in un comando solo, sul dispositivo: l'azione parte se schermo acceso, niente blocco, e sia l'attività
+# in primo piano sia la finestra col fuoco sono nostre. Con la tendina o il blocco l'app resta in primo piano ma il fuoco è di sistema.
+$script:o8Controllo = @'
+ok=" @NOMI@ ";
+sveglio() { dumpsys power | grep -q 'mWakefulness=Awake'; };
+sveglio || { @SVEGLIA@; };
+sveglio || { echo O8:SPENTO; exit 0; };
+a=$(dumpsys activity activities | grep -E 'topResumedActivity=|KeyguardShowing=');
+case "$a" in *KeyguardShowing=true*) echo O8:BLOCCATO; exit 0;; esac;
+p=$(echo "$a" | grep -m1 'topResumedActivity=' | sed -nE 's/.* u0 ([^ /}]+)[/].*/\1/p');
+case "$ok" in *" $p "*) ;; *) echo O8:ALTRO; exit 0;; esac;
+n=0;
+for f in $(dumpsys window | grep -oE 'mCurrentFocus=Window[{][0-9a-f]+' | sed 's/.*{//' | sort -u); do
+n=1;
+p=$(dumpsys window windows | grep -A8 "Window #[0-9]* Window{$f " | grep -m1 -oE ' package=[^ ]+');
+case "$ok" in *" ${p# package=} "*) ;; *) echo O8:ALTRO; exit 0;; esac;
+done;
+[ $n = 1 ] || { echo O8:ALTRO; exit 0; };
+echo O8:SI;
+@AZIONE@
+'@
+
+# Esegue l'azione solo se davanti c'è una nostra app. Se c'è altro si ferma, e non dice che cosa ha visto.
+function Invoke-O8Davanti([ValidateSet('telefono', 'orologio')][string]$Dove, [string]$Azione) {
+    $sveglia = if ($Dove -eq 'orologio') { 'input keyevent KEYCODE_WAKEUP; sleep 1' } else { ':' }
+    $comando = $o8Controllo.Replace('@NOMI@', (Get-O8Ammessi $Dove) -join ' ').Replace('@SVEGLIA@', $sveglia).Replace('@AZIONE@', $Azione) -replace '\r?\n', ' '
+    $esito = [regex]::Match((Invoke-Shell8 $Dove $comando -Tollera), '(?s)^(?:O8:SI\s+)?O8:(\w+)\s*(.*)$')
+    switch ($esito.Groups[1].Value) {
+        'SI' { return $esito.Groups[2].Value }
+        'OCCUPATO' { return $null }
+        'BLOCCATO' { throw "$Dove BLOCCATO: fermarsi e chiedere ad Alessio di sbloccarlo." }
+        'SPENTO' { throw "Schermo spento ($Dove): chiedere ad Alessio di accenderlo e sbloccarlo." }
+        'ALTRO' { throw "Davanti non c'è una nostra app ($Dove): non leggo e non tocco. Riaprire con Open-O8." }
+        default { throw "Controllo dello schermo non riuscito ($Dove): non leggo e non tocco." }
+    }
+}
+
+# Testi e posizioni della nostra app. Il contenuto si guarda prima sul dispositivo: se una sola voce non è nostra il file si
+# cancella lì. Mentre lo schermo si muove uiautomator non riesce: niente risultato, dopo tre tentativi.
+function Get-O8Schermo([string]$Dove, [int]$Tentativi = 3) {
+    $nomi = (Get-O8Ammessi $Dove | ForEach-Object { [regex]::Escape($_) }) -join '|'
+    $azione = 'x=/data/local/tmp/o8-ui.xml; rm -f $x; uiautomator dump $x >/dev/null 2>&1; ' +
+        'if [ ! -s $x ]; then echo O8:OCCUPATO; ' +
+        "elif grep -oE 'package=`"[^`"]+`"' `$x | sort -u | grep -qvE '^package=`"($nomi)`"`$'; then echo O8:ALTRO; " +
+        'else cat $x; fi; rm -f $x'
+    for ($i = 0; $i -lt $Tentativi; $i++) {
+        $testo = Invoke-O8Davanti $Dove $azione
+        if ($testo) { break }
+    }
+    if (!$testo) { Write-O8 "Schermo non leggibile mentre si muove ($Dove)"; return }
+    $o8Visti[$Dove].Clear()
+    foreach ($nodo in ([xml]$testo).SelectNodes('//node')) {
+        $voci = @($nodo.GetAttribute('text'), $nodo.GetAttribute('content-desc') | Where-Object { $_ })
+        if ($voci -and $nodo.GetAttribute('bounds') -match '\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]') {
+            $punto = [pscustomobject]@{ Testo = $nodo.GetAttribute('text'); Descrizione = $nodo.GetAttribute('content-desc')
                 X = [int](([int]$Matches[1] + [int]$Matches[3]) / 2); Y = [int](([int]$Matches[2] + [int]$Matches[4]) / 2) }
+            foreach ($voce in $voci) { if (!$o8Visti[$Dove][$voce]) { $o8Visti[$Dove][$voce] = $punto } }
+            $punto
         }
     }
 }
 
-# Tocca il primo testo che corrisponde, scorrendo in basso se serve. Rifiuta di toccare lo Store vero.
-function Push-O8Tocco([string]$Dove, [string]$Testo, [int]$Scorrimenti = 8) {
+# Tocca il primo testo che comincia così, maiuscole comprese: «Installa» non prende «App installate» né «Installazioni».
+# Scorre in basso se serve. Se lo schermo si muove troppo per leggerlo usa la posizione dell'ultima lettura, se c'è.
+function Push-O8Tocco([ValidateSet('telefono', 'orologio')][string]$Dove, [string]$Testo, [int]$Scorrimenti = 8) {
     $misure = [regex]::Match((Invoke-Shell8 $Dove 'wm size'), '(\d+)x(\d+)\s*$')
     $largo = [int]$misure.Groups[1].Value; $alto = [int]$misure.Groups[2].Value
     for ($i = 0; $i -le $Scorrimenti; $i++) {
-        $nodo = Get-O8Schermo $Dove | Where-Object { $_.Testo -match $Testo -and $_.Y -gt 0 -and $_.Y -lt $alto } | Select-Object -First 1
-        if ($nodo) {
-            if ($nodo.App -ceq 'com.pampa.store') { throw 'Davanti c''è lo Store vero: non tocco.' }
-            [void](Invoke-Shell8 $Dove "input tap $($nodo.X) $($nodo.Y)")
-            Write-O8 "Tocco su $($Dove): $($nodo.Testo)"
+        $letto = @(Get-O8Schermo $Dove)
+        foreach ($voce in @($o8Visti[$Dove].Keys)) {
+            $punto = $o8Visti[$Dove][$voce]
+            if ($voce -cnotmatch "^(?:$Testo)(?!\w)" -or $punto.Y -le 0 -or $punto.Y -ge $alto) { continue }
+            # Sul telefono «Installa» e «Aggiorna» esistono anche per le app vere: si toccano solo quelli della pagina Orologio.
+            if ($Dove -eq 'telefono' -and $voce -cmatch '^(Installa|Aggiorna|Install|Update|Apri|Open)(?!\w)' -and
+                $punto.Descrizione -cnotmatch "^(Installa|Aggiorna|Install|Update), ($($o8Titoli.Values -join '|')), ." -and
+                $punto.Descrizione -cnotmatch '^(Aggiorna tutto|Update all), .+, ') { continue }
+            [void](Invoke-O8Davanti $Dove "input tap $($punto.X) $($punto.Y)")
+            Write-O8 "Tocco su $($Dove): $Testo$(if (!$letto) { ' (posizione ricordata)' })"
             return
         }
+        if (!$letto) { throw "Schermo non leggibile e «$Testo» mai visto ($Dove)" }
         $meta = [int]($largo / 2)
-        [void](Invoke-Shell8 $Dove "input swipe $meta $([int]($alto * .7)) $meta $([int]($alto * .35)) 300")
+        [void](Invoke-O8Davanti $Dove "input swipe $meta $([int]($alto * .7)) $meta $([int]($alto * .35)) 300")
+        $o8Visti[$Dove].Clear()
         Start-Sleep -Milliseconds 600
     }
     throw "Non trovo «$Testo» su $Dove"
@@ -295,20 +462,35 @@ function Push-O8Tocco([string]$Dove, [string]$Testo, [int]$Scorrimenti = 8) {
 
 # --- Fine --------------------------------------------------------------------------------------------
 
-# Registri di sistema dei soli Store di prova dall'inizio della finestra. Non svuota niente.
+# Dall'inizio della finestra: le righe dello Store di prova, i suoi arresti e i suoi blocchi. Non svuota niente.
 function Save-O8Log([string]$Nome, [datetime]$Da) {
+    $nostro = [regex]::Escape($o8Store)
+    $comando = (@'
+l() { logcat "$@" -d -v threadtime -T '@DA@'; };
+l PampaStore:V '*:S';
+for p in $(l -b crash | grep -oE 'Process: @NOSTRO@, PID: [0-9]+' | grep -oE '[0-9]+$' | sort -u); do l -b crash | grep -E "^[0-9-]+ [0-9:.]+ +$p "; done;
+l -b system | grep -E 'ANR in @NOSTRO@( |$)'
+'@).Replace('@DA@', $Da.ToString('MM-dd HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture)).Replace('@NOSTRO@', $nostro) -replace '\r?\n', ' '
     foreach ($dove in 'telefono', 'orologio') {
-        $log = Invoke-Shell8 $dove "logcat -d -v threadtime -T '$($Da.ToString('MM-dd HH:mm:ss.fff'))' PampaStore:V AndroidRuntime:E ActivityManager:W PackageInstaller:I JobScheduler:W *:S" -Tollera
+        $log = Invoke-Shell8 $dove $comando -Tollera
         [IO.File]::WriteAllText((Join-Path $o8Verbale "$Nome-$dove-log.txt"), $log)
-        $guasti = [regex]::Matches($log, "Process: $([regex]::Escape($o8Store))|ANR in $([regex]::Escape($o8Store))").Count
-        Write-O8 "Log $Nome, $($dove): $guasti arresti o blocchi dello Store di prova"
+        Write-O8 "Log $Nome, $($dove): $([regex]::Matches($log, "Process: $nostro,|ANR in $nostro").Count) arresti o blocchi dello Store di prova"
     }
 }
 
-# Toglie solo i pacchetti di prova e verifica che il resto sia come prima.
+# Rimette le impostazioni del telefono, toglie solo i pacchetti di prova e verifica che il resto sia come prima.
 function Remove-O8 {
-    foreach ($nome in $o8Nomi.Values) { if (Get-O8Codice 'orologio' $nome) { Write-O8 "orologio, $($nome): $(Invoke-Adb8 'orologio' @('uninstall', $nome))" } }
-    if (Get-O8Codice 'telefono' $o8Store) { Write-O8 "telefono, $($o8Store): $(Invoke-Adb8 'telefono' @('uninstall', $o8Store))" }
+    $prima = [IO.File]::ReadAllText((Join-Path $o8Verbale 'prima-telefono.txt'))
+    $acceso = [regex]::Match($prima, '(?m)^global stay_on_while_plugged_in = (\w+)').Groups[1].Value
+    [void](Invoke-Shell8 'telefono' $(if ($acceso -match '^\d+$') { "settings put global stay_on_while_plugged_in $acceso" } else { 'settings delete global stay_on_while_plugged_in' }))
+    if ($prima -match '(?m)^global bluetooth_on = [^0]' -and (Invoke-Shell8 'telefono' 'settings get global bluetooth_on').Trim() -eq '0') { Set-O8Bluetooth $true }
+    foreach ($dove in 'orologio', 'telefono') {
+        foreach ($nome in $o8Nomi.Values) {
+            if ($dove -eq 'telefono' -and $nome -cne $o8Store) { continue }
+            if (Get-O8Codice $dove $nome) { Write-O8 "$dove, $($nome): $(Invoke-Adb8 $dove @('uninstall', '--user', '0', $nome) -Tollera)" }
+            if ((Invoke-Shell8 $dove "dumpsys package $nome | grep -cF 'Package [$nome]'" -Tollera).Trim() -notin '', '0') { Write-O8 "$dove, $nome RESTA SUL DISPOSITIVO" }
+        }
+    }
     Save-O8Foto 'dopo'
     Compare-O8Foto 'prima' 'dopo'
 }
