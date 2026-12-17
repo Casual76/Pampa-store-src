@@ -43,6 +43,7 @@ internal fun StoreContent(
     permission: () -> Unit,
     notifications: () -> Unit,
     dismiss: (String) -> Unit,
+    alone: (Boolean) -> Unit = {},
 ) {
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var selected by rememberSaveable { mutableStateOf("") }
@@ -95,14 +96,16 @@ internal fun StoreContent(
                     item { Action(stringResource(R.string.permissions), click = permission) }
                 }
                 state.request?.let { pending ->
-                    item { Note(stringResource(R.string.app_version, appName(pending.packageName), stringResource(R.string.waiting))) }
+                    val status = if (pending.own) R.string.waiting_wifi else R.string.waiting
+                    item { Note(stringResource(R.string.app_version, appName(pending.packageName), stringResource(status))) }
                     item { CancelButton(pending.packageName) { cancel(pending.message.operationId) } }
                 }
                 state.transfer?.let { transfer ->
                     item {
                         val status = when (transfer.status.phase) {
                             WirePhase.ACCEPT -> stringResource(R.string.waiting)
-                            WirePhase.RECEIVING -> stringResource(R.string.receiving, (transfer.status.progress * 100).toInt())
+                            WirePhase.RECEIVING -> stringResource(
+                                if (transfer.own) R.string.downloading else R.string.receiving, (transfer.status.progress * 100).toInt())
                             WirePhase.VERIFYING -> stringResource(R.string.verifying)
                             else -> stringResource(R.string.installing)
                         }
@@ -128,7 +131,7 @@ internal fun StoreContent(
             when (page) {
                 Page.HOME, Page.CONFIRM -> {
                     item { Action(stringResource(R.string.catalog), primary = true) { page = Page.CATALOG } }
-                    for ((name, reason) in state.notices) notice(name, reason, dismiss)
+                    for (name in state.notices.keys) notice(name, state, dismiss)
                     if (state.installed.none { it.packageName != BuildConfig.APPLICATION_ID }) {
                         item { Note(stringResource(R.string.no_apps)) }
                     }
@@ -163,7 +166,7 @@ internal fun StoreContent(
                         }
                         item { Note(stringResource(R.string.download_size, Formatter.formatShortFileSize(context, entry.sizeBytes))) }
                     }
-                    if (selected in state.notices) notice(selected, state.notices[selected], dismiss)
+                    if (selected in state.notices) notice(selected, state, dismiss)
                     if (entry != null) when {
                         selected !in installable -> item { Note(stringResource(R.string.show_only)) }
                         installed != null && installed.versionCode >= entry.versionCode -> item { Note(stringResource(R.string.latest)) }
@@ -194,6 +197,12 @@ internal fun StoreContent(
                         Control(stringResource(R.string.automatic), stringResource(if (enabled) R.string.enabled else R.string.disabled),
                             Modifier.toggleable(enabled, role = Role.Switch, onValueChange = automatic))
                     }
+                    item {
+                        val enabled = state.alone
+                        Control(stringResource(R.string.alone), stringResource(if (enabled) R.string.alone_on else R.string.alone_off),
+                            Modifier.toggleable(enabled, role = Role.Switch, onValueChange = alone))
+                    }
+                    item { Note(stringResource(R.string.alone_hint)) }
                     if (!state.notificationsAllowed) {
                         item { Action(stringResource(R.string.notification_setting), click = notifications) }
                     }
@@ -232,9 +241,9 @@ internal fun StoreContent(
     }
 }
 
-private fun FluidWearListScope.notice(name: String, reason: Reason?, dismiss: (String) -> Unit) {
+private fun FluidWearListScope.notice(name: String, state: StoreState, dismiss: (String) -> Unit) {
     item {
-        val message = stringResource(reason?.text() ?: R.string.cancelled)
+        val message = stringResource(state.troubles[name]?.text() ?: state.notices[name]?.text() ?: R.string.cancelled)
         Note(stringResource(R.string.app_version, appName(name), message), alert = true)
     }
     item {
@@ -364,4 +373,15 @@ private fun Reason.text() = when (this) {
     Reason.USER_DECLINED -> R.string.declined
     Reason.INSTALLER -> R.string.failed
     Reason.UNAVAILABLE -> R.string.unavailable
+}
+
+private fun Trouble.text() = when (this) {
+    Trouble.NO_WIFI -> R.string.no_wifi
+    Trouble.LOST -> R.string.wifi_lost
+    Trouble.UNREACHABLE -> R.string.unreachable
+    Trouble.MANIFEST -> R.string.bad_manifest
+    Trouble.NOT_PUBLISHED -> R.string.not_published
+    Trouble.WITHDRAWN -> R.string.withdrawn
+    Trouble.STALLED -> R.string.wifi_stalled
+    Trouble.STOPPED -> R.string.stopped
 }

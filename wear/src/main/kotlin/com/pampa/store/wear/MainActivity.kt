@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
                                     dismiss = { name -> app.enqueue { app.store.dismiss(name) } },
                                     permission = ::allowInstalls,
                                     notifications = { notify.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                    alone = { enabled -> app.enqueue { app.store.autonomy.consent(enabled) } },
                                 )
                             }
                         }
