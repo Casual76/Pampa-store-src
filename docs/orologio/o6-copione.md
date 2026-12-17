@@ -68,7 +68,12 @@ Se si ferma su «identità», si scrive quale messaggio e se `Get-O6Polso` legge
 1. **La conferma sopravvive (C1, C2).** Telefono: «Installa» su A. Quando sull'orologio appare la richiesta **non si tocca**:
    `Hide-O8 orologio`, che deve dire «chiuso». `Wait-O8 60`, `Open-O8 orologio`.
    - [ ] «Serve la conferma» si vede nella prima pagina, e anche in Impostazioni e nel Catalogo.
-   - [ ] Conferma, «Continua su Android», «Installa»: A arriva. Prima della correzione qui falliva.
+   - [ ] «Serve la conferma», «Continua su Android», «Installa»: A arriva. Prima della correzione qui falliva.
+   - [ ] Appena toccato «Installa» nella finestra di Android, `Get-O8Schermo orologio`: si annota se lo Store dice ancora «Serve la
+     conferma» (N5 nel piano). Non si tocca «Annulla».
+   - [ ] Lo stesso con un rifiuto, per la app B: telefono, «Installa» su B; sull'orologio conferma e «Continua su Android». Con la
+     finestra di Android davanti `Close-O8Processo orologio`, poi «Annulla» nella finestra di Android. Telefono e orologio dicono
+     **rifiutata**, non «non riuscita», e niente riparte da solo.
 2. **Dal polso, con lo Store del telefono chiuso.** `Hide-O8 telefono`. Orologio: Catalogo, ClasseViva Expressive, «Installa»,
    conferma. `Trace-O8 b 1`. In O8 il primo tentativo era fallito.
    - [ ] Arriva al primo tentativo.
@@ -78,14 +83,16 @@ Se si ferma su «identità», si scrive quale messaggio e se `Get-O6Polso` legge
 4. **La pagina scorre e si ricontrolla (C4).** `Get-O8Schermo telefono`, si sceglie un pulsante e si trascina da lì:
    `Invoke-O8Davanti telefono 'input swipe X Y X Y-600 300'`.
    - [ ] La pagina scorre e non parte nessuna operazione.
-   - [ ] `Invoke-O8Davanti telefono 'input keyevent KEYCODE_HOME'`, `Set-O8Catalogo -A 2 -B 2 -Store 3`, poi `Open-O8 telefono`:
-     gli «Aggiorna» nuovi appaiono senza «Cerca di nuovo». Se `Open-O8` ha aperto un'altra pagina: «non provato».
-5. **«Aggiorna tutto».** `Trace-O8 a 2 600`, e appena finisce `Hide-O8 telefono`, poi `Trace-O8 b 2 300`.
+   - [ ] `Invoke-O8Davanti telefono 'input keyevent KEYCODE_HOME'`, `Wait-O8 20`, `Set-O8Catalogo -A 2 -B 2 -Store 3`, poi
+     `Open-O8 telefono`: gli «Aggiorna» nuovi appaiono senza «Cerca di nuovo». Sotto i 15 secondi la pagina non ricontrolla, è
+     voluto. Se si apre un'altra pagina: «non provato».
+5. **«Aggiorna tutto».** `Push-O8Tocco telefono 'Aggiorna tutto'`, `Trace-O8 a 2 600`, e appena finisce `Hide-O8 telefono`, poi `Trace-O8 b 2 300`.
    - [ ] Arrivano tutte e due, senza conferme, anche con lo Store chiuso a metà. Si annota l'ordine.
 
 ### 4 · Se avanza tempo (entro T+65)
 
-- [ ] **Solo se l'engine dice che Alessio è d'accordo sul Bluetooth**, altrimenti «non provato». Invio a circa il 30%, `Set-O8Bluetooth $false`, «Annulla» sull'orologio, `Set-O8Bluetooth $true`: l'app non deve tornare.
+- [ ] **Solo se l'engine dice che Alessio è d'accordo sul Bluetooth**, altrimenti «non provato». Invio a
+  circa il 30%, `Set-O8Bluetooth $false`, «Annulla» sull'orologio, `Set-O8Bluetooth $true`: l'app non deve tornare.
 - [ ] `Test-O6Strumentale debug`: passano tutte e due le prove.
 
 ### 5 · Prima installazione con errore, e debug spento alla fine (T+65, 12 minuti)

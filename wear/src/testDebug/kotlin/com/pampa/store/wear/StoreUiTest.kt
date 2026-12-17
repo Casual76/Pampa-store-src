@@ -148,28 +148,34 @@ class StoreUiTest {
         val cancelled = mutableListOf<String>()
         home(state.value, {}, {}, current = { state.value }, cancel = cancelled::add)
         val waiting = hasText("Serve la conferma")
-        for (page in listOf("Impostazioni", "Catalogo", "Novità")) {
-            tap(hasText(page))
+        val cancel = hasContentDescription("Annulla FluidWeather")
+        val paths = listOf(listOf("Impostazioni"), listOf("Impostazioni", "Licenze"), listOf("Novità"), listOf("Catalogo"),
+            listOf("Catalogo", "FluidWeather"), listOf("Catalogo", "FluidWeather", "Canale"))
+        for (path in paths) {
+            path.forEach { tap(hasText(it)) }
             compose.onNode(waiting).assertDoesNotExist()
-            compose.runOnIdle { state.value = state.value.copy(sessions = listOf(session.copy(phase = Phase.COMMITTED))) }
-            compose.onNode(hasText("Installazione", substring = true)).assertDoesNotExist()
+            val operations = path.last() == "FluidWeather"
+            if (!operations) {
+                compose.runOnIdle { state.value = state.value.copy(sessions = listOf(session.copy(phase = Phase.COMMITTED))) }
+                compose.onNode(hasText("Installazione in corso", substring = true)).assertDoesNotExist()
+            }
             compose.runOnIdle { state.value = state.value.copy(sessions = listOf(session)) }
+            compose.onNode(hasScrollAction()).performScrollToNode(waiting)
+            // Fuori dalle pagine delle operazioni «Annulla» non compare sotto il dito di chi sta facendo altro.
+            if (!operations) compose.onNode(cancel).assertDoesNotExist()
             tap(waiting)
             compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Continua su Android", substring = true))
-            tap(hasContentDescription("Annulla FluidWeather"))
+            tap(cancel)
             compose.runOnIdle { state.value = state.value.copy(sessions = emptyList()) }
             compose.waitForIdle()
         }
-        assertEquals(List(3) { offer.operationId }, cancelled)
+        assertEquals(List(paths.size) { offer.operationId }, cancelled)
     }
 
     @Test fun ilNomeDiUnAppPampaEUgualeNelCatalogoESulPolso() {
-        val published = weather.copy(name = "Fluidweather")
-        val other = CatalogEntry("altra", "dev.pampa.altra", "Altra app", "1", 1, 1)
-        home(StoreState(allowed = true, catalog = Catalog(listOf(published, other), "r")), {}, {})
+        home(StoreState(allowed = true, catalog = Catalog(listOf(weather.copy(name = "Fluidweather")), "r")), {}, {})
         tap(hasText("Catalogo"))
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("FluidWeather"))
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Altra app"))
     }
 
     @Test fun aggiornamentiAutomaticiHannoRuoloEStato() {

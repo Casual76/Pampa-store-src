@@ -57,11 +57,7 @@ class MainActivity : ComponentActivity() {
                                     cancel = { id -> app.enqueue { app.store.cancel(id) } },
                                     automatic = { enabled -> app.enqueue { app.store.automatic(enabled) } },
                                     channel = { name, channel -> app.enqueue { app.store.channel(name, channel) } },
-                                    confirm = { session ->
-                                        if (session.phase == Phase.RESUMABLE) app.enqueue { app.installer.resume(session.sessionId) }
-                                        else if (System.currentTimeMillis() < session.expires) confirm(session)
-                                        else app.enqueue { app.store.refresh() }
-                                    },
+                                    confirm = ::confirm,
                                     dismiss = { name -> app.enqueue { app.store.dismiss(name) } },
                                     permission = ::allowInstalls,
                                     notifications = { notify.launch(Manifest.permission.POST_NOTIFICATIONS) },
@@ -85,7 +81,16 @@ class MainActivity : ComponentActivity() {
         app.enqueue { app.store.refresh(announcePermission = true) }
     }
 
-    private fun confirm(session: InstallSession) {
+    /** Il dito su «Continua su Android». */
+    internal fun confirm(session: InstallSession) {
+        if (session.phase == Phase.RESUMABLE) {
+            app.enqueue { app.installer.resume(session.sessionId) }
+            return
+        }
+        if (System.currentTimeMillis() >= session.expires) {
+            app.enqueue { app.store.refresh() }
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         if (now - confirmed < 1000) return
         confirmed = now

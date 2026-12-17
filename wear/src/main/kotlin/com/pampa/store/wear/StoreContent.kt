@@ -129,7 +129,8 @@ internal fun StoreContent(
                         }
                     } else Note("$label · ${stringResource(R.string.installing)}")
                 }
-                item { CancelButton(name) { cancel(active.offer.operationId) } }
+                // Altrove la riga compare sotto il dito di chi sta facendo altro: «Annulla» sta nella pagina della conferma.
+                if (operations) item { CancelButton(name) { cancel(active.offer.operationId) } }
             }
             when (page) {
                 Page.HOME, Page.CONFIRM -> {
@@ -157,7 +158,7 @@ internal fun StoreContent(
                         if (state.updated > 0) item { Note(stringResource(R.string.last_updated, DateFormat.getDateTimeInstance(
                             DateFormat.SHORT, DateFormat.SHORT).format(Date(state.updated)))) }
                         for (app in catalog.apps) {
-                            item { Action(appName(app.packageName, app.name), app.version, icon = app.iconUrl) { detail(app.packageName) } }
+                            item { Action(appName(app.packageName), app.version, icon = app.iconUrl) { detail(app.packageName) } }
                         }
                     }
                 }

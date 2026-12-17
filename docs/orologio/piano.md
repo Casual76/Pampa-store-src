@@ -387,7 +387,23 @@ Corretto dopo la prova, da riprovare sui dispositivi:
   aperta non ricontrollava l'orologio.
 - **C5.** Sul polso la stessa app aveva due nomi. Il refuso «Classeviva» viene dal catalogo pubblicato, che non si tocca da qui.
 
-Limiti misurati, lasciati così:
+Revisione indipendente di `1db7a25` e delle correzioni, stesso giorno (Claude Opus 5.5): **APPROVATO CON NOTE**. Nessuna strada
+verso un'installazione senza il gesto dovuto né verso un'attività che non sia quella di Android. Chiusi dall'orchestratore:
+
+- **N1.** Un rifiuto dato con il processo dello Store morto si chiama rifiuto, non «non riuscita».
+- **N2.** Tornare sulla pagina Orologio non accoda controlli: non ricontrolla se ce n'è uno in corso, né sotto i 15 secondi.
+- **N3.** Prove per il dito su «Continua su Android», la finestra che non si apre, la conferma scaduta, quella senza intent, il
+  ricevitore dell'autoaggiornamento e la conferma in tutte le pagine.
+- **N4.** Anche il saluto spontaneo porta gli stati aperti e i rifiuti, come dice [protocollo.md](protocollo.md).
+- **N7.** Un registro illeggibile non riaccende gli automatici. **N8** in parte: fuori dalle pagine delle operazioni la conferma in
+  attesa occupa una riga sola, senza «Annulla» sotto il dito. **N9, N10.** Via nomi e seriali dai file, via un parametro inutile.
+
+Limiti, lasciati così:
+
+- **N5.** Dopo il «Sì» nella finestra di Android lo Store dice ancora «Serve la conferma» finché l'installazione non è finita.
+  Riaprirla e annullare può interromperla. Da osservare sull'orologio.
+- **N6.** Se il processo muore nei pochi millisecondi fra la richiesta di Android e la sua scrittura, resta «Installazione in corso»
+  fino alla scadenza. Si annulla dalla prima pagina, e Android non ripete la richiesta.
 
 - Un lavoro in background sul telefono dura al massimo 570 s. A 186 KB/s ci stanno circa 106 MB: i 100 MB ammessi dal contratto
   passano con pochissimo margine. Le app di oggi pesano da 4 a 37 MB.

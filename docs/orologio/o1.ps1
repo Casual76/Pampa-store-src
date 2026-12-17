@@ -2,9 +2,9 @@
 # Caricare con . .\o1.ps1 in ogni processo, anche dalla sola cartella di consegna.
 param(
     [string]$Stato = (Join-Path $HOME 'Pampa-O1/o1-stato.json'),
-    [string]$Adb = 'C:\Users\casua\AppData\Local\Android\Sdk\platform-tools\adb.exe',
+    [string]$Adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe",
     [string]$Java = 'java',
-    [string]$ApksignerJar = 'C:\Users\casua\AppData\Local\Android\Sdk\build-tools\37.0.0\lib\apksigner.jar',
+    [string]$ApksignerJar = "$env:LOCALAPPDATA\Android\Sdk\build-tools\37.0.0\lib\apksigner.jar",
     [string]$ApkDir = $PSScriptRoot
 )
 

@@ -8,7 +8,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Orologio,
     [string]$Cartella,
     [string]$Verbale,
-    [string]$Sdk = 'C:\Users\casua\AppData\Local\Android\Sdk',
+    [string]$Sdk = "$env:LOCALAPPDATA\Android\Sdk",
     [string]$Java = 'java'
 )
 
@@ -284,6 +284,13 @@ function Hide-O8([ValidateSet('telefono', 'orologio')][string]$Dove = 'telefono'
     Start-Sleep -Seconds 2
     $vivo = Invoke-Shell8 $Dove "am kill --user 0 $o8Store; sleep 1; pidof $o8Store" -Tollera
     Write-O8 "Store, $($Dove): $(if ($vivo.Trim()) { 'ANCORA VIVO in sottofondo' } else { 'chiuso' })"
+}
+
+# Il processo dello Store di prova muore mentre davanti c'è la finestra di Android: «am kill» lì non basta, perché l'attività sotto è
+# ancora visibile. Solo debug, e solo il nostro processo: il comando gira con la sua identità.
+function Close-O8Processo([ValidateSet('telefono', 'orologio')][string]$Dove) {
+    $resta = Invoke-Shell8 $Dove "p=`$(pidof $o8Store); run-as $o8Store kill -9 `$p; sleep 1; pidof $o8Store" -Tollera
+    Write-O8 "Processo dello Store, $($Dove): $(if ($resta.Trim()) { 'ANCORA VIVO o ripartito' } else { 'morto' })"
 }
 
 # Come «Termina»: serve a ripartire da un'apertura vera.

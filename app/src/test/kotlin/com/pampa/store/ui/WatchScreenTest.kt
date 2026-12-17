@@ -10,6 +10,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.pampa.store.ComposeHostRule
 import com.pampa.store.R
 import com.pampa.store.data.*
@@ -34,6 +38,36 @@ class WatchScreenTest {
     @Test fun chiaroAlDuecento() = checkScreen(false)
     @Test @Config(qualifiers = "ar-ldrtl-w360dp-h800dp-mdpi")
     fun scuroAlDuecentoRTL() = checkScreen(true)
+
+    private fun advance(seconds: Long) = org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(seconds))
+
+    @Test fun tornareSullaPaginaRicontrollaMaNonInFilaNeDiContinuo() {
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry(this)
+        }
+        var checking = false
+        var checks = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) { WatchRecheck({ checking }) { checks++ } }
+        }
+        fun back() = compose.runOnIdle {
+            owner.lifecycle.currentState = Lifecycle.State.STARTED
+            owner.lifecycle.currentState = Lifecycle.State.RESUMED
+        }
+        compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+        assertEquals(0, checks)
+        back()
+        assertEquals("entrando", 1, checks)
+        repeat(3) { back() }
+        assertEquals("ritorni rapidi", 1, checks)
+        advance(16)
+        checking = true
+        back()
+        assertEquals("un controllo è già in corso", 1, checks)
+        checking = false
+        back()
+        assertEquals("tornando", 2, checks)
+    }
 
     /** Sul telefono vero il dito partiva quasi sempre da un pulsante e la pagina restava ferma. */
     @Test fun ilDitoCheParteDaUnPulsanteScorreLaPagina() {

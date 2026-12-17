@@ -3,7 +3,7 @@
 ## Scope
 
 - Android-only application rebuilt on Fluid Engine 1.2.3.
-- Device: Samsung SM-S931B (`RFCY61FZDHW`), Android 16 / API 36.
+- Device: Samsung SM-S931B, Android 16 / API 36.
 - Physical display restored after adaptive checks: 1080 x 2340 px, physical density 480 dpi, user override 420 dpi.
 - Stable release 1.4.0 was published on 2026-08-24; no historical installer asset was deleted.
 

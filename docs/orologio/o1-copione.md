@@ -40,9 +40,9 @@ completo di `java.exe` già presente.
 
 ```powershell
 . .\o1.ps1 -ApkDir 'D:\pampa-store-o1\<commit>' `
-    -Adb 'C:\Users\casua\AppData\Local\Android\Sdk\platform-tools\adb.exe' `
+    -Adb "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" `
     -Java 'java' `
-    -ApksignerJar 'C:\Users\casua\AppData\Local\Android\Sdk\build-tools\37.0.0\lib\apksigner.jar'
+    -ApksignerJar "$env:LOCALAPPDATA\Android\Sdk\build-tools\37.0.0\lib\apksigner.jar"
 Get-Content -LiteralPath .\SHA256SUMS -Encoding UTF8
 Test-O1Apk | Format-List
 ```

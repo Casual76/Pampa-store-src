@@ -143,7 +143,9 @@ internal class WatchStore(
 
     fun start() {
         saved = runCatching { diskJson.decodeFromString<StoreRecord>(registry.readFully().decodeToString()) }
-            .getOrNull()?.takeIf { it.watch == identity.id && it.schema == 1 } ?: StoreRecord(identity.id)
+            .getOrNull()?.takeIf { it.watch == identity.id && it.schema == 1 }
+            // Un registro che c'è ma non si legge non riaccende ciò che l'utente può aver spento.
+            ?: StoreRecord(identity.id, automatic = !registry.baseFile.exists())
         saved.transfer?.let { current ->
             val offer = current.offer
             if (saved.node == null && !current.own || offer.watchInstallId != identity.id || WearCodec.encode(offer) == null ||
@@ -289,20 +291,7 @@ internal class WatchStore(
                 save(saved.copy(node = node, common = Capabilities.negotiate(capabilities, message.capabilities),
                     catalog = if (same) saved.catalog else null, updated = if (same) saved.updated else 0))
                 refresh()
-                hello(node)
-                // Ciò che il polso crede consegnato può essersi perso. Un'installazione riuscita la dice l'inventario: ripeterla
-                // farebbe tornare «installata» un'app che intanto l'utente ha tolto e sta installando di nuovo.
-                val active = installer.sessions.values.filter { it.phase.active && it.node == node &&
-                    it.offer.watchInstallId == identity.id }.map { it.status() }
-                val receipts = saved.receipts.values.filter { it.node == node }
-                val unsent = receipts.filterNot { it.sent }
-                val closed = receipts.filter { it.status.phase in unsuccessful }.takeLast(16)
-                // Lo stato da solo non dice chi ha annullato, e il telefono può aver già cambiato ID.
-                closed.filter { it.byUser }.forEach { send(node, Cancel(identity.id, it.status.operationId)) }
-                (listOfNotNull(state.value.transfer?.takeIf { !it.own }?.status) + active + (unsent + closed).map { it.status }).distinct()
-                    .forEach { send(node, it) }
-                // Per ultimo: con l'inventario il telefono decide gli aggiornamenti automatici.
-                inventory(node)
+                greet(node)
                 fetchCatalog(node)
             }
             is Offer -> transfers.accept(node, message)
@@ -313,7 +302,23 @@ internal class WatchStore(
 
     private fun greet(node: String) {
         hello(node)
+        states(node)
+        // Per ultimo: con l'inventario il telefono decide gli aggiornamenti automatici.
         inventory(node)
+    }
+
+    /** Ciò che il polso crede consegnato può essersi perso. Un'installazione riuscita la dice l'inventario: ripeterla
+     *  farebbe tornare «installata» un'app che intanto l'utente ha tolto e sta installando di nuovo. */
+    private fun states(node: String) {
+        val active = installer.sessions.values.filter { it.phase.active && it.node == node &&
+            it.offer.watchInstallId == identity.id }.map { it.status() }
+        val receipts = saved.receipts.values.filter { it.node == node }
+        val unsent = receipts.filterNot { it.sent }
+        val closed = receipts.filter { it.status.phase in unsuccessful }.takeLast(16)
+        // Lo stato da solo non dice chi ha annullato, e il telefono può aver già cambiato ID.
+        closed.filter { it.byUser }.forEach { send(node, Cancel(identity.id, it.status.operationId)) }
+        (listOfNotNull(state.value.transfer?.takeIf { !it.own }?.status) + active + (unsent + closed).map { it.status }).distinct()
+            .forEach { send(node, it) }
     }
 
     private fun hello(node: String) {

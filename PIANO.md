@@ -175,7 +175,7 @@ Ogni fase termina con: **TDD (rosso → verde)**, build + test via `gradle-slots
 - Audit sicurezza completo: `SECRET_HITS=0`, ProGuard/R8 release (verifica Bouncy Castle slim F8.55, nessun crash serializzazione), `allowBackup` / `dataExtractionRules` (escludere dati sensibili/sessione), `noBackupFilesDir`, zero segreti nei log (`Log.*`), controllo permessi manifest (`QUERY_ALL_PACKAGES`, niente `RECORD_AUDIO`, nessuna `android:permission` sui provider firmati).
 - Audit accessibilità completo: TalkBack (singolo nodo per riga, regioni live, bersagli ≥ 48 dp), font scale 200%, RTL, chiaro/scuro, `reducedMotion`, contrasto ≥ 4,5:1 su tutti gli accenti.
 
-### Fase 6 — Verifica Finale su Dispositivo Reale (Tab S9 `R52X0DKRBW`) & Video/Documentazione README
+### Fase 6 — Verifica Finale su Dispositivo Reale (Tab S9) & Video/Documentazione README
 **Obiettivo:** collaudare l'app reale sul tablet fisico di Alessio e aggiornare README e documentazione.
 - Prenotare la finestra del Tab S9 dal thread `[Fluid engine v4](t3-thread://v2/0c1f503b-15df-4bc4-b7b1-2a6da10718fe/de03f6aa-4554-40f4-8fd1-abdcf2ed6bd5)`.
 - Delegare un agente sul PC locale (`environmentId: "0c1f503b-15df-4bc4-b7b1-2a6da10718fe"`) con **GPT-6.2 Sol `xhigh`** (pre/post-check sola lettura, mai toccare `OctarineActivity`) per:

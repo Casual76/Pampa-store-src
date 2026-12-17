@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -484,10 +483,7 @@ internal fun PampaStoreApp(
                                     val focus = entry.arguments?.getString("pkg")
                                     val base = focus?.let { currentWatchTrust.catalogPackageName(it) ?: it }
                                     val name = state.apps.singleOrNull { it.entry.packageName == base }?.entry?.name
-                                    LifecycleResumeEffect(watches) {
-                                        watches.refresh()
-                                        onPauseOrDispose {}
-                                    }
+                                    WatchRecheck({ watches.state.value.checking }) { watches.refresh() }
                                     WatchScreen(snapshot, focus, name, { navController.popBackStack() },
                                         { watches.refresh() }, { navController.push(Routes.WatchInstall) },
                                         watches::associate, watches::installApp, watches::installUpdates,

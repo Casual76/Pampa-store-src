@@ -1,14 +1,16 @@
 package com.pampa.store.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.pampa.store.R
 import com.pampa.store.data.Channel
 import com.pampa.store.watch.*
@@ -16,6 +18,27 @@ import com.pampa.store.wear.protocol.Reason
 import com.pampa.store.wear.protocol.WatchTrust
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
+
+private const val RECHECK_MS = 15_000L
+
+/**
+ * Cerca l'orologio entrando nella pagina e tornandoci. Non se un controllo è in corso, né pochi secondi dopo l'ultimo: ogni
+ * controllo toglie per un momento «Installa» e «Aggiorna», e con un orologio muto dura otto secondi.
+ */
+@Composable
+internal fun WatchRecheck(checking: () -> Boolean, refresh: () -> Unit) {
+    val busy by rememberUpdatedState(checking)
+    val check by rememberUpdatedState(refresh)
+    var last by remember { mutableLongStateOf(-RECHECK_MS) }
+    LifecycleResumeEffect(Unit) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - last >= RECHECK_MS && !busy()) {
+            last = now
+            check()
+        }
+        onPauseOrDispose {}
+    }
+}
 
 @Composable
 internal fun WatchScreen(

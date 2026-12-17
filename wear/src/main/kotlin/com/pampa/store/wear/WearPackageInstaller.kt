@@ -252,7 +252,7 @@ internal class WearPackageInstaller(
             Phase.INSTALLED -> if (observed(session) == Phase.INSTALLED) record(session.copy(phase = phase, reason = null))
                 else fail(session)
             Phase.ABORTED -> record(session.copy(phase = phase,
-                reason = if (session.phase == Phase.CONFIRM) Reason.USER_DECLINED else Reason.INSTALLER))
+                reason = if (session.confirmation != null) Reason.USER_DECLINED else Reason.INSTALLER))
             else -> fail(session, when (status) {
                 PackageInstaller.STATUS_FAILURE_STORAGE -> Reason.SPACE
                 PackageInstaller.STATUS_FAILURE_BLOCKED -> Reason.POLICY
@@ -303,7 +303,10 @@ internal class WearPackageInstaller(
                 record(session.copy(phase = phase, reason = when (phase) {
                     Phase.FAILED -> if (expired) Reason.EXPIRED else Reason.SIGNERS
                     Phase.SUPERSEDED -> Reason.DOWNGRADE
-                    Phase.INTERRUPTED -> Reason.INSTALLER
+                    // Il processo era morto con la finestra di Android davanti, e il rifiuto ha tolto la sessione. Lo si dice
+                    // subito: l'esito vero arriva dopo, e il telefono tiene il primo che riceve.
+                    Phase.INTERRUPTED -> if (session.phase == Phase.CONFIRM && session.confirmation != null &&
+                        info == null && !rebooted) Reason.USER_DECLINED else Reason.INSTALLER
                     else -> null
                 }))
             }

@@ -53,6 +53,86 @@ internal class WatchStoreTest : WatchFixture() {
         waitFor<Inventory>()
     }
 
+    private suspend fun WatchStore.waiting(offer: Offer): InstallSession {
+        val session = committed(offer)
+        session.seal()
+        result(session, -1, confirm = true)
+        assertEquals(Phase.CONFIRM, state.value.sessions.single().phase)
+        forget()
+        return session
+    }
+
+    /** Finestra di Android davanti, lo Store dietro muore, «Annulla»: la sessione non c'è più, e l'esito arriva per secondo. */
+    @Test fun unRifiutoColProcessoMortoSiChiamaRifiuto() = scenario { offer ->
+        val session = waiting(offer)
+        kill()
+        app.packageManager.packageInstaller.abandonSession(session.sessionId)
+        val next = store()
+        next.start()
+        next.flush()
+        assertEquals(listOf(Reason.USER_DECLINED), statuses().map { it.reason })
+        next.result(session, PackageInstaller.STATUS_FAILURE_ABORTED)
+        next.flush()
+        assertEquals(Reason.USER_DECLINED, next.state.value.notices[entry.packageName])
+        assertTrue(statuses().all { it.reason == Reason.USER_DECLINED })
+    }
+
+    /** Sparita per altri motivi: nessuno ha rifiutato niente. */
+    @Test fun unaSessioneSparitaSenzaConfermaNonEUnRifiuto() = scenario { offer ->
+        val session = committed(offer)
+        kill()
+        app.packageManager.packageInstaller.abandonSession(session.sessionId)
+        val next = store()
+        next.start()
+        assertEquals(Phase.INTERRUPTED, next.state.value.sessions.single().phase)
+        assertEquals(Reason.INSTALLER, next.state.value.notices[entry.packageName])
+    }
+
+    /** Il registro della versione prima non ha l'intent: la sessione si chiude e il posto si libera. */
+    @Test fun unaConfermaSenzaIntentNonRestaOfferta() = scenario { offer ->
+        waiting(offer)
+        kill()
+        val file = File(app.noBackupFilesDir, "session-${entry.packageName}.json")
+        file.writeText(org.json.JSONObject(file.readText()).apply { remove("confirmation") }.toString())
+        val next = store()
+        next.start()
+        assertEquals(Phase.INTERRUPTED, next.state.value.sessions.single().phase)
+        assertEquals(Reason.INSTALLER, next.state.value.notices[entry.packageName])
+        assertTrue(app.packageManager.packageInstaller.mySessions.isEmpty())
+    }
+
+    /** `protocollo.md`: a ogni saluto gli stati, e prima dell'inventario. */
+    @Test fun ancheIlSalutoSpontaneoPortaGliStatiPersi() = scenario { offer ->
+        val session = waiting(offer)
+        link.loseStatus = true
+        app.packageManager.packageInstaller.abandonSession(session.sessionId)
+        result(session, PackageInstaller.STATUS_FAILURE_ABORTED)
+        flush()
+        link.loseStatus = false
+        kill()
+        forget()
+        val next = store()
+        next.start()
+        next.flush()
+        synchronized(link.messages) { link.messages.clear() }
+        next.replaced()
+        next.flush()
+        val sent = sent()
+        assertTrue(sent.first() is Hello)
+        assertTrue(sent.any { it is Status && it.reason == Reason.USER_DECLINED })
+        assertTrue(sent.indexOfLast { it is Status } < sent.indexOfFirst { it is Inventory })
+    }
+
+    @Test fun unRegistroIllegibileNonRiaccendeGliAutomatici() = scenario {
+        assertTrue(state.value.automatic)
+        automatic(false)
+        kill()
+        File(app.noBackupFilesDir, "watch-store.json").writeText("{")
+        val next = store()
+        next.start()
+        assertFalse(next.state.value.automatic)
+    }
+
     @Test fun unNuovoIdManualeSostituisceSoloLaStessaRichiesta() = scenario { offer ->
         request(entry)
         val pending = waitFor<InstallRequest>()
