@@ -82,6 +82,11 @@ function Invoke-Adb8([ValidateSet('telefono', 'orologio')][string]$Dove, [string
     throw "adb ($Dove) $(("$Comando" -split '\s')[0..2] -join ' ') -> $o8Uscita. $testo $o8Errore"
 }
 
+# Toglie indirizzi IPv4, IPv6 e Bluetooth, porte e identificativi di adb da un testo. Gira sul dispositivo, in coda al comando: le
+# eccezioni di rete di Java portano l'indirizzo nel messaggio. Gli orari dei log restano, perché hanno solo due «:».
+$script:o8Pulisci = "sed -E -e 's/([0-9]{1,3}[.]){3}[0-9]{1,3}(:[0-9]+)?/<ip>/g' -e 's/([0-9A-Fa-f]{1,4}:){4,7}[0-9A-Fa-f]{1,4}(%[A-Za-z0-9]+)?(]:[0-9]+)?/<ip>/g'" +
+    " -e 's/[0-9A-Fa-f:]*::[0-9A-Fa-f:]*[0-9A-Fa-f](%[A-Za-z0-9]+)?(]:[0-9]+)?/<ip>/g' -e 's/([Pp]ort[a]?[ =:]+)[0-9]+/\1<n>/g' -e 's/adb-[A-Za-z0-9]+(-[A-Za-z0-9]+)?/adb-<id>/g'"
+
 function Invoke-Shell8([string]$Dove, [string]$Comando, [switch]$Tollera) { Invoke-Adb8 $Dove @('shell', $Comando) -Tollera:$Tollera }
 
 function Write-O8([string]$Testo) {
@@ -513,15 +518,15 @@ function Push-O8Tocco([ValidateSet('telefono', 'orologio')][string]$Dove, [strin
 
 # --- Fine --------------------------------------------------------------------------------------------
 
-# Dall'inizio della finestra: le righe dello Store di prova, i suoi arresti e i suoi blocchi. Non svuota niente.
+# Dall'inizio della finestra: le righe dello Store di prova, i suoi arresti e i suoi blocchi, senza indirizzi. Non svuota niente.
 function Save-O8Log([string]$Nome, [datetime]$Da) {
     $nostro = [regex]::Escape($o8Store)
     $comando = (@'
 l() { logcat "$@" -d -v threadtime -T '@DA@'; };
-l PampaStore:V '*:S';
+{ l PampaStore:V '*:S';
 for p in $(l -b crash | grep -oE 'Process: @NOSTRO@, PID: [0-9]+' | grep -oE '[0-9]+$' | sort -u); do l -b crash | grep -E "^[0-9-]+ [0-9:.]+ +$p "; done;
-l -b system | grep -E 'ANR in @NOSTRO@( |$)'
-'@).Replace('@DA@', $Da.ToString('MM-dd HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture)).Replace('@NOSTRO@', $nostro) -replace '\r?\n', ' '
+l -b system | grep -E 'ANR in @NOSTRO@( |$)'; } | @PULISCI@
+'@).Replace('@DA@', $Da.ToString('MM-dd HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture)).Replace('@NOSTRO@', $nostro).Replace('@PULISCI@', $o8Pulisci) -replace '\r?\n', ' '
     foreach ($dove in 'telefono', 'orologio') {
         $log = Invoke-Shell8 $dove $comando -Tollera
         [IO.File]::WriteAllText((Join-Path $o8Verbale "$Nome-$dove-log.txt"), $log)
@@ -554,7 +559,7 @@ function Test-O6Strumentale([ValidateSet('qa', 'debug')][string]$Variante) {
     [void](Invoke-Adb8 'telefono' @('install', '--user', '0', '-t', $apk))
     try {
         foreach ($classe in $classi) {
-            $esito = Invoke-Shell8 'telefono' "am instrument --user 0 -w -e class $classe $o8Store.test/androidx.test.runner.AndroidJUnitRunner" -Tollera
+            $esito = Invoke-Shell8 'telefono' "am instrument --user 0 -w -e class $classe $o8Store.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | $o8Pulisci" -Tollera
             $passa = $esito -match '(?m)^OK \([1-9]\d* tests?\)'
             if (!$passa) { $bene = $false }
             Write-O8 "$Variante $($classe.Split('.')[-1]): $(if ($passa) { 'PASSA' } else { "FALLISCE`r`n$esito" })"

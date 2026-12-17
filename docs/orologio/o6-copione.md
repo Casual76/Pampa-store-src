@@ -9,8 +9,10 @@ impostazioni, niente riavvii, telefono bloccato = si chiede ad Alessio, un passo
 - **Mentre Alessio abbina, l'operatore non legge lo schermo del telefono né dell'orologio:** ci sono il codice, l'indirizzo e le
   Impostazioni dell'orologio. Riprende quando lui dice «fatto».
 - Il codice di abbinamento lo scrive Alessio sul telefono. Non va in chat né nel verbale. Nemmeno indirizzo e porta.
-- L'orologio resta accoppiato al PC. Fra i dispositivi abbinati comparirà anche «PampaStore»: la sua voce la toglie Alessio, se
-  vuole. Le altre non si toccano.
+- L'orologio resta accoppiato al PC. Fra i dispositivi abbinati compariranno anche una o due voci «PampaStore»: le toglie Alessio
+  alla fine, per lasciare tutto com'era. **Quella del PC non si tocca.**
+- Al passo 2 lo Store del telefono è la release minificata, che non è debuggable: `run-as` non funziona e `Trace-O8`, `Get-O8Riga` e
+  `Test-O8SoloProva` non leggono niente. Lì si usano solo lo schermo e `Get-O6Polso`. Dal passo 3 tornano a funzionare.
 
 ## Che cosa si chiede ad Alessio
 
@@ -19,7 +21,7 @@ impostazioni, niente riavvii, telefono bloccato = si chiede ad Alessio, un passo
 | T | telefono e orologio sbloccati, sulla stessa rete Wi-Fi | — |
 | T+12 | primo abbinamento, seguendo la pagina dello Store sul telefono | 3 minuti |
 | T+65 | secondo abbinamento, con un codice sbagliato apposta la prima volta | 4 minuti |
-| T+75 | riaccendere «Debug wireless» sull'orologio e dare la porta nuova come le altre volte | 1 minuto |
+| T+75 | riaccendere «Debug wireless» sull'orologio, togliere **solo** le voci «PampaStore» dai dispositivi abbinati, **non quella del PC**, e dare la porta nuova come le altre volte | 2 minuti |
 
 ## Prima della finestra, senza dispositivi
 
@@ -36,14 +38,17 @@ Sul PC, nel worktree separato e con la coda `gradle-slots`, tre build:
 
 ### 1 · Crittografia sul vero, senza orologio (T+0, 10 minuti)
 
-`$inizio = Get-Date`, `Save-O8Foto prima`, `Install-O6 qa`, `Test-O6Strumentale qa`.
+`$inizio = Get-Date`, `Save-O8Foto prima`, `Install-O6 qa`, **subito** `Set-O8Catalogo -Store qa`, poi `Test-O6Strumentale qa`.
+
+Nel frattempo lo Store di prova legge il catalogo vero delle app per telefono, ma lo mostra soltanto: ogni download sul telefono
+nasce da un tocco. Verso l'orologio non può offrire niente, perché lì lo Store di prova non c'è ancora.
 
 - [ ] `WatchAdbTlsTest` **PASSA** sulla release minificata: prima chiave, TLS 1.3 della piattaforma, SPAKE2 nativo.
   **Se fallisce il passo 2 si salta**: si salva il testo e si va al 3.
 
 ### 2 · Prima installazione, senza spegnere il debug (T+10, 15 minuti)
 
-`Set-O8Catalogo -Store qa`, `Open-O8 telefono orologio`, poi `Push-O8Tocco telefono 'Prima installazione'`.
+`Open-O8 telefono orologio`, poi `Push-O8Tocco telefono 'Prima installazione'`.
 
 Alessio: «Prepara», poi sull'orologio Impostazioni, Opzioni sviluppatore, Debug wireless, «Accoppia nuovo dispositivo». Sul telefono
 indirizzo e codice, «Abbina», **interruttore «Spegni il debug» lasciato spento**, «Installa». Poi dice «fatto».
@@ -80,13 +85,13 @@ Se si ferma su «identità», si scrive quale messaggio e se `Get-O6Polso` legge
 
 ### 4 · Se avanza tempo (entro T+65)
 
-- [ ] Invio a circa il 30%, `Set-O8Bluetooth $false`, «Annulla» sull'orologio, `Set-O8Bluetooth $true`: l'app non deve tornare.
+- [ ] **Solo se l'engine dice che Alessio è d'accordo sul Bluetooth**, altrimenti «non provato». Invio a circa il 30%, `Set-O8Bluetooth $false`, «Annulla» sull'orologio, `Set-O8Bluetooth $true`: l'app non deve tornare.
 - [ ] `Test-O6Strumentale debug`: passano tutte e due le prove.
 
 ### 5 · Prima installazione con errore, e debug spento alla fine (T+65, 12 minuti)
 
 `Save-O8Log meta $inizio`: dopo, l'orologio non sarà raggiungibile. Poi si tolgono A, B e lo Store di prova dall'orologio:
-`Remove-O8` **senza** guardarne il confronto, `Install-O6 debug`, `Set-O8Catalogo -Store 2`, e la pagina come al passo 2.
+`Remove-O8` **senza** guardarne il confronto, `Install-O6 debug`, **subito** `Set-O8Catalogo -Store 2`, e la pagina come al passo 2.
 
 Alessio, come al passo 2, ma: prima un codice con una cifra sbagliata, poi quello giusto, e **interruttore «Spegni il debug» acceso**.
 
@@ -96,10 +101,11 @@ Alessio, come al passo 2, ma: prima un codice con una cifra sbagliata, poi quell
 
 ## Ripristino (da T+80)
 
-Alessio riaccende «Debug wireless». L'indirizzo nuovo si passa allo script ricaricandolo con `-Orologio`.
+Alessio riaccende «Debug wireless» e toglie le voci «PampaStore». L'indirizzo nuovo si passa allo script ricaricandolo con `-Orologio`.
 `Save-O8Log fine $inizio`, `Remove-O8`.
 
-- [ ] Nessuna differenza con `prima`, nessun «RESTA SUL DISPOSITIVO», debug senza fili acceso, orologio ancora accoppiato al PC.
+- [ ] Nessuna differenza con `prima`, nessun «RESTA SUL DISPOSITIVO», debug senza fili acceso, orologio ancora accoppiato al PC,
+  nessuna voce «PampaStore» (lo dice Alessio).
 
 ## Non si prova in questa finestra
 
