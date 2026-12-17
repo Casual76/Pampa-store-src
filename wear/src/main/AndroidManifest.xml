@@ -36,12 +36,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity
-            android:name=".InstallConfirmationActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:noHistory="true"
-            android:taskAffinity="${applicationId}" />
         <receiver android:name=".InstallResultReceiver" android:exported="false" />
         <receiver android:name=".StoreReplacedReceiver" android:exported="false">
             <intent-filter>

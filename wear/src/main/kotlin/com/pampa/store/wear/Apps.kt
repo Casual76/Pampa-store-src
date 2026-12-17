@@ -10,4 +10,4 @@ internal val appNames = mapOf(
     "dev.pampa.pampai" to "PampAI",
 )
 
-internal fun appName(name: String): String = appNames[watchTrust.catalogPackageName(name) ?: name] ?: name
+internal fun appName(name: String, other: String = name): String = appNames[watchTrust.catalogPackageName(name) ?: name] ?: other

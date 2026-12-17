@@ -96,7 +96,7 @@ internal class StoreReplacedReceiver : BroadcastReceiver() {
         val app = context.applicationContext as WearApplication
         val pending = goAsync()
         app.enqueue(done = pending::finish) {
-            app.store.refresh()
+            app.store.replaced()
             app.store.flush()
         }
     }

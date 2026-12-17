@@ -355,3 +355,41 @@ sezione «O8». D1 (col telefono che torna subito dopo il tocco il download pote
 
 **O8, prima parte (17/12/2026):** consegna telefono → orologio, copione in [o8-copione.md](o8-copione.md) e script in
 [o8.ps1](o8.ps1). La prima installazione dal telefono si prova a parte, perché alla fine spegne il debug senza fili.
+
+### O8, esiti (17/12/2026, 17:41–18:24)
+
+Galaxy Watch 7 e Galaxy S25 veri, build di prova di `1db7a25`. Nessun arresto, dispositivi ripristinati senza differenze, app
+vere mai toccate. `adb` teneva acceso il Wi-Fi dell'orologio: i tempi valgono a schermo acceso.
+
+| Prova | Esito |
+|---|---|
+| Collegamento e automatici accesi di serie | riuscita |
+| Annullo dal telefono e dall'orologio | riuscita, niente riparte da solo |
+| Prima installazione chiesta dal telefono | riuscita, installer e proprietario `com.pampa.store.debug` |
+| Installazione chiesta dal polso con lo Store del telefono chiuso | il telefono si sveglia e consegna; il primo tentativo è fallito alla conferma (C1) |
+| Aggiornamento da 25 MB senza conferma, dati intatti | riuscita in 135 s, circa 186 KB/s |
+| Automatici senza tocchi | riuscita; A ha chiesto conferma perché l'aggiornamento precedente era di 42 s prima |
+| Lo Store dell'orologio aggiorna sé stesso (36,4 MB) | riuscita in circa 197 s, senza conferma |
+| Senza telefono, dal Wi-Fi | riuscita in 4,4 s |
+| D1, il telefono torna subito | riuscita in 3,4 s |
+| Invio interrotto dal Bluetooth | riparte da zero, ma con un tocco: non da solo nei primi 50 s |
+| «Aggiorna tutto», notifiche al polso | non provato; la notifica del telefono non risulta inoltrata, l'orologio ha le proprie |
+
+Corretto dopo la prova, da riprovare sui dispositivi:
+
+- **C1, la conferma si perdeva.** L'intent di Android stava solo in un `PendingIntent` che nessuno tratteneva: con la morte del
+  processo o la pulizia della memoria il sistema lo scarta, e il tocco falliva. Ora sta nel registro della sessione. Dopo un
+  riavvio dell'orologio non si riusa: si rifà il commit e Android chiede di nuovo.
+- **C2.** Una conferma in attesa si vedeva solo dalla prima pagina e dalla scheda dell'app. Ora si vede da ogni pagina.
+- **C3.** Dopo l'aggiornamento di sé stesso l'orologio non si ripresentava e il telefono mostrava insieme «Installata» e
+  «Aggiorna». Ora manda subito saluto e inventario.
+- **C4.** Sul telefono un dito partito da un pulsante della pagina Orologio non la faceva scorrere, e tornare sulla pagina già
+  aperta non ricontrollava l'orologio.
+- **C5.** Sul polso la stessa app aveva due nomi. Il refuso «Classeviva» viene dal catalogo pubblicato, che non si tocca da qui.
+
+Limiti misurati, lasciati così:
+
+- Un lavoro in background sul telefono dura al massimo 570 s. A 186 KB/s ci stanno circa 106 MB: i 100 MB ammessi dal contratto
+  passano con pochissimo margine. Le app di oggi pesano da 4 a 37 MB.
+- Due aggiornamenti della stessa app a meno di un minuto chiedono la conferma: Android ne ammette uno silenzioso ogni 30 s e noi
+  teniamo il doppio. Nell'uso normale non capita.

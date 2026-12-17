@@ -45,6 +45,8 @@ internal data class InstallSession(
     val expires: Long,
     val lastSilent: Long,
     val reason: Reason? = null,
+    /** L'intent di conferma di Android: un PendingIntent che nessuno trattiene può sparire prima del tocco. */
+    val confirmation: String? = null,
     val schema: Int = 1,
 )
 
@@ -55,6 +57,10 @@ internal val diskJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 internal fun Intent.validConfirmation(context: Context): Boolean =
     action == CONFIRM_ACTION && component?.packageName != context.packageName &&
         `package` != context.packageName && selector == null
+
+/** Si apre solo dal gesto nella schermata visibile. */
+internal fun InstallSession.confirmationIntent(context: Context): Intent? =
+    confirmation?.let { Intent.parseUri(it, Intent.URI_INTENT_SCHEME) }?.takeIf { it.validConfirmation(context) }
 
 /** Chiamato sulla coda seriale del processo. Solo la copia dei byte lascia la coda. */
 internal class WearPackageInstaller(
@@ -96,7 +102,6 @@ internal class WearPackageInstaller(
             if (session.phase == Phase.WRITING || session.phase == Phase.COMMITTED) throw Rejected(Reason.SPACE)
         }
         records[name] = session
-        if (!session.phase.active) InstallConfirmationActivity.find(context, session.sessionId)?.cancel()
         report(session)
     }
 
@@ -206,7 +211,7 @@ internal class WearPackageInstaller(
 
     private fun commit(opened: PackageInstaller.Session, session: InstallSession) {
         // L'aggiornamento dello Store può chiudere il processo dentro commit.
-        record(session.copy(phase = Phase.COMMITTED, bootCount = bootCount, bootEpoch = bootEpoch))
+        record(session.copy(phase = Phase.COMMITTED, bootCount = bootCount, bootEpoch = bootEpoch, confirmation = null))
         opened.commit(InstallResultReceiver.callback(context, session.sessionId).intentSender)
     }
 
@@ -238,8 +243,8 @@ internal class WearPackageInstaller(
                 if (session.phase == Phase.CONFIRM) return
                 if (System.currentTimeMillis() >= session.expires) return fail(session, Reason.EXPIRED)
                 try {
-                    InstallConfirmationActivity.save(context, id, checkNotNull(confirmation))
-                    record(session.copy(phase = Phase.CONFIRM))
+                    record(session.copy(phase = Phase.CONFIRM,
+                        confirmation = checkNotNull(confirmation).toUri(Intent.URI_INTENT_SCHEME)))
                 } catch (_: Exception) {
                     fail(session)
                 }
@@ -277,14 +282,10 @@ internal class WearPackageInstaller(
     fun reconcile(retry: Offer? = null) {
         val system = manager.mySessions.associateBy { it.sessionId }
         val known = records.values.filter { it.phase.active }.associateBy { it.sessionId }
-        for (orphan in system.keys - known.keys) {
-            abandon(orphan)
-            InstallConfirmationActivity.find(context, orphan)?.cancel()
-        }
+        for (orphan in system.keys - known.keys) abandon(orphan)
         for ((id, session) in known) {
             if (id in writing) continue
             val info = system[id]?.takeIf { it.appPackageName == session.offer.packageName }
-            val token = InstallConfirmationActivity.find(context, id)
             val rebooted = InstallRules.rebooted(session.bootCount, bootCount, session.bootEpoch, bootEpoch)
             val expired = System.currentTimeMillis() >= session.expires
             val actual = observed(session)
@@ -295,7 +296,7 @@ internal class WearPackageInstaller(
             }
             val phase = actual ?: if (expired) Phase.FAILED else InstallRules.restore(
                 session.phase, session.offer.versionCode, null, info?.let { it.isSealed || it.isCommitted },
-                token != null, rebooted,
+                session.confirmation != null, rebooted,
             )
             if (phase != session.phase) {
                 if (!phase.active && info != null && phase != Phase.INSTALLED) abandon(id)

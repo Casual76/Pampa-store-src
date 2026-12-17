@@ -35,6 +35,39 @@ class WatchScreenTest {
     @Test @Config(qualifiers = "ar-ldrtl-w360dp-h800dp-mdpi")
     fun scuroAlDuecentoRTL() = checkScreen(true)
 
+    /** Sul telefono vero il dito partiva quasi sempre da un pulsante e la pagina restava ferma. */
+    @Test fun ilDitoCheParteDaUnPulsanteScorreLaPagina() {
+        val app = watchFixture()
+        val hello = Hello(WearIds.newOperationId(), "2", 2, 36, listOf("arm64-v8a"), true)
+        val rows = WatchReleases(CachedCatalog(listOf(app)), WatchTrust.published).apps(hello, emptyList(), emptyMap())
+        val devices = List(4) {
+            val own = hello.copy(watchInstallId = WearIds.newOperationId())
+            WatchDevice(WatchNode("nodo$it", "Orologio $it", true, true), Connection.READY, own, rows, emptyList())
+        }
+        var touched = 0
+        compose.setContent {
+            PampaTheme(StorePreferences()) {
+                FluidScreenSurface {
+                    WatchScreen(WatchState(devices, emptyList()), null, null, {}, { touched++ }, { touched++ },
+                        { _, _ -> touched++ }, { _, _ -> touched++ }, { touched++ }, { _, _ -> touched++ },
+                        { _, _, _ -> touched++ }, { _, _ -> touched++ })
+                }
+            }
+        }
+        val list = compose.onNode(hasScrollToIndexAction())
+        fun position() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val install = compose.activity.getString(R.string.wrist_action,
+            compose.activity.getString(R.string.wrist_install), app.name, "Orologio 0")
+        for (button in listOf(hasText(compose.activity.getString(R.string.wrist_refresh)), hasContentDescription(install))) {
+            list.performScrollToIndex(0)
+            val before = position()
+            compose.onNode(button and hasClickAction()).assertIsDisplayed().performTouchInput { swipeUp(center.y, center.y - 300, 200) }
+            compose.waitForIdle()
+            assertTrue("$before -> ${position()}", position() > before)
+        }
+        assertEquals(0, touched)
+    }
+
     private fun checkScreen(rtl: Boolean) {
         val app = watchFixture()
         val hello = Hello(WearIds.newOperationId(), "2", 2, 36, listOf("arm64-v8a"), true)

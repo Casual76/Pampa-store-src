@@ -1,6 +1,5 @@
 package com.pampa.store.wear
 
-import android.app.ActivityOptions
 import android.app.Application
 import android.content.Intent
 import android.content.pm.*
@@ -82,16 +81,11 @@ class InstallComponentsTest {
     }
 
     private fun result(status: Int) = Intent().putExtra(PackageInstaller.EXTRA_STATUS, status)
-    private fun pending() = result(-1).putExtra(Intent.EXTRA_INTENT, Intent(CONFIRM_ACTION))
-
-    @Suppress("DEPRECATION")
-    @Test @Config(sdk = [34, 35, 36])
-    fun laFinestraSiApreConLeOpzioniDiVisibilitaDellaPiattaforma() {
-        val expected = if (android.os.Build.VERSION.SDK_INT >= 36)
-            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
-        else ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-        assertEquals(expected, InstallConfirmationActivity.launchOptions().pendingIntentBackgroundActivityStartMode)
-    }
+    /** Come lo costruisce Android: azione, pacchetto dell'installatore di sistema e numero della sessione. */
+    private fun pending(id: Int = 0) = result(-1).putExtra(Intent.EXTRA_INTENT, Intent(CONFIRM_ACTION)
+        .setPackage("com.google.android.packageinstaller").putExtra(PackageInstaller.EXTRA_SESSION_ID, id))
+    private fun WearPackageInstaller.confirmation(name: String = a) = sessions.getValue(name).confirmationIntent(app)
+    private fun seal(id: Int) = ReflectionHelpers.setField(requireNotNull(manager.getSessionInfo(id)), "sealed", true)
 
     @Test fun ilCommitHaUnDestinatarioEsplicitoMutabileLegatoAllaSessione() {
         val token = InstallResultReceiver.callback(app, 42)
@@ -115,35 +109,62 @@ class InstallComponentsTest {
         assertEquals(PackageInstaller.PACKAGE_SOURCE_STORE, params.packageSource)
         assertNotEquals(SessionParams.USER_ACTION_NOT_REQUIRED, params.requireUserAction)
         if (android.os.Build.VERSION.SDK_INT >= 34) assertTrue(params.isRequestUpdateOwnership)
-        store.onResult(id + 1, pending())
-        assertNull(InstallConfirmationActivity.find(app, id + 1))
-        store.onResult(id, pending())
+        store.onResult(id + 1, pending(id + 1))
+        assertEquals(Phase.COMMITTED, store.sessions.getValue(a).phase)
+        assertNull(store.confirmation())
+        store.onResult(id, pending(id))
         assertEquals(Phase.CONFIRM, events.last().phase)
         assertNull(shadowOf(app).nextStartedActivity)
-        val token = checkNotNull(InstallConfirmationActivity.find(app, id))
-        assertTrue(token.isActivity)
-        assertTrue(token.isImmutable)
-        assertEquals(InstallConfirmationActivity::class.java.name, shadowOf(token).savedIntent.component?.className)
+        val confirmation = checkNotNull(store.confirmation())
+        assertEquals(CONFIRM_ACTION, confirmation.action)
+        assertEquals("com.google.android.packageinstaller", confirmation.`package`)
+        assertEquals(id, confirmation.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1))
         store.onResult(id, result(3))
         assertEquals(Phase.ABORTED, events.last().phase)
-        assertNull(InstallConfirmationActivity.find(app, id))
+    }
+
+    /** Il caso visto sull'orologio vero: il processo muore fra la richiesta e il tocco. */
+    @Test fun laConfermaSopravviveAllaMorteDelProcesso() = runBlocking {
+        val store = installer()
+        store.install(apk(), phone)
+        val id = events.last().sessionId
+        seal(id)
+        store.onResult(id, pending(id))
+        val recovered = installer()
+        recovered.reconcile()
+        assertEquals(Phase.CONFIRM, recovered.sessions.getValue(a).phase)
+        assertEquals(id, recovered.confirmation()?.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1))
+        assertNotNull(manager.getSessionInfo(id))
+    }
+
+    @Test fun unaConfermaAlterataNelRegistroNonSiApre() = runBlocking {
+        val store = installer()
+        store.install(apk(), phone)
+        store.onResult(events.last().sessionId, pending(events.last().sessionId))
+        val session = store.sessions.getValue(a)
+        for (other in listOf(Intent("altro"), Intent(app, MainActivity::class.java).setAction(CONFIRM_ACTION),
+            Intent(CONFIRM_ACTION).setPackage(app.packageName))) {
+            assertNull(session.copy(confirmation = other.toUri(Intent.URI_INTENT_SCHEME)).confirmationIntent(app))
+        }
+        assertNull(session.copy(confirmation = null).confirmationIntent(app))
     }
 
     @Test fun dueAppAnnullamentoPerOperazioneECallbackTardivo() = runBlocking {
         val store = installer()
         store.install(apk(), phone)
         val first = events.last()
-        store.onResult(first.sessionId, pending())
+        store.onResult(first.sessionId, pending(first.sessionId))
         store.install(apk(b), phone)
         val second = events.last()
         assertEquals(Phase.COMMITTED, second.phase)
         store.cancel(second.offer.operationId)
         assertEquals(Phase.ABORTED, events.last().phase)
-        assertNotNull(InstallConfirmationActivity.find(app, first.sessionId))
+        assertNotNull(store.confirmation())
         store.onResult(second.sessionId, pending())
         assertEquals(Phase.ABORTED, events.last().phase)
         store.cancel(first.offer.operationId)
-        assertNull(InstallConfirmationActivity.find(app, first.sessionId))
+        assertEquals(Phase.ABORTED, store.sessions.getValue(a).phase)
+        assertTrue(manager.mySessions.isEmpty())
     }
 
     @Test fun copiaMutataNonArrivaAlCommit() = runBlocking {
@@ -327,9 +348,9 @@ class InstallComponentsTest {
         store.install(apk(), phone)
         val session = events.last()
         val path = File(app.noBackupFilesDir, "session-$a.json")
-        val info = requireNotNull(manager.getSessionInfo(session.sessionId))
-        org.robolectric.util.ReflectionHelpers.setField(info, "sealed", true)
-        val old = session.copy(bootCount = 0, bootEpoch = 0, phase = Phase.CONFIRM)
+        seal(session.sessionId)
+        val old = session.copy(bootCount = 0, bootEpoch = 0, phase = Phase.CONFIRM,
+            confirmation = Intent(CONFIRM_ACTION).toUri(Intent.URI_INTENT_SCHEME))
         android.provider.Settings.Global.putInt(app.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 1)
         path.writeText(diskJson.encodeToString(InstallSession.serializer(), old))
         val recovered = installer()
@@ -343,6 +364,7 @@ class InstallComponentsTest {
         recovered.resume(session.sessionId)
         assertEquals(Phase.COMMITTED, events.last().phase)
         assertEquals(1, events.last().bootCount)
+        assertNull(recovered.confirmation())
         recovered.onResult(session.sessionId, pending())
         assertEquals(Phase.CONFIRM, events.last().phase)
         assertEquals(session.sessionId, events.last().sessionId)
@@ -359,7 +381,6 @@ class InstallComponentsTest {
         installer().reconcile()
         assertEquals(Reason.EXPIRED, events.last().reason)
         assertNull(manager.getSessionInfo(id))
-        assertNull(InstallConfirmationActivity.find(app, id))
     }
 
     @Test fun lAggiornamentoDiUnAppDiAltriMantieneIDatiEChiedeConferma() = runBlocking {

@@ -44,7 +44,7 @@ internal fun WatchScreen(
                     state.devices.isEmpty() -> WatchStatus(R.string.wrist_empty)
                 }
                 FluidButton(stringResource(R.string.wrist_refresh), refresh, style = FluidButtonStyle.Tinted,
-                    fillWidth = true, enabled = !state.checking)
+                    fillWidth = true, enabled = !state.checking, grip = FluidPressGrip.YieldsToScroll)
             }
         }
         for (device in state.devices) {
@@ -149,7 +149,8 @@ internal fun WatchScreen(
                 }
             }
         }
-        item { FluidButton(stringResource(R.string.watch_title), setup, style = FluidButtonStyle.Tinted, fillWidth = true) }
+        item { FluidButton(stringResource(R.string.watch_title), setup, style = FluidButtonStyle.Tinted,
+            fillWidth = true, grip = FluidPressGrip.YieldsToScroll) }
     }
 }
 
@@ -168,5 +169,7 @@ private fun WatchStatus(message: Int, error: Boolean = false) {
 private fun WatchButton(label: Int, app: String, watch: String, onClick: () -> Unit) {
     val text = stringResource(label)
     val description = stringResource(R.string.wrist_action, text, app, watch)
-    FluidButton(text, onClick, Modifier.semantics { contentDescription = description }, fillWidth = true)
+    // La pagina è quasi tutta pulsanti larghi: se tenessero il dito non ci sarebbe da dove scorrere.
+    FluidButton(text, onClick, Modifier.semantics { contentDescription = description }, fillWidth = true,
+        grip = FluidPressGrip.YieldsToScroll)
 }

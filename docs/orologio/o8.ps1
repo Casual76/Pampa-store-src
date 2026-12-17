@@ -31,7 +31,7 @@ $script:o8File = "/sdcard/Android/data/$o8Store/files"
 $script:o8Apk = [ordered]@{ 'store-telefono.apk' = @($o8Store, 35) }
 foreach ($n in 2, 3) { $o8Apk["store-$n.apk"] = @($o8Store, $n) }
 foreach ($app in 'a', 'b') { foreach ($n in 1..5) { $o8Apk["$app-$n.apk"] = @($o8Nomi[$app], $n) } }
-$script:o8Titoli = @{ a = 'FluidWeather'; b = 'ClasseViva Expressive'; store = 'Pampa Store' }
+$script:o8Titoli = @{ a = 'FluidWeather'; b = 'Classeviva Expressive'; store = 'Pampa Store' }
 $script:o8Ammessi = @{}
 $script:o8Visti = @{ telefono = [ordered]@{}; orologio = [ordered]@{} }
 [void][IO.Directory]::CreateDirectory($o8Verbale)

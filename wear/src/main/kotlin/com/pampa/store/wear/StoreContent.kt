@@ -90,7 +90,8 @@ internal fun StoreContent(
         }
         FluidWearList(title = null) {
             item { Heading(title) }
-            if (page == Page.HOME || page == Page.DETAIL || page == Page.CONFIRM) {
+            val operations = page == Page.HOME || page == Page.DETAIL || page == Page.CONFIRM
+            if (operations) {
                 if (!state.allowed) {
                     item { Note(stringResource(R.string.grant_hint)) }
                     item { Action(stringResource(R.string.permissions), click = permission) }
@@ -114,19 +115,21 @@ internal fun StoreContent(
                     }
                     item { CancelButton(transfer.offer.packageName) { cancel(transfer.offer.operationId) } }
                 }
-                for (active in state.sessions.filter { it.phase.active && it.offer != state.transfer?.offer }) {
-                    val name = active.offer.packageName
-                    item {
-                        val label = stringResource(R.string.app_version, appName(name), active.version)
-                        if (active.needsAction()) {
-                            Action(label, stringResource(R.string.confirm_needed), primary = true) {
-                                selected = name
-                                page = Page.CONFIRM
-                            }
-                        } else Note("$label · ${stringResource(R.string.installing)}")
-                    }
-                    item { CancelButton(name) { cancel(active.offer.operationId) } }
+            }
+            // Una conferma in attesa si vede da ogni pagina: la notifica può non esserci, o essere già stata tolta.
+            for (active in state.sessions.filter { it.phase.active && it.offer != state.transfer?.offer }) {
+                if (!operations && !active.needsAction()) continue
+                val name = active.offer.packageName
+                item {
+                    val label = stringResource(R.string.app_version, appName(name), active.version)
+                    if (active.needsAction()) {
+                        Action(label, stringResource(R.string.confirm_needed), primary = true) {
+                            selected = name
+                            page = Page.CONFIRM
+                        }
+                    } else Note("$label · ${stringResource(R.string.installing)}")
                 }
+                item { CancelButton(name) { cancel(active.offer.operationId) } }
             }
             when (page) {
                 Page.HOME, Page.CONFIRM -> {
@@ -154,7 +157,7 @@ internal fun StoreContent(
                         if (state.updated > 0) item { Note(stringResource(R.string.last_updated, DateFormat.getDateTimeInstance(
                             DateFormat.SHORT, DateFormat.SHORT).format(Date(state.updated)))) }
                         for (app in catalog.apps) {
-                            item { Action(app.name, app.version, icon = app.iconUrl) { detail(app.packageName) } }
+                            item { Action(appName(app.packageName, app.name), app.version, icon = app.iconUrl) { detail(app.packageName) } }
                         }
                     }
                 }

@@ -208,6 +208,12 @@ internal class WatchStore(
         scheduleConfirmations()
     }
 
+    /** Dopo il proprio aggiornamento: il telefono ha ancora la versione di prima. */
+    fun replaced() {
+        refresh()
+        saved.node?.let(::greet)
+    }
+
     private fun notificationsGranted() =
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 

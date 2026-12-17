@@ -60,7 +60,8 @@ class InstallRulesTest {
         assertEquals(Phase.RESUMABLE, restore(rebooted = true))
         assertEquals(Phase.INTERRUPTED, restore(sealed = null, rebooted = true))
         assertEquals(Phase.INTERRUPTED, restore(sealed = false, rebooted = true))
-        assertEquals(Phase.CONFIRM, restore(confirmation = true, rebooted = true))
+        // La finestra di prima del riavvio non vale più: serve un nuovo commit.
+        assertEquals(Phase.RESUMABLE, restore(confirmation = true, rebooted = true))
     }
 
     @Test fun recuperaSoloLaVersioneAttesa() {

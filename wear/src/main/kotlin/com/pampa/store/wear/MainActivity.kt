@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +30,7 @@ import dev.antigravity.fluidengine.wear.theme.FluidWearTheme
 class MainActivity : ComponentActivity() {
     private val app get() = application as WearApplication
     private var operation by mutableStateOf<String?>(null)
+    private var confirmed = -1000L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,8 +59,7 @@ class MainActivity : ComponentActivity() {
                                     channel = { name, channel -> app.enqueue { app.store.channel(name, channel) } },
                                     confirm = { session ->
                                         if (session.phase == Phase.RESUMABLE) app.enqueue { app.installer.resume(session.sessionId) }
-                                        else if (System.currentTimeMillis() < session.expires)
-                                            InstallConfirmationActivity.open(this@MainActivity, session.sessionId)
+                                        else if (System.currentTimeMillis() < session.expires) confirm(session)
                                         else app.enqueue { app.store.refresh() }
                                     },
                                     dismiss = { name -> app.enqueue { app.store.dismiss(name) } },
@@ -82,6 +83,17 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         app.enqueue { app.store.refresh(announcePermission = true) }
+    }
+
+    private fun confirm(session: InstallSession) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - confirmed < 1000) return
+        confirmed = now
+        try {
+            startActivity(checkNotNull(session.confirmationIntent(this)))
+        } catch (error: Exception) {
+            app.enqueue { app.installer.confirmationFailed(session.sessionId, error) }
+        }
     }
 
     private fun allowInstalls() {

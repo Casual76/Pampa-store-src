@@ -43,8 +43,8 @@ internal object InstallRules {
         installed == target -> Phase.INSTALLED
         installed != null && installed > target -> Phase.SUPERSEDED
         sealed != true -> Phase.INTERRUPTED
-        confirmation -> Phase.CONFIRM
         rebooted -> Phase.RESUMABLE
+        confirmation -> Phase.CONFIRM
         phase == Phase.CONFIRM -> Phase.INTERRUPTED
         else -> Phase.COMMITTED
     }

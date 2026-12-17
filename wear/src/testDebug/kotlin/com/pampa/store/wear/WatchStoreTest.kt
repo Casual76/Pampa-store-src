@@ -39,6 +39,20 @@ internal class WatchStoreTest : WatchFixture() {
         assertEquals(WirePhase.ACCEPT, waitFor<Status>().phase)
     }
 
+    /** Senza questo il telefono mostrava insieme «Installata» e «Aggiorna» per lo Store dell'orologio. */
+    @Test fun dopoIlProprioAggiornamentoSiRipresentaSubitoAlTelefono() = scenario {
+        flush()
+        synchronized(link.messages) { link.messages.clear() }
+        val next = store()
+        next.start()
+        next.flush()
+        assertTrue(synchronized(link.messages) { link.messages.filterIsInstance<Hello>() }.isEmpty())
+        next.replaced()
+        next.flush()
+        assertEquals(BuildConfig.VERSION_CODE.toLong(), waitFor<Hello>().versionCode)
+        waitFor<Inventory>()
+    }
+
     @Test fun unNuovoIdManualeSostituisceSoloLaStessaRichiesta() = scenario { offer ->
         request(entry)
         val pending = waitFor<InstallRequest>()

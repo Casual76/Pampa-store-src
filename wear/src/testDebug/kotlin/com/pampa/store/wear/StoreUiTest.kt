@@ -142,6 +142,36 @@ class StoreUiTest {
         tap(hasContentDescription("Continua su Android", substring = true))
     }
 
+    /** Sull'orologio vero la pagina aperta era Impostazioni e la richiesta non si vedeva. */
+    @Test fun laConfermaInAttesaSiVedeDaOgniPagina() {
+        val state = mutableStateOf(StoreState(allowed = true, catalog = Catalog(listOf(weather), "r")))
+        val cancelled = mutableListOf<String>()
+        home(state.value, {}, {}, current = { state.value }, cancel = cancelled::add)
+        val waiting = hasText("Serve la conferma")
+        for (page in listOf("Impostazioni", "Catalogo", "Novità")) {
+            tap(hasText(page))
+            compose.onNode(waiting).assertDoesNotExist()
+            compose.runOnIdle { state.value = state.value.copy(sessions = listOf(session.copy(phase = Phase.COMMITTED))) }
+            compose.onNode(hasText("Installazione", substring = true)).assertDoesNotExist()
+            compose.runOnIdle { state.value = state.value.copy(sessions = listOf(session)) }
+            tap(waiting)
+            compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Continua su Android", substring = true))
+            tap(hasContentDescription("Annulla FluidWeather"))
+            compose.runOnIdle { state.value = state.value.copy(sessions = emptyList()) }
+            compose.waitForIdle()
+        }
+        assertEquals(List(3) { offer.operationId }, cancelled)
+    }
+
+    @Test fun ilNomeDiUnAppPampaEUgualeNelCatalogoESulPolso() {
+        val published = weather.copy(name = "Fluidweather")
+        val other = CatalogEntry("altra", "dev.pampa.altra", "Altra app", "1", 1, 1)
+        home(StoreState(allowed = true, catalog = Catalog(listOf(published, other), "r")), {}, {})
+        tap(hasText("Catalogo"))
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("FluidWeather"))
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Altra app"))
+    }
+
     @Test fun aggiornamentiAutomaticiHannoRuoloEStato() {
         var enabled = true
         home(StoreState(allowed = true), {}, { enabled = it })

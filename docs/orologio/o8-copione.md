@@ -1,5 +1,7 @@
 # O8 · Copione della consegna sui dispositivi veri
 
+**Eseguito il 17/12/2026. Esiti in [piano.md](piano.md), sezione «O8, esiti».** Il copione resta per le riprove.
+
 Prova del 17/12/2026 su Galaxy Watch 7 e Galaxy S25, nella finestra data dal thread dell'engine. Dura 90 minuti più 15 di
 ripristino. I minuti sono relativi al VIA (T). Il ripristino comincia **in ogni caso a T+90**.
 
@@ -13,7 +15,7 @@ Fa tutto l'operatore, tocchi compresi. Ad Alessio si chiedono al massimo due cos
 |---|---|---|---|
 | Store di prova | `com.pampa.store.debug` | telefono e orologio | Pampa Store |
 | A | `dev.pampa.fluidweather.dev` | orologio | FluidWeather (nel menu dell'orologio: Prova Store A) |
-| B | `dev.antigravity.classevivaexpressive.dev` | orologio | ClasseViva Expressive (nel menu: Prova Store B) |
+| B | `dev.antigravity.classevivaexpressive.dev` | orologio | Classeviva Expressive sul telefono, ClasseViva Expressive sull'orologio (nel menu: Prova Store B) |
 
 - Le app vere e lo Store vero dell'S25 (`com.pampa.store`) non si toccano e non si aprono.
 - Niente `adb reboot`, `logcat -c`, `adb mdns services`, `adb kill-server`. Debug senza fili, accoppiamento e Wi-Fi dell'orologio
@@ -141,7 +143,8 @@ Al passo 3 lo Store era chiuso: prima `Open-O8 telefono orologio`, 20 secondi, p
 
 `Set-O8Catalogo -A 3 -B 2 -Store 3`, «Cerca di nuovo», «Aggiorna» su Pampa Store. `Trace-O8 store 3 600`: pesa 36 MB.
 
-- [ ] Lo Store dell'orologio passa alla 3, si riapre, e il telefono lo vede ancora collegato con gli automatici attivi.
+- [ ] Lo Store dell'orologio passa alla 3 e il telefono lo vede ancora collegato, con la versione nuova e senza «Aggiorna».
+  Android chiude l'app che si aggiorna: lo schermo torna al quadrante e lo Store si riapre a mano (`Open-O8 orologio`).
 - [ ] Si annota se Android ha chiesto una conferma.
 
 ### 7 · Bluetooth (T+62, 24 minuti)
@@ -161,14 +164,14 @@ chiede ad Alessio di sbloccare. Non si prova a sbloccarlo. Quello che nel fratte
    secondi** `Set-O8Bluetooth $true`. `Trace-O8 a 5 180`.
    - [ ] Arriva entro un minuto. Il lavoro 2 non resta con `CONNECTIVITY` fra i vincoli mancanti.
    - [ ] `Get-O8Rete orologio`, prima e dopo: qual è la rete di serie con il Bluetooth collegato.
-3. **Invio interrotto.** `Set-O8Catalogo -A 5 -B 3 -Store 3`, «Cerca di nuovo», «Aggiorna» su ClasseViva Expressive. A circa il 30%
+3. **Invio interrotto.** `Set-O8Catalogo -A 5 -B 3 -Store 3`, «Cerca di nuovo», «Aggiorna» su Classeviva Expressive. A circa il 30%
    `Set-O8Bluetooth $false`, 60 secondi, `Set-O8Bluetooth $true`. `Trace-O8 b 3 600`.
    - [ ] Che cosa dicono i due schermi durante l'interruzione. B resta alla 2 finché l'invio non ricomincia da zero.
    - [ ] Se riparte da solo o serve un tocco.
 4. **Come prima.** Si aspettano 2 minuti.
    - [ ] `Get-O8Bluetooth telefono` come in `prima-telefono-altro.txt`: orologio collegato, e cuffie se lo erano. Le cuffie possono
      aspettare un gesto: si chiede ad Alessio, non si prova a ricollegarle.
-   - [ ] `Set-O8Catalogo -A 5 -B 4 -Store 3`, «Cerca di nuovo», «Aggiorna» su ClasseViva Expressive. `Trace-O8 b 4`. Arriva, e la
+   - [ ] `Set-O8Catalogo -A 5 -B 4 -Store 3`, «Cerca di nuovo», «Aggiorna» su Classeviva Expressive. `Trace-O8 b 4`. Arriva, e la
      notifica di consegna si comporta come quella del passo 2, anche al polso.
 
 ### 8 · Se avanza tempo (entro T+90)
