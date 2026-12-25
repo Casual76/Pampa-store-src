@@ -272,7 +272,8 @@ internal fun PampaStoreApp(
     val session = accountHost?.session?.state?.collectAsStateWithLifecycle()?.value ?: HostSession.SignedOut
     val accountState = accountHost?.controller?.state?.collectAsStateWithLifecycle()?.value ?: StoreAccountState()
     val signedIn = session is HostSession.SignedIn
-    val accountOffered = state.accountOffered || signedIn
+    // Un accesso che adesso non si legge resta un accesso: la scheda Account non sparisce.
+    val accountOffered = state.accountOffered || signedIn || session is HostSession.Unreadable
     // Chi ha già l'account lo usa anche se per tutti è chiuso, e lo ritrova anche dopo essere uscito.
     LaunchedEffect(signedIn, state.preferences.accountUnlocked) {
         if (signedIn && !state.preferences.accountUnlocked) viewModel.unlockAccount()
@@ -302,7 +303,7 @@ internal fun PampaStoreApp(
                         }
                         // Le pagine nascono con la prima misura: chi arriva prima di loro le aspetta.
                         navController.currentBackStackEntryFlow.first()
-                        if (target.needsAccount && accountHost?.signedIn() == null) {
+                        if (target.needsAccount && accountHost?.signedIn() == null && accountHost?.sessionUnreadable != true) {
                             // La copia salvata può essere di prima dell'apertura: il no si dice solo dopo aver chiesto alla rete.
                             navController.selectTab(Routes.Account)
                             if (!viewModel.settled { it.accountOffered }) {
@@ -435,6 +436,7 @@ internal fun PampaStoreApp(
                                         overview = rememberAccountOverview(accountHost, signedIn),
                                         people = rememberPeopleSummary(accountHost, signedIn),
                                         ready = accountHost != null,
+                                        onReread = { accountHost?.reread() ?: true },
                                     )
                                 }
                             }

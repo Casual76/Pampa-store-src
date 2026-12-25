@@ -136,7 +136,7 @@ internal class StoreAccountHost private constructor(
      * coordinate `BuildConfig.FCM_*`. Il gettone va al server con `PUT /v1/devices/{id}/push` (`{"token":"…"}`, o
      * `{"token":null}` all'uscita come verificato su `Pampa-account`).
      */
-    val push = StorePushManager(fcm, pushBackend, pollScheduler, ::signedIn) { deviceId, token ->
+    val push = StorePushManager(fcm, pushBackend, pollScheduler, ::signedIn, { sessionUnreadable }) { deviceId, token ->
         api.change("PUT", "/v1/devices/${StoreAccountApi.segment(deviceId)}/push", buildJsonObject { put("token", token) })
     }
 
@@ -189,9 +189,21 @@ internal class StoreAccountHost private constructor(
     private var placesMigrated = false
     private val placeSyncLock = Mutex()
     private val backupLock = Mutex()
+    private val rereadLock = Any()
+    /** L'ultima cosa vista è una sessione che non si leggeva: quella che arriva dopo è un ritorno, non un ingresso nuovo. */
+    @Volatile private var wasUnreadable = false
 
     init {
         session.restore()
+        afterRestore()
+        scope.launch { retryLater { people.completePendingPersonaResetIfNeeded() } }
+        scope.launch { retryLater { appearance.initialize() } }
+        scope.launch { retryLater { preparePlaces() } }
+    }
+
+    /** Quello che segue la lettura della sessione dal disco: all'avvio, e quando se ne legge una che prima non si leggeva. */
+    private fun afterRestore() {
+        wasUnreadable = sessionUnreadable
         // E-318 · Un elenco che non si legge vale «ci sono»: su questa risposta si cancella la persona.
         val sessionFilesPresent = !File(root, "session").surelyEmpty()
         cachedHasRecovery = readPersistedRecoveryFlag(signedIn()?.accountId)
@@ -213,9 +225,22 @@ internal class StoreAccountHost private constructor(
         // disco durante un restore fallito (A1), non si cancella nulla.
         people.onSession(session.state.value, restored = true, sessionFilesPresent = sessionFilesPresent)
         syncPush()
-        scope.launch { retryLater { people.completePendingPersonaResetIfNeeded() } }
-        scope.launch { retryLater { appearance.initialize() } }
-        scope.launch { retryLater { preparePlaces() } }
+    }
+
+    /** E-318 · C'è un accesso ma adesso non si legge. Non è un'uscita: niente si cancella, si scollega o si spegne. */
+    val sessionUnreadable: Boolean get() = session.state.value is HostSession.Unreadable
+
+    /**
+     * Riprova a leggere un accesso che non si leggeva: a ogni ritorno nello Store, allo sblocco, al campanello e quando lo chiede
+     * la persona. Falso se ancora non si sa se qualcuno è dentro.
+     */
+    fun rereadSession(): Boolean = synchronized(rereadLock) {
+        if (!sessionUnreadable) return true
+        session.restore()
+        if (sessionUnreadable) return false
+        afterRestore()
+        publish(listOf("state"))
+        true
     }
 
     private fun watchingRevocation(http: AccountHttp) = AccountHttp { base, request ->
@@ -246,6 +271,7 @@ internal class StoreAccountHost private constructor(
     fun signedIn(): HostSession.SignedIn? = session.state.value as? HostSession.SignedIn
 
     fun updateHasRecovery(value: Boolean) {
+        if (sessionUnreadable) return
         val accountId = signedIn()?.accountId
         val changed = synchronized(stateMetaLock) {
             val effective = accountId != null && value
@@ -454,11 +480,7 @@ internal class StoreAccountHost private constructor(
 
     /** Q-36 punto 2b · Sblocco del dispositivo (`ACTION_USER_PRESENT` / `ACTION_USER_UNLOCKED`). */
     fun onDeviceUnlocked() {
-        if (signedIn() == null && !File(root, "session").surelyEmpty()) {
-            session.restore()
-            // Rientrati dopo un errore di passaggio: la persona che era rimasta sul telefono si ricollega.
-            if (signedIn() != null) people.onSession(session.state.value, restored = true, sessionFilesPresent = true)
-        }
+        rereadSession()
         if (signedIn() == null || !keyring.hasCustody) return
         refreshWorkKeysAndNotify(force = false)
     }
@@ -562,9 +584,16 @@ internal class StoreAccountHost private constructor(
     }
 
     private fun sessionChanged(what: List<String>) {
+        if (sessionUnreadable) {
+            wasUnreadable = true
+            publish(what)
+            return
+        }
+        val back = wasUnreadable
+        wasUnreadable = false
         val current = signedIn()
         // Persone e Chat prima di avvisare le app: all'uscita la coda di Mail e la persona se ne vanno subito.
-        people.onSession(session.state.value)
+        people.onSession(session.state.value, restored = back)
         syncPush()
         if (current == null) {
             synchronized(stateMetaLock) {

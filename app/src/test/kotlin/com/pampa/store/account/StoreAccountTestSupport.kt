@@ -14,6 +14,7 @@ import dev.antigravity.fluidengine.account.host.testing.SoftwareDeviceKey
 import dev.antigravity.fluidengine.auth.FluidWebAuthnJson
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +59,22 @@ internal fun loginPayload(
     put("refreshToken", "test-refresh-$id")
     put("expiresIn", expiresIn)
     put("prfDoor", true)
+}
+
+/**
+ * Il percorso c'è ma risponde con un errore che non è «non esiste», come un disco che per un attimo non legge: un collegamento
+ * che punta a se stesso. Vale anche per chi prova da amministratore, a cui togliere i permessi non basta.
+ */
+internal inline fun File.whileUnreadable(block: () -> Unit) {
+    val real = File(parentFile, "$name.vero")
+    check(renameTo(real))
+    Files.createSymbolicLink(toPath(), toPath())
+    try {
+        block()
+    } finally {
+        Files.deleteIfExists(toPath())
+        check(real.renameTo(this))
+    }
 }
 
 internal class TestPhone(

@@ -107,7 +107,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 
-internal fun HostSession.asAccountState(state: StoreAccountState): AccountState = when (this) {
+/** `null`: c'è un accesso, ma adesso non si legge. Chi lo disegna non deve invitare a entrare. */
+internal fun HostSession.asAccountState(state: StoreAccountState): AccountState? = when (this) {
+    is HostSession.Unreadable -> null
     HostSession.SignedOut -> AccountState.SignedOut
     is HostSession.SignedIn -> {
         val name = state.profile?.text("displayName")?.takeIf(String::isNotBlank) ?: displayName
@@ -194,6 +196,10 @@ internal fun AccountHubPage(
 ) {
     val activity = LocalContext.current.hubActivity() ?: return
     val session by host.session.state.collectAsStateWithLifecycle()
+    // L'aspetto non è dell'account: funziona comunque. Le altre pagine offrirebbero di entrare a chi è già dentro.
+    if (session is HostSession.Unreadable && route != Routes.AccountAppearance) {
+        return HubScreen(R.string.tab_account, back) { item { UnreadableCard(host::reread) } }
+    }
     val state by host.controller.state.collectAsStateWithLifecycle()
     val page = HubPage(host, session, state, activity, lock, rememberCoroutineScope(), open, back, credentials ?: AndroidAccountCredentials(activity, lock))
 
@@ -244,6 +250,34 @@ private fun AccountHubRoute(
         Routes.AccountChat -> ChatHubPage(page, storeState)
         Routes.AccountPersonDetail -> PersonDetailPage(page, argument.orEmpty())
     }
+}
+
+internal suspend fun StoreAccountHost.reread(): Boolean = withContext(Dispatchers.IO) { rereadSession() }
+
+/** L'accesso c'è ma adesso il telefono non lo legge (E-318): si dice, e si riprova. Mai «entra»: chi legge è già dentro. */
+@Composable
+internal fun UnreadableCard(reread: suspend () -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var working by remember { mutableStateOf(false) }
+    var again by remember { mutableStateOf(false) }
+    AccountStatusCard(
+        AccountGlyph.Lock, stringResource(R.string.acct_unreadable_title),
+        stringResource(if (again) R.string.acct_unreadable_again else R.string.acct_unreadable_text), hue = AccountHue.Amber,
+        modifier = Modifier.testTag("account-unreadable"),
+        actions = listOf(
+            AccountAction(stringResource(if (working) R.string.acct_unreadable_working else R.string.status_retry), enabled = !working) {
+                working = true
+                scope.launch {
+                    try {
+                        again = !reread()
+                    } finally {
+                        working = false
+                    }
+                }
+            },
+        ),
+        working = working,
+    )
 }
 
 /** Una pagina dell'account aperta prima del suo portachiavi: aspetta, e diventa quella vera da sola. */

@@ -84,12 +84,15 @@ internal fun AccountScreen(
     state: StoreUiState,
     onRefresh: () -> Unit,
     open: (String) -> Unit,
-    account: AccountState = AccountState.SignedOut,
+    /** `null` se un accesso c'è ma adesso non si legge. */
+    account: AccountState? = AccountState.SignedOut,
     hub: StoreAccountState = StoreAccountState(),
     overview: AccountOverview = AccountOverview(),
     people: PeopleSummary? = null,
     /** Falso finché il portachiavi dell'account non è pronto: la pagina aspetta invece di dire «non sei entrato». */
     ready: Boolean = true,
+    /** Riprova a leggere l'accesso: vero se adesso si legge. */
+    onReread: suspend () -> Boolean = { true },
 ) {
     val profile = (account as? AccountState.SignedIn)?.profile
     val metrics = rememberFluidScreenMetrics()
@@ -98,6 +101,8 @@ internal fun AccountScreen(
     val body: @Composable ColumnScope.() -> Unit = {
         if (!ready) {
             FluidCard(glass = true) { FluidSkeletonRow() }
+        } else if (account == null) {
+            UnreadableCard(onReread)
         } else if (profile == null) {
             if (hub.hasRemoteExit) {
                 FluidInlineMessage(stringResource(R.string.hub_remote_exit), tone = FluidTone.Warning, glass = true)
@@ -141,7 +146,7 @@ internal fun AccountScreen(
                         PeopleAccountRows(people, hub, open)
                     }
                 })
-            } else if (ready) {
+            } else if (ready && account != null) {
                 add(FluidColumnSection("device") { LocalSection(open) })
             }
             add(FluidColumnSection("store") { StoreSection(state, open) })

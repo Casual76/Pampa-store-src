@@ -439,6 +439,7 @@ internal class StoreAccountController(
      * controllo di ripiego, che hanno pochi secondi e vogliono sapere quando è finito.
      */
     suspend fun refreshNow() {
+        if (!host.rereadSession()) return
         if (host.signedIn() == null) {
             _state.update { it.copy(hasRemoteExit = session.lastRemoteExit != 0L, hasCustody = false) }
             return
@@ -454,6 +455,7 @@ internal class StoreAccountController(
      * invece di saltare il controllo se il controller era momentaneamente occupato.
      */
     suspend fun checkRevocationOrRefresh() {
+        if (!host.rereadSession()) return
         if (host.signedIn() == null) {
             _state.update { it.copy(hasRemoteExit = session.lastRemoteExit != 0L, hasCustody = false) }
             return
@@ -620,6 +622,7 @@ internal class StoreAccountController(
     ): Boolean {
         val chosenName = personName(name).takeIf { it.isNotEmpty() && birthYear != null && host.ageGate.plausible(birthYear) }
             ?: throw StoreAccountInput(R.string.hub_registration_required)
+        readableOrStop()
         if (!host.ageGate.allows(checkNotNull(birthYear))) return false
         plan(WorkStep.Prepare, WorkStep.MakePasskey, WorkStep.CreateAccount, WorkStep.Encrypt)
         val challenge = api.challenge("/v1/passkeys/register/options", buildJsonObject {
@@ -790,6 +793,7 @@ internal class StoreAccountController(
     }
 
     suspend fun recoveryLogin(text: String) {
+        readableOrStop()
         val code = parsedRecovery(text)
         plan(WorkStep.CheckCode, WorkStep.SignIn, WorkStep.OpenData)
         val response = redeem(code)
@@ -808,7 +812,7 @@ internal class StoreAccountController(
                 preserveUsedCode = prepared,
             )
         } catch (e: Throwable) {
-            if (prepared && host.signedIn()?.accountId != accountId) host.usedCode.forget()
+            if (prepared && !host.sessionUnreadable && host.signedIn()?.accountId != accountId) host.usedCode.forget()
             throw e
         }
         if (!prepared) host.usedCode.keep(code) else host.usedCode.flushIfPending()
@@ -1888,11 +1892,22 @@ internal class StoreAccountController(
         host.syncAppearanceLater()
     }
 
+    /** E-318 · C'è già un accesso che adesso non si legge: entrarci sopra mescolerebbe due account. */
+    private fun readableOrStop() {
+        if (!host.rereadSession()) throw StoreAccountInput(R.string.acct_unreadable_title)
+    }
+
     /**
      * Chi rientra ([StoreAccountState.sessionEnded]) ha ancora qui chiavi e copie del suo account: con la passkey di un altro si
      * mescolerebbero. La sessione appena nata si chiude, e tutto resta com'era.
      */
     private suspend fun onlySameAccount(response: JsonObject) {
+        try {
+            readableOrStop()
+        } catch (e: StoreAccountInput) {
+            response.text("accessToken")?.let { closeQuietly(it) }
+            throw e
+        }
         val here = host.signedIn() ?: return
         if (response.text("accountId") == here.accountId) return
         response.text("accessToken")?.let { closeQuietly(it) }

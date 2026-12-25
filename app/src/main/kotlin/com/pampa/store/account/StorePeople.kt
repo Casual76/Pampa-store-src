@@ -338,6 +338,8 @@ internal class StorePeople(
         sessionFilesPresent: Boolean = false,
         forceNewSignIn: Boolean = false,
     ) {
+        // E-318 · C'è qualcuno, ma adesso non si legge chi: non è un'uscita, e quello che era collegato resta collegato.
+        if (state is HostSession.Unreadable) return
         val entered = synchronized(transition) {
             val s = state as? HostSession.SignedIn
             val prev = slot
@@ -1418,8 +1420,12 @@ internal class StorePeople(
          */
         override fun session(): ChatSession? {
             val current = synchronized(lock) { slot?.takeIf { it.gen == generation } } ?: return null
-            val live = sessionState() as? HostSession.SignedIn ?: return null
-            if (live.accountId != current.accountId || live.deviceId != current.deviceId) return null
+            when (val live = sessionState()) {
+                is HostSession.SignedIn -> if (live.accountId != current.accountId || live.deviceId != current.deviceId) return null
+                // Chi era dentro lo è ancora: rispondere `signed_out` farebbe buttare a Mail il suo permesso.
+                is HostSession.Unreadable -> Unit
+                HostSession.SignedOut -> return null
+            }
             return ChatSession(current.who, current.engine?.client)
         }
 

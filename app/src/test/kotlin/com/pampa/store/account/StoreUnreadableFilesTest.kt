@@ -7,7 +7,6 @@ import dev.antigravity.fluidengine.account.host.custody.RecoveryCode
 import dev.antigravity.fluidengine.people.testing.FakePeopleServer
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -419,21 +418,5 @@ class StoreUnreadableFilesTest {
     private fun PeoplePhone.assertKept(before: List<ByteArray>) = personaFiles.forEachIndexed { i, file ->
         assertTrue("${file.name} non si deve cancellare", file.exists())
         assertArrayEquals(file.name, before[i], file.readBytes())
-    }
-
-    /**
-     * Il percorso c'è ma risponde con un errore che non è «non esiste», come un disco che per un attimo non legge: un collegamento
-     * che punta a se stesso. Vale anche per chi prova da amministratore, a cui togliere i permessi non basta.
-     */
-    private inline fun File.whileUnreadable(block: () -> Unit) {
-        val real = File(parentFile, "$name.vero")
-        check(renameTo(real))
-        Files.createSymbolicLink(toPath(), toPath())
-        try {
-            block()
-        } finally {
-            Files.deleteIfExists(toPath())
-            check(real.renameTo(this))
-        }
     }
 }

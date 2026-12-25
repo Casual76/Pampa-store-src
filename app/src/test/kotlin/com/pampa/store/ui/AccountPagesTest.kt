@@ -38,6 +38,7 @@ import com.pampa.store.account.SecondDevice
 import com.pampa.store.account.TestCredentials
 import com.pampa.store.account.WorkStep
 import com.pampa.store.account.methods
+import com.pampa.store.account.whileUnreadable
 import com.pampa.store.data.StoreUiState
 import dev.antigravity.fluidengine.account.host.HostSession
 import dev.antigravity.fluidengine.account.host.custody.RecoveryCode
@@ -48,6 +49,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.theme.FluidScreenSurface
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -795,6 +797,25 @@ class AccountPagesTest {
             controller.clearNotice()
         }
         return phone
+    }
+
+    /** Engine R39.5 · Chi è dentro ma non si legge non deve trovare un invito a entrare, in nessuna pagina. */
+    @Test
+    fun aSignInThatCannotBeReadIsNotAnInvitationToSignIn() {
+        val phone = phone(Active)
+        File(phone.root, "session").whileUnreadable {
+            phone.restart()
+            show(phone, Routes.Account)
+            for (where in listOf(Routes.Account, Routes.AccountSignIn, Routes.AccountRegister, Routes.AccountProfile)) {
+                go(where)
+                assertEquals(where, 1, count(hasTestTag("account-unreadable")))
+                assertEquals(where, 0, count(hasText(text(R.string.acct_entry_create))))
+            }
+            tap(R.string.status_retry)
+            compose.waitUntil(5_000) { count(hasText(text(R.string.acct_unreadable_again))) == 1 }
+        }
+        tap(R.string.status_retry)
+        compose.waitUntil(5_000) { count(hasTestTag("account-unreadable")) == 0 }
     }
 
     private var route by mutableStateOf("")

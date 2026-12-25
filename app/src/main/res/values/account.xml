@@ -337,6 +337,10 @@
     <string name="acct_passkey_unknown">The server doesn’t recognise this passkey. Try another one, use your recovery code, or create the account.</string>
     <string name="acct_passkey_last_used">Last used %1$s</string>
     <string name="acct_badge_deleted">Deleted</string>
+    <string name="acct_unreadable_title">Can’t read your sign-in</string>
+    <string name="acct_unreadable_text">Nothing was deleted here. Try again.</string>
+    <string name="acct_unreadable_again">It still can’t be read. Try again soon; if it keeps happening, restart the device.</string>
+    <string name="acct_unreadable_working">Reading again…</string>
     <string name="acct_gone_title">The account has been deleted</string>
     <string name="acct_gone_text">It’s no longer on the server. Sign out to close it here too: apps keep what they have on this device.</string>
     <string name="acct_key_next_first">See the steps</string>
