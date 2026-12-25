@@ -192,7 +192,8 @@ internal class StoreAccountHost private constructor(
 
     init {
         session.restore()
-        val sessionFilesPresent = File(root, "session").listFiles()?.isNotEmpty() == true
+        // E-318 · Un elenco che non si legge vale «ci sono»: su questa risposta si cancella la persona.
+        val sessionFilesPresent = !File(root, "session").surelyEmpty()
         cachedHasRecovery = readPersistedRecoveryFlag(signedIn()?.accountId)
         controller.syncLocalFlags(
             hasCustody = keyring.hasCustody,
@@ -453,8 +454,10 @@ internal class StoreAccountHost private constructor(
 
     /** Q-36 punto 2b · Sblocco del dispositivo (`ACTION_USER_PRESENT` / `ACTION_USER_UNLOCKED`). */
     fun onDeviceUnlocked() {
-        if (signedIn() == null && File(root, "session").listFiles()?.isNotEmpty() == true) {
+        if (signedIn() == null && !File(root, "session").surelyEmpty()) {
             session.restore()
+            // Rientrati dopo un errore di passaggio: la persona che era rimasta sul telefono si ricollega.
+            if (signedIn() != null) people.onSession(session.state.value, restored = true, sessionFilesPresent = true)
         }
         if (signedIn() == null || !keyring.hasCustody) return
         refreshWorkKeysAndNotify(force = false)

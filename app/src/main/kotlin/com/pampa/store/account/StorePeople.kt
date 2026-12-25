@@ -58,6 +58,7 @@ import dev.antigravity.fluidengine.people.store.PeopleDispatcher
 import dev.antigravity.fluidengine.people.store.PeopleProviderMethods
 import dev.antigravity.fluidengine.people.store.StoreNotice
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.Socket
 import kotlin.concurrent.withLock
@@ -214,6 +215,8 @@ internal class StorePeople(
     private val peopleDir = File(root, "people")
     private val persona = PersonaStore(peopleDir, personVault, deps.clock)
     private val stateFile = File(peopleDir, "persone.bin")
+    /** Il file che dice se una persona c'è (`PersonaStore.exists` dell'engine). */
+    private val personaFile = File(peopleDir, "persona-lavoro.bin")
     private val ownerFile = File(peopleDir, "owner")
     private val findableFile = File(peopleDir, "findable")
     private val publishedFile = File(peopleDir, "published")
@@ -341,11 +344,13 @@ internal class StorePeople(
             if (!forceNewSignIn && s != null && prev != null && prev.accountId == s.accountId && prev.deviceId == s.deviceId) {
                 return
             }
+            var sameOwner = false
             if (prev != null) {
                 // A5 · Se si ri-adotta lo STESSO account (`forceNewSignIn`), si ruotano generazione, `signIn` e `g`
                 // chiudendo coda e socket, ma SENZA cancellare i file della persona dello stesso account sul disco.
                 val sameAccountReSignIn = forceNewSignIn && s != null && prev.accountId == s.accountId
                 leave(prev, wipeLocalFiles = !sameAccountReSignIn)
+                sameOwner = sameAccountReSignIn
             } else if (s == null) {
                 // A1 · Se i file di sessione sono ancora sul disco durante un restore, è un errore temporaneo: mai wipe.
                 if (!restored || !sessionFilesPresent) cleanupOrphans()
@@ -357,18 +362,23 @@ internal class StorePeople(
             val nextGen = ++generation
             val stored = signIns.load()
             val entry = if (!forceNewSignIn && restored && stored != null && stored.accountId == s.accountId && stored.deviceId == s.deviceId) {
+                sameOwner = true
                 stored
             } else {
                 // A5 · Se la scrittura del tag fallisce, non si consegna un tag non persistito.
                 signIns.renew(s.accountId, s.deviceId)
             }
-            // Isolamento: cancella i file locali solo se il proprietario è esplicitamente un altro account (mai su I/O error).
-            when (val owner = readOwner()) {
-                is OwnerRead.Present -> if (owner.accountId != s.accountId && hasLocalData()) wipeLocal(null)
-                OwnerRead.Missing -> if (hasLocalData()) wipeLocal(null)
-                OwnerRead.Unreadable -> Unit
+            // Isolamento: cancella i file locali solo se il proprietario è di sicuro un altro account, o di sicuro non c'è (E-318).
+            // Un proprietario che non si legge non cancella niente, e la persona si collega solo se si sa già che è di chi è dentro.
+            val mine = when (val owner = readOwner()) {
+                is OwnerRead.Present -> (owner.accountId == s.accountId).also { if (!it) wipeLocal(null) }
+                OwnerRead.Missing -> {
+                    if (hasLocalData()) wipeLocal(null)
+                    false
+                }
+                OwnerRead.Unreadable -> sameOwner
             }
-            val engine = if (persona.exists) runCatching { buildEngine(nextGen, s.accountId, s.deviceId) }.getOrNull() else null
+            val engine = if (mine && persona.exists) runCatching { buildEngine(nextGen, s.accountId, s.deviceId) }.getOrNull() else null
             synchronized(lock) { slot = Slot(nextGen, s.accountId, s.deviceId, ChatSignIn(s.accountId, entry.tag), engine) }
             engine
         }
@@ -423,6 +433,9 @@ internal class StorePeople(
         for (f in listOf(ownerFile, findableFile, publishedFile, pendingResetFile)) runCatching { f.delete() }
     }
 
+    /** Un disco che non risponde non è la rete che manca: chi tocca deve leggere «riprova», non «controlla la connessione». */
+    private fun notReadable(e: Exception): Exception = if (e is IOException) StoreAccountInput(R.string.hub_operation_failed) else e
+
     private fun wipeSeals() {
         val dir = sealsFile.parentFile ?: return
         dir.listFiles { f -> f.name.startsWith(sealsFile.name) }.orEmpty().forEach { f ->
@@ -431,20 +444,43 @@ internal class StorePeople(
         }
     }
 
-    private fun readOwner(): OwnerRead {
-        if (!ownerFile.exists()) return OwnerRead.Missing
-        return try {
-            val text = ownerFile.readText().trim()
-            if (text.isBlank()) OwnerRead.Missing else OwnerRead.Present(text)
-        } catch (_: Exception) {
-            OwnerRead.Unreadable
+    /** Un file vuoto è una scrittura rimasta a metà, non un proprietario che manca. */
+    private fun readOwner(): OwnerRead = try {
+        when (val text = ownerFile.readOrAbsent()?.decodeToString()?.trim()) {
+            null -> OwnerRead.Missing
+            "" -> OwnerRead.Unreadable
+            else -> OwnerRead.Present(text)
         }
+    } catch (_: Exception) {
+        OwnerRead.Unreadable
+    }
+
+    /**
+     * Ricollega la persona già sul telefono, se all'avvio non si era potuto. `null` se di sicuro non ce n'è una da tenere; con un
+     * dubbio è un'eccezione: «non lo so» non deve mai far nascere una persona nuova sopra quella di prima (E-318).
+     */
+    private fun reconnectLocked(s: Slot): Engine? {
+        if (!personaFile.presentOrThrow()) return null
+        when (val owner = readOwner()) {
+            OwnerRead.Missing -> return null
+            is OwnerRead.Present -> if (owner.accountId != s.accountId) throw StoreAccountInput(R.string.hub_operation_failed)
+            OwnerRead.Unreadable -> throw StoreAccountInput(R.string.hub_operation_failed)
+        }
+        val built = buildEngine(s.gen, s.accountId, s.deviceId)
+        synchronized(lock) {
+            if (slot === s && generation == s.gen) slot = Slot(s.gen, s.accountId, s.deviceId, s.who, built)
+        }
+        return built
     }
 
     private fun writeOwner(accountId: String) {
         peopleDir.mkdirs()
         val tmp = File(peopleDir, "owner.tmp")
-        tmp.writeText(accountId)
+        // Prima sul disco, poi col suo nome: se il telefono si spegne qui in mezzo non resta un proprietario vuoto.
+        FileOutputStream(tmp).use {
+            it.write(accountId.encodeToByteArray())
+            it.fd.sync()
+        }
         if (!tmp.renameTo(ownerFile)) {
             ownerFile.writeText(accountId)
             tmp.delete()
@@ -557,9 +593,18 @@ internal class StorePeople(
     private suspend fun restoreFromServer(creating: Boolean): Boolean {
         val sync = peopleSync ?: return false
         val current = synchronized(lock) { slot } ?: return false
-        if (current.engine != null && current.engine.persona.exists) {
-            runCatching { sync.pullRubrica(current.accountId, current.engine.client) }
+        val here = if (current.engine != null) current.engine.takeIf { it.persona.exists } else try {
+            withContext(Dispatchers.IO) { synchronized(transition) { slot?.takeIf { it === current }?.let(::reconnectLocked) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (creating) throw notReadable(e)
+            return false
+        }
+        if (here != null) {
+            runCatching { sync.pullRubrica(current.accountId, here.client) }
             withContext(Dispatchers.IO) { refresh() }
+            updateSocketState()
             return true
         }
         val gen = current.gen
@@ -858,6 +903,12 @@ internal class StorePeople(
             synchronized(transition) {
                 val s = slot ?: throw StoreAccountInput(R.string.hub_signin_required)
                 s.engine?.let { return@synchronized it }
+                val here = try {
+                    reconnectLocked(s)
+                } catch (e: IOException) {
+                    throw notReadable(e)
+                }
+                if (here != null) return@synchronized here
                 // Nessun avanzo di una persona di prima: la nuova parte da zero.
                 wipeLocal(null)
                 val fencedVault = FencedPersonVault(personVault, s.gen) { generation }
@@ -1121,7 +1172,7 @@ internal class StorePeople(
             peopleDir.mkdirs()
             // Se esiste già un segno per lo stesso account (es. ripresa dopo risposta persa quando il server è già
             // sull'epoca nuova), conserviamo l'epoca di partenza più bassa per non saltare il reset persona.
-            val existing = pendingResetFile.takeIf(File::exists)?.readText()?.split('|', limit = 3)
+            val existing = pendingResetFile.readOrAbsent()?.decodeToString()?.split('|', limit = 3)
             val keptEpoch = if (existing != null && existing.size == 3 && existing[0] == accountId) {
                 existing[1].toIntOrNull()?.let { minOf(it, epochBeforeReset) } ?: epochBeforeReset
             } else {
@@ -1134,9 +1185,8 @@ internal class StorePeople(
 
     /** Riprende un reset persona interrotto dopo che la custodia salvata ha superato l'epoca registrata (A4). */
     suspend fun completePendingPersonaResetIfNeeded() {
-        if (!pendingResetFile.exists()) return
         val current = synchronized(lock) { slot } ?: return
-        val raw = runCatching { pendingResetFile.readText() }.getOrNull() ?: return
+        val raw = runCatching { pendingResetFile.readOrAbsent()?.decodeToString() }.getOrNull() ?: return
         val parts = raw.split('|', limit = 3)
         if (parts.isEmpty() || parts[0] != current.accountId) return
         val (epochBefore, name) = if (parts.size == 3 && parts[1].toIntOrNull() != null) {
@@ -1155,11 +1205,18 @@ internal class StorePeople(
      * `personaChanged()`, quando `PeopleChatHost.people` dà già il cliente nuovo.
      */
     suspend fun personaAfterReset(fallbackName: String, expectedGen: Long? = null) {
+        var later = false
         val engine = withContext(Dispatchers.IO) {
             synchronized(transition) {
                 val s = slot ?: return@synchronized null
                 if (expectedGen != null && s.gen != expectedGen) return@synchronized null
-                val wasActive = persona.exists
+                // E-318 · Se non si sa se una persona c'era, non si tocca niente: il segno del reset resta, e il prossimo giro riprova.
+                val wasActive = try {
+                    personaFile.presentOrThrow()
+                } catch (_: IOException) {
+                    later = true
+                    return@synchronized null
+                }
                 val name = runCatching { (s.engine?.persona ?: persona).identity()?.card?.name }.getOrNull() ?: fallbackName
                 closeSocket()
                 val nextGen = ++generation
@@ -1187,6 +1244,7 @@ internal class StorePeople(
                 fresh
             }
         }
+        if (later) return
         runCatching { pendingResetFile.delete() }
         runCatching { chatMethods.personaChanged() }
         if (engine != null) {
