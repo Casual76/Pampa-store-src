@@ -87,6 +87,9 @@ non firmata sulla VM. `lintDebug` riporta 0 errori e 42 avvisi, `lintVitalReleas
   - sui dati mobili normali si scarica, perché l'ha chiesto chi tocca, ma «Aggiorna tutto» dice prima quanti MB sono (niente `avoidsExpensive`);
   - una prova per rete a consumo, una per risparmio dati, una per roaming; quella di oggi va cambiata.
   - Le app dell'orologio che si aggiornano da sole vogliono già una rete che non costa (`PhoneWatches.kt`); quelle chieste a mano usano lo stesso `StoreInstallWork` e seguono la stessa regola.
+- **E-318 · «Non si legge» preso per «non c'è» (scritto il 25/12/2026, ramo locale `e318-file-che-non-si-leggono`, NON ancora provato).** `File.exists()` e `listFiles()` rispondono «no» anche a un errore di passaggio. Da noi portava a cancellare persona, rubrica, gruppi e sigilli in tre posti: all'avvio con la cartella `session` che non si elenca (`StoreAccountHost`), con `owner` che non si legge o è rimasto vuoto (`StorePeople.readOwner`), e toccando «Attiva Persone» quando la persona non si era potuta aprire (`activateLocked`). Regola in `StoreFiles.kt`: assente solo con `NoSuchFileException`, il resto si riprova. Prove in `StoreUnreadableFilesTest`.
+  - Con l'engine R39.5 la nostra `readOrAbsent` va sostituita con la sua. Attenzione all'import: senza `java.nio.file.NoSuchFileException` Kotlin prende la propria, e nessun file risulta mai assente.
+  - Restano, senza cancellare niente di importante: `chat-signin` che non si legge dà un segno nuovo (Mail deve ripresentarsi), `forgotten-doors.json` che non si legge si riscrive e dimentica una porta da togliere, `sync-versions.json` riparte da zero e il server risponde con un conflitto che si fonde. Da chiudere prima di aprire l'account.
 
 ## Coordinamenti esterni previsti
 
