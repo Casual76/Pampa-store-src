@@ -126,7 +126,7 @@ class WearPublisherTests(unittest.TestCase):
         mock("get_repository_default_branch", return_value="master")
         mock("inspect_source_preflight", return_value={"ready": True, "commitSha": "abc"})
         mock("resolve_token", return_value=None)
-        self.exists = mock("version_exists", return_value=False)
+        self.exists = mock("find_release", return_value=None)
         mock("today_string", return_value="2026-12-15")
         stack.enter_context(patch("subprocess.run", side_effect=self.run_tool))
 
@@ -258,7 +258,7 @@ class WearPublisherTests(unittest.TestCase):
 
     def test_telefono_obbligatorio_e_tag_immutabile(self):
         self.reject("apkPath|apk-path", apkPath="")
-        self.exists.return_value = True
+        self.exists.return_value = {"tag_name": "stable-fluidify-v2.0"}
         self.reject("tag", force=True)
 
     def test_asset_distinti_anche_con_versioni_diverse(self):

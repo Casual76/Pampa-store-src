@@ -32,10 +32,14 @@ import com.pampa.store.account.ChatAppGrant
 import com.pampa.store.account.PeopleView
 import com.pampa.store.account.PersonRow
 import com.pampa.store.account.StoreAccountHost
+import com.pampa.store.account.StoreAccountState
+import com.pampa.store.account.flag
+import com.pampa.store.account.obj
+import com.pampa.store.data.StoreUiState
 import dev.antigravity.fluidengine.account.chat.ChatPushState
 import dev.antigravity.fluidengine.account.ui.FluidWordsChangedNotice
+import dev.antigravity.fluidengine.account.ui.PampaAccountAvatar
 import dev.antigravity.fluidengine.people.ContactNotice
-import dev.antigravity.fluidengine.people.WordsView
 import dev.antigravity.fluidengine.people.chat.ChatGrantWire
 import dev.antigravity.fluidengine.people.chat.ChatPush
 import dev.antigravity.fluidengine.people.crypto.PersonCard
@@ -45,29 +49,15 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAvatar
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSecureWindowHold
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
-import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.fluid.icons.ContentCopy
-import dev.antigravity.fluidengine.ui.fluid.icons.Delete
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
-import dev.antigravity.fluidengine.ui.fluid.icons.Forum
-import dev.antigravity.fluidengine.ui.fluid.icons.Groups
-import dev.antigravity.fluidengine.ui.fluid.icons.Key
-import dev.antigravity.fluidengine.ui.fluid.icons.Lock
-import dev.antigravity.fluidengine.ui.fluid.icons.Notifications
-import dev.antigravity.fluidengine.ui.fluid.icons.PersonAdd
-import dev.antigravity.fluidengine.ui.fluid.icons.QrCode
-import dev.antigravity.fluidengine.ui.fluid.icons.QrCodeScanner
 import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
-import dev.antigravity.fluidengine.ui.fluid.icons.Search
-import dev.antigravity.fluidengine.ui.fluid.icons.Shield
-import dev.antigravity.fluidengine.ui.fluid.icons.Visibility
-import dev.antigravity.fluidengine.ui.fluid.icons.Wifi
-import dev.antigravity.fluidengine.ui.fluid.share.FluidQrCode
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -113,53 +103,39 @@ internal fun rememberPeopleSummary(host: StoreAccountHost?, signedIn: Boolean): 
     )
 }
 
-/** Le due voci vive della scheda Account (al posto del vecchio «Presto»). */
+/** Le due voci vive della scheda Account: conteggi e stati, mai un'identità o una chiave. */
 @Composable
-internal fun PeopleAccountRows(summary: PeopleSummary?, open: ((String) -> Unit)?) {
-    val signedIn = summary?.signedIn == true
-    FluidListRow(
-        title = stringResource(R.string.account_people_title),
-        subtitle = when {
-            summary == null || !signedIn -> stringResource(R.string.account_people_signed_out)
-            !summary.active -> stringResource(R.string.account_people_inactive)
+internal fun PeopleAccountRows(summary: PeopleSummary?, hub: StoreAccountState, open: (String) -> Unit) {
+    AccountRow(
+        AccountGlyph.People, stringResource(R.string.account_people_title),
+        when {
+            // «Non attivo» solo quando si sa: senza rete, o coi dati chiusi, la rubrica può esserci e non vedersi.
+            summary == null || !summary.active && (hub.unreachable || hub.profile == null) -> stringResource(R.string.acct_people_about)
+            !summary.active -> stringResource(if (hub.needsDoor) R.string.acct_open_first else R.string.account_people_inactive)
             else -> peopleCountLabel(summary.contacts, summary.requests)
         },
-        tone = FluidTone.Info,
-        leading = { Icon(FluidIcons.Groups, contentDescription = null) },
-        badge = if (summary != null && summary.requests > 0) ({ FluidGlassBadge(count = summary.requests) }) else null,
-        onClick = open?.let { { it(Routes.AccountPeople) } },
         modifier = Modifier.testTag("account-people-row"),
-    )
+        trailing = if (summary != null && summary.requests > 0) ({ FluidGlassBadge(count = summary.requests) }) else null,
+    ) { open(Routes.AccountPeople) }
     FluidListDivider()
-    FluidListRow(
-        title = stringResource(R.string.account_chat_title),
-        subtitle = if (summary == null || !signedIn) {
-            stringResource(R.string.account_chat_subtitle)
-        } else {
-            stringResource(R.string.account_chat_summary, grantLabel(summary.mailGrant), pushLabel(summary.push))
-        },
-        tone = FluidTone.Info,
-        leading = { Icon(FluidIcons.Forum, contentDescription = null) },
-        onClick = open?.let { { it(Routes.AccountChat) } },
+    AccountRow(
+        AccountGlyph.Chat, stringResource(R.string.account_chat_title),
+        stringResource(
+            when {
+                summary?.mailGrant == null -> R.string.acct_chat_about
+                summary.mailGrant == ChatGrantWire.GRANTED -> R.string.acct_chat_on
+                else -> R.string.acct_chat_off
+            },
+        ),
         modifier = Modifier.testTag("account-chat-row"),
-    )
+    ) { open(Routes.AccountChat) }
 }
 
 @Composable
 private fun peopleCountLabel(contacts: Int, requests: Int): String {
-    val people = pluralStringResource(R.plurals.people_contacts_count, contacts, contacts)
+    val people = if (contacts == 0) stringResource(R.string.acct_people_none) else pluralStringResource(R.plurals.people_contacts_count, contacts, contacts)
     return if (requests == 0) people else people + " • " + pluralStringResource(R.plurals.people_requests_count, requests, requests)
 }
-
-@Composable
-internal fun grantLabel(state: ChatGrantWire?): String = stringResource(
-    when (state) {
-        ChatGrantWire.GRANTED -> R.string.chat_granted
-        ChatGrantWire.DENIED -> R.string.chat_denied
-        ChatGrantWire.NOT_ASKED -> R.string.chat_not_asked
-        null -> R.string.chat_not_installed
-    },
-)
 
 @Composable
 internal fun pushLabel(push: ChatPush): String = stringResource(
@@ -176,34 +152,33 @@ internal fun pushLabel(push: ChatPush): String = stringResource(
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 @Composable
-private fun PeopleView.message(): String? =
-    notice?.let { stringResource(it) } ?: if (busy) stringResource(R.string.hub_working) else null
+private fun PeopleView.message(dismiss: () -> Unit): HubNote? =
+    notice?.let { hubNote(it, dismiss) } ?: if (busy) HubNote(stringResource(R.string.hub_working), FluidNotificationTone.Info, working = true) else null
 
 @Composable
 private fun PeopleScreen(
     title: String,
     back: () -> Unit,
-    message: String?,
+    message: HubNote?,
     onRefresh: (() -> Unit)?,
     content: LazyListScope.() -> Unit,
 ) {
-    val refresh = stringResource(R.string.action_refresh_catalog)
+    val refresh = stringResource(R.string.acct_refresh)
+    AccountNote(message)
     FluidScreen(
         title = title,
         onBack = back,
         toolbar = {
             if (onRefresh != null) button("people-refresh", FluidIcons.Refresh, refresh, onClick = onRefresh)
         },
-    ) {
-        if (message != null) item { FluidSectionFootnote(message) }
-        content()
-    }
+    ) { content() }
 }
 
 /** R3 · La persona nasce solo qui, col tocco su «Attiva Persone». */
 @Composable
 internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
     if (page.signedIn == null) return SignedInRequired(page, R.string.account_people_title)
+    if (page.closed) return ClosedPage(page, R.string.account_people_title)
     val people = page.host.people
     val view by people.view.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -216,7 +191,7 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
     var unblock by remember { mutableStateOf<String?>(null) }
     var rotate by rememberSaveable { mutableStateOf(false) }
     var nearby by rememberSaveable { mutableStateOf(false) }
-    var copied by remember { mutableStateOf(false) }
+    var said by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(page.signedIn.deviceId) {
         people.clearNotice()
@@ -227,7 +202,7 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
         QrScannerScreen(
             onBack = { scanning = false },
             enabled = !view.busy,
-            message = view.message(),
+            message = view.message(people::clearNotice),
             onCode = { text -> scope.launch { if (people.requestFromQr(text)) scanning = false } },
         )
         return
@@ -235,12 +210,23 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
     if (showQr) return MyQrPage(page, onBack = { showQr = false })
     if (nearby) return NearbyPage(page, onBack = { nearby = false })
 
-    val message = view.message() ?: if (copied) stringResource(R.string.people_code_copied) else null
+    val message = view.message(people::clearNotice) ?: said?.let { hubNote(it) { said = null } }
     val clipLabel = stringResource(R.string.people_code_field)
     PeopleScreen(
         stringResource(R.string.account_people_title), page.back, message,
         onRefresh = if (view.active) ({ scope.launch { runCatching { people.ring() } } }) else null,
     ) {
+        // Con i dati chiusi non si sa se la persona c'è già: attivarne una nuova taglierebbe fuori codice e contatti di prima.
+        if (!view.active && page.state.needsDoor) {
+            item {
+                AccountStatusCard(
+                    AccountGlyph.Lock, stringResource(R.string.acct_locked_title), stringResource(R.string.acct_people_locked), hue = AccountHue.Amber,
+                    modifier = Modifier.testTag("people-locked"),
+                    actions = listOf(AccountAction(stringResource(R.string.hub_open_encryption)) { page.open(Routes.AccountSecurity) }),
+                )
+            }
+            return@PeopleScreen
+        }
         if (!view.active) {
             item { FluidSectionFootnote(stringResource(R.string.people_intro)) }
             item {
@@ -249,10 +235,12 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
                         title = stringResource(R.string.people_activate),
                         subtitle = stringResource(R.string.people_activate_detail),
                         tone = FluidTone.Primary,
-                        leading = { Icon(FluidIcons.PersonAdd, contentDescription = null) },
+                        leading = { AccountIcon(AccountGlyph.PersonAdd) },
+                        leadingTile = false,
                         onClick = if (view.busy) null else ({
                             val name = page.signedIn.displayName
-                            scope.launch { people.activate(name) }
+                            val mayHaveCopy = page.state.profile?.obj("e2e")?.flag("enabled") != false
+                            scope.launch { people.activate(name, mayHaveCopy) }
                         }),
                     )
                 }
@@ -268,14 +256,15 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
                 FluidListRow(
                     title = name.ifBlank { stringResource(R.string.account_hero_eyebrow) },
                     subtitle = view.code ?: stringResource(R.string.people_code_pending),
-                    leading = { FluidAvatar(name, key = view.mineral ?: name) },
+                    leading = { PampaAccountAvatar(page.session.asAccountState(page.state), size = AccountIconSize) },
+                    leadingTile = false,
                     badge = { Icon(FluidIcons.ContentCopy, contentDescription = stringResource(R.string.people_copy_code)) },
                     disclosure = false,
                     onClick = view.code?.let { code ->
                         {
                             context.getSystemService(ClipboardManager::class.java)
                                 ?.setPrimaryClip(ClipData.newPlainText(clipLabel, code))
-                            copied = true
+                            said = R.string.people_code_copied
                         }
                     },
                 )
@@ -286,13 +275,15 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
                     checked = view.findable ?: true,
                     enabled = !view.busy,
                     onCheckedChange = { on -> scope.launch { people.setFindable(on) } },
-                    leading = { Icon(FluidIcons.Search, contentDescription = null) },
+                    leading = { AccountIcon(AccountGlyph.Find) },
+                    leadingTile = false,
                 )
                 FluidListDivider()
                 FluidListRow(
                     title = stringResource(R.string.people_show_qr),
                     subtitle = stringResource(R.string.people_qr_detail),
-                    leading = { Icon(FluidIcons.QrCode, contentDescription = null) },
+                    leading = { AccountIcon(AccountGlyph.Qr) },
+                    leadingTile = false,
                     onClick = { showQr = true },
                 )
             }
@@ -304,23 +295,29 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
                 FluidListRow(
                     title = stringResource(R.string.people_scan),
                     subtitle = stringResource(R.string.people_scan_detail),
-                    leading = { Icon(FluidIcons.QrCodeScanner, contentDescription = null) },
+                    leading = { AccountIcon(AccountGlyph.Scan) },
+                    leadingTile = false,
                     onClick = if (view.busy) null else ({ scanning = true }),
                 )
                 FluidListDivider()
                 FluidListRow(
                     title = stringResource(R.string.people_add_code),
                     subtitle = stringResource(R.string.people_add_code_detail),
-                    leading = { Icon(FluidIcons.PersonAdd, contentDescription = null) },
+                    leading = { AccountIcon(AccountGlyph.PersonAdd) },
+                    leadingTile = false,
                     onClick = if (view.busy) null else ({ addByCode = true }),
                 )
-                FluidListDivider()
-                FluidListRow(
-                    title = stringResource(R.string.people_nearby),
-                    subtitle = stringResource(if (people.nearbyAvailable) R.string.people_nearby_detail else R.string.people_nearby_off),
-                    leading = { Icon(FluidIcons.Wifi, contentDescription = null) },
-                    onClick = { nearby = true },
-                )
+                // Senza il collegamento diretto non porta da nessuna parte: compare il giorno che funziona.
+                if (people.nearbyAvailable) {
+                    FluidListDivider()
+                    FluidListRow(
+                        title = stringResource(R.string.people_nearby),
+                        subtitle = stringResource(R.string.people_nearby_detail),
+                        leading = { AccountIcon(AccountGlyph.Nearby) },
+                        leadingTile = false,
+                        onClick = { nearby = true },
+                    )
+                }
             }
         }
 
@@ -333,7 +330,8 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
                         FluidListRow(
                             title = stringResource(R.string.people_request_from, r.name),
                             subtitle = r.greeting.ifBlank { r.code },
-                            leading = { FluidAvatar(r.name, key = r.mineral) },
+                            leading = { FluidAvatar(r.name, key = r.mineral, size = AccountIconSize) },
+                            leadingTile = false,
                             onClick = if (view.busy) null else ({ request = r.n }),
                         )
                     }
@@ -364,7 +362,8 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
                         FluidListRow(
                             title = stringResource(R.string.people_blocked_row, b.label),
                             subtitle = stringResource(R.string.people_unblock),
-                            leading = { Icon(FluidIcons.Shield, contentDescription = null) },
+                            leading = { AccountIcon(AccountGlyph.Block) },
+                            leadingTile = false,
                             onClick = if (view.busy) null else ({ unblock = b.mailbox }),
                         )
                     }
@@ -379,7 +378,8 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
                     title = stringResource(R.string.people_rotate),
                     subtitle = stringResource(R.string.people_rotate_subtitle),
                     tone = FluidTone.Warning,
-                    leading = { Icon(FluidIcons.Key, contentDescription = null) },
+                    leading = { AccountIcon(AccountGlyph.Security, hue = AccountHue.Green) },
+                    leadingTile = false,
                     onClick = if (view.busy) null else ({ rotate = true }),
                 )
             }
@@ -438,7 +438,7 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
         }
     }
     if (rotate) HubConfirm(R.string.people_rotate, R.string.people_rotate_detail, { rotate = false }, confirm = R.string.people_rotate_confirm, destructive = true) {
-        scope.launch { people.rotateWork() }
+        scope.launch { if (people.rotateWork() != null) said = R.string.acct_done_people_keys }
     }
 }
 
@@ -455,7 +455,8 @@ private fun ContactRow(c: PersonRow, onClick: () -> Unit) {
                 else -> R.string.people_not_verified
             },
         ),
-        leading = { FluidAvatar(c.name, key = c.mineral) },
+        leading = { FluidAvatar(c.name, key = c.mineral, size = AccountIconSize) },
+        leadingTile = false,
         badge = when {
             changed -> ({ FluidStatusBadge(stringResource(R.string.people_words_changed_short), tone = FluidTone.Warning) })
             c.verified -> ({ FluidStatusBadge(stringResource(R.string.people_verified_short), tone = FluidTone.Success) })
@@ -489,15 +490,15 @@ private fun MyQrPage(page: HubPage, onBack: () -> Unit) {
     var text by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(attempt) { text = people.newQr() }
-    PeopleScreen(stringResource(R.string.people_show_qr), onBack, view.message(), onRefresh = { attempt++ }) {
+    PeopleScreen(stringResource(R.string.people_show_qr), onBack, view.message(people::clearNotice), onRefresh = { attempt++ }) {
         item { FluidSectionFootnote(stringResource(R.string.people_qr_detail)) }
         val current = text
         if (current != null) item {
             val matrix = remember(current) { runCatching { FluidZxingQr.encode(current) }.getOrNull() }
-            if (matrix != null) FluidQrCode(
+            if (matrix != null) AccountQrCode(
                 matrix,
-                contentDescription = stringResource(R.string.people_qr_description),
-                modifier = Modifier.fillMaxWidth().testTag("people-my-qr"),
+                description = stringResource(R.string.people_qr_description),
+                modifier = Modifier.testTag("people-my-qr"),
             )
         }
         item {
@@ -521,7 +522,7 @@ private fun NearbyPage(page: HubPage, onBack: () -> Unit) {
     PeopleScreen(stringResource(R.string.people_nearby), {
         session?.let { s -> scope.launch { people.nearbyCancel(s) } }
         onBack()
-    }, view.message(), onRefresh = null) {
+    }, view.message(people::clearNotice), onRefresh = null) {
         if (!people.nearbyAvailable) {
             item { FluidSectionFootnote(stringResource(R.string.people_nearby_unavailable)) }
             item { FluidListGroup(glass = true) { HubRow(R.string.hub_cancel, onClick = onBack) } }
@@ -535,7 +536,8 @@ private fun NearbyPage(page: HubPage, onBack: () -> Unit) {
                     FluidListRow(
                         title = stringResource(R.string.people_nearby_start),
                         subtitle = "",
-                        leading = { Icon(FluidIcons.Wifi, contentDescription = null) },
+                        leading = { AccountIcon(AccountGlyph.Nearby) },
+                        leadingTile = false,
                         onClick = if (view.busy) null else ({ scope.launch { session = people.nearbyStart() } }),
                     )
                 }
@@ -551,7 +553,8 @@ private fun NearbyPage(page: HubPage, onBack: () -> Unit) {
                     FluidListRow(
                         title = stringResource(R.string.people_nearby_same),
                         subtitle = current.peer.name,
-                        leading = { Icon(FluidIcons.Check, contentDescription = null) },
+                        leading = { AccountIcon(AccountGlyph.ShieldOk) },
+                        leadingTile = false,
                         onClick = if (view.busy) null else ({
                             scope.launch {
                                 if (people.nearbyConfirm(current) != null) {
@@ -579,6 +582,7 @@ private fun NearbyPage(page: HubPage, onBack: () -> Unit) {
 @Composable
 internal fun PersonDetailPage(page: HubPage, code: String) {
     if (page.signedIn == null) return SignedInRequired(page, R.string.account_people_title)
+    if (page.closed) return ClosedPage(page, R.string.account_people_title)
     val people = page.host.people
     val view by people.view.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -593,7 +597,7 @@ internal fun PersonDetailPage(page: HubPage, code: String) {
         bound = people.boundWords(code)
     }
 
-    PeopleScreen(contact?.name ?: stringResource(R.string.account_people_title), page.back, view.message(), onRefresh = {
+    PeopleScreen(contact?.name ?: stringResource(R.string.account_people_title), page.back, view.message(people::clearNotice), onRefresh = {
         scope.launch { runCatching { people.ring() } }
     }) {
         if (contact == null) {
@@ -605,7 +609,8 @@ internal fun PersonDetailPage(page: HubPage, code: String) {
                 FluidListRow(
                     title = contact.name,
                     subtitle = contact.code,
-                    leading = { FluidAvatar(contact.name, key = contact.mineral) },
+                    leading = { FluidAvatar(contact.name, key = contact.mineral, size = AccountIconSize) },
+                    leadingTile = false,
                     disclosure = false,
                 )
                 FluidListDivider()
@@ -619,7 +624,8 @@ internal fun PersonDetailPage(page: HubPage, code: String) {
                     ),
                     subtitle = stringResource(R.string.people_verified_detail),
                     tone = if (contact.verified) FluidTone.Success else FluidTone.Warning,
-                    leading = { Icon(if (contact.verified) FluidIcons.Check else FluidIcons.Lock, contentDescription = null) },
+                    leading = { AccountIcon(if (contact.verified) AccountGlyph.ShieldOk else if (contact.accepted) AccountGlyph.ShieldWarning else AccountGlyph.Waiting) },
+                    leadingTile = false,
                     disclosure = false,
                 )
             }
@@ -649,7 +655,8 @@ internal fun PersonDetailPage(page: HubPage, code: String) {
                     FluidListRow(
                         title = current.view.words.joinToString("  ·  "),
                         subtitle = stringResource(R.string.people_words_compare),
-                        leading = { Icon(FluidIcons.Visibility, contentDescription = null) },
+                        leading = { AccountIcon(AccountGlyph.Words) },
+                        leadingTile = false,
                         disclosure = false,
                     )
                     if (!contact.verified || contact.notice != null) {
@@ -658,7 +665,8 @@ internal fun PersonDetailPage(page: HubPage, code: String) {
                             title = stringResource(R.string.people_mark_verified),
                             subtitle = "",
                             tone = FluidTone.Success,
-                            leading = { Icon(FluidIcons.Check, contentDescription = null) },
+                            leading = { AccountIcon(AccountGlyph.ShieldOk) },
+                            leadingTile = false,
                             onClick = if (view.busy) null else ({
                                 scope.launch {
                                     if (!people.markVerified(code, expected = current)) {
@@ -677,7 +685,8 @@ internal fun PersonDetailPage(page: HubPage, code: String) {
                     title = stringResource(R.string.people_block),
                     subtitle = stringResource(R.string.people_block_detail),
                     tone = FluidTone.Warning,
-                    leading = { Icon(FluidIcons.Shield, contentDescription = null) },
+                    leading = { AccountIcon(AccountGlyph.Block) },
+                    leadingTile = false,
                     onClick = if (view.busy) null else ({ block = true }),
                 )
                 FluidListDivider()
@@ -685,7 +694,8 @@ internal fun PersonDetailPage(page: HubPage, code: String) {
                     title = stringResource(R.string.people_remove),
                     subtitle = stringResource(R.string.people_remove_subtitle),
                     tone = FluidTone.Danger,
-                    leading = { Icon(FluidIcons.Delete, contentDescription = null) },
+                    leading = { AccountIcon(AccountGlyph.Delete) },
+                    leadingTile = false,
                     onClick = if (view.busy) null else ({ remove = true }),
                 )
             }
@@ -705,8 +715,9 @@ internal fun PersonDetailPage(page: HubPage, code: String) {
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 @Composable
-internal fun ChatHubPage(page: HubPage) {
+internal fun ChatHubPage(page: HubPage, state: StoreUiState) {
     if (page.signedIn == null) return SignedInRequired(page, R.string.account_chat_title)
+    if (page.closed) return ClosedPage(page, R.string.account_chat_title)
     val people = page.host.people
     val view by people.view.collectAsStateWithLifecycle()
     val chat by people.chat.collectAsStateWithLifecycle()
@@ -727,14 +738,15 @@ internal fun ChatHubPage(page: HubPage) {
         }
     }
 
-    PeopleScreen(stringResource(R.string.account_chat_title), page.back, view.message(), onRefresh = { version++ }) {
+    PeopleScreen(stringResource(R.string.account_chat_title), page.back, view.message(people::clearNotice), onRefresh = { version++ }) {
         if (!view.active) {
             item {
                 FluidListGroup(glass = true) {
                     FluidListRow(
                         title = stringResource(R.string.people_activate),
                         subtitle = stringResource(R.string.chat_needs_people),
-                        leading = { Icon(FluidIcons.PersonAdd, contentDescription = null) },
+                        leading = { AccountIcon(AccountGlyph.PersonAdd) },
+                        leadingTile = false,
                         onClick = { page.open(Routes.AccountPeople) },
                     )
                 }
@@ -746,18 +758,19 @@ internal fun ChatHubPage(page: HubPage) {
             FluidListGroup(glass = true, modifier = Modifier.testTag("chat-app-${app.packageName}")) {
                 FluidListRow(
                     title = app.name,
-                    subtitle = if (app.installed) app.packageName else "",
-                    leading = { Icon(FluidIcons.Forum, contentDescription = null) },
-                    badge = {
-                        FluidStatusBadge(
-                            grantLabel(app.state.takeIf { app.installed }),
-                            tone = when (app.state) {
-                                ChatGrantWire.GRANTED -> FluidTone.Success
-                                ChatGrantWire.DENIED -> FluidTone.Warning
-                                else -> FluidTone.Neutral
-                            },
-                        )
-                    },
+                    subtitle = stringResource(
+                        when {
+                            !app.installed -> R.string.chat_not_installed
+                            app.state == ChatGrantWire.GRANTED -> R.string.acct_chat_app_on
+                            app.state == ChatGrantWire.DENIED -> R.string.acct_chat_app_denied
+                            else -> R.string.acct_chat_app_ask
+                        },
+                    ),
+                    leading = { AccountAppIcon(app.packageName, app.name, state.iconUrl(app.packageName)) },
+                    leadingTile = false,
+                    labels = if (!app.installed || app.state != ChatGrantWire.GRANTED) null else ({
+                        FluidStatusBadge(stringResource(R.string.chat_granted), tone = FluidTone.Success)
+                    }),
                     disclosure = false,
                 )
                 if (app.installed) {
@@ -767,13 +780,17 @@ internal fun ChatHubPage(page: HubPage) {
                             title = stringResource(R.string.chat_revoke),
                             subtitle = stringResource(R.string.chat_revoke_subtitle),
                             tone = FluidTone.Danger,
+                            leading = { AccountIcon(AccountGlyph.Block, hue = AccountHue.Red) },
+                            leadingTile = false,
                             onClick = { revoke = app },
                         )
                     } else {
                         FluidListRow(
                             title = stringResource(R.string.chat_grant),
                             subtitle = stringResource(R.string.chat_grant_subtitle, app.name),
-                            tone = FluidTone.Success,
+                            // Lo scudo verde altrove vuol dire «protetto»: qui l'accesso non c'è ancora.
+                            leading = { AccountIcon(AccountGlyph.Chat) },
+                            leadingTile = false,
                             onClick = { later { people.grantChat(app.packageName) } },
                         )
                     }
@@ -795,16 +812,20 @@ internal fun ChatHubPage(page: HubPage) {
                         },
                     ),
                     tone = if (push.state == ChatPushState.FCM) FluidTone.Success else FluidTone.Info,
-                    leading = { Icon(FluidIcons.Notifications, contentDescription = null) },
+                    leading = { AccountIcon(AccountGlyph.Notifications) },
+                    leadingTile = false,
                     disclosure = false,
                 )
-                FluidListDivider()
-                FluidListRow(
-                    title = pluralStringResource(R.plurals.chat_queued, chat.queued, chat.queued),
-                    subtitle = stringResource(R.string.chat_queued_detail),
-                    leading = { Icon(FluidIcons.Forum, contentDescription = null) },
-                    disclosure = false,
-                )
+                if (chat.queued > 0) {
+                    FluidListDivider()
+                    FluidListRow(
+                        title = pluralStringResource(R.plurals.chat_queued, chat.queued, chat.queued),
+                        subtitle = stringResource(R.string.chat_queued_detail),
+                        leading = { AccountIcon(AccountGlyph.Chat) },
+                        leadingTile = false,
+                        disclosure = false,
+                    )
+                }
             }
         }
 
@@ -814,25 +835,32 @@ internal fun ChatHubPage(page: HubPage) {
                 val prefs = chat.prefs
                 FluidToggleRow(
                     title = stringResource(R.string.chat_receipts),
+                    subtitle = stringResource(R.string.acct_chat_receipts_about),
                     checked = prefs.receipts,
                     onCheckedChange = { on -> later { people.setChatPrefs(prefs.copy(receipts = on)) } },
+                    leading = { AccountIcon(AccountGlyph.Read) },
+                    leadingTile = false,
                 )
                 FluidListDivider()
                 FluidToggleRow(
                     title = stringResource(R.string.chat_typing),
+                    subtitle = stringResource(R.string.acct_chat_typing_about),
                     checked = prefs.typing,
                     onCheckedChange = { on -> later { people.setChatPrefs(prefs.copy(typing = on)) } },
+                    leading = { AccountIcon(AccountGlyph.Typing) },
+                    leadingTile = false,
                 )
                 FluidListDivider()
                 FluidToggleRow(
                     title = stringResource(R.string.chat_presence),
+                    subtitle = stringResource(R.string.acct_chat_presence_about),
                     checked = prefs.presence,
                     onCheckedChange = { on -> later { people.setChatPrefs(prefs.copy(presence = on)) } },
+                    leading = { AccountIcon(AccountGlyph.Online) },
+                    leadingTile = false,
                 )
             }
         }
-
-        item { FluidSectionFootnote(stringResource(R.string.chat_future_note), modifier = Modifier.testTag("chat-future-note")) }
     }
 
     revoke?.let { app ->

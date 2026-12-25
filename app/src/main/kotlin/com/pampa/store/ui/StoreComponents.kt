@@ -14,6 +14,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -198,7 +199,13 @@ internal fun appTagline(app: StoreApp): String =
         ?: app.entry.category
 
 @Composable
-fun AppIcon(url: String, packageName: String, name: String, modifier: Modifier = Modifier) {
+fun AppIcon(
+    url: String,
+    packageName: String,
+    name: String,
+    modifier: Modifier = Modifier,
+    shape: Shape = ContinuousCornerShape(FluidRadius.Small),
+) {
     val context = LocalContext.current
     val installedIcon = remember(packageName) {
         packageName.takeIf(String::isNotBlank)?.let {
@@ -209,7 +216,7 @@ fun AppIcon(url: String, packageName: String, name: String, modifier: Modifier =
     Box(
         modifier = modifier
             .size(38.dp)
-            .clip(ContinuousCornerShape(FluidRadius.Small))
+            .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
     ) {

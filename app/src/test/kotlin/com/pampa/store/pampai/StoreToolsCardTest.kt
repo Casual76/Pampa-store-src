@@ -151,11 +151,13 @@ class StoreToolsCardTest {
         StoreEngineFixture(context, listOf(missingName, invalidPackage, noVersion, longVersion)).use { fixture ->
             fixture.catalogReady()
             val ctx = StoreToolContext(fixture.engine, context)
-            for (app in listOf(missingName, invalidPackage, noVersion, longVersion)) {
+            for (app in listOf(missingName, invalidPackage, longVersion)) {
                 val result = AppTool().run(args(app.id), ctx).result!!
                 assertEquals(ToolOutcome.COMPLETED, result.outcome)
                 assertNull(result.card)
             }
+            // Senza un APK lo Store non la mostra, e nemmeno la racconta.
+            assertEquals(ToolOutcome.ERROR, AppTool().run(args(noVersion.id), ctx).result!!.outcome)
             val installed = InstallaTool().run(args(missingName.id), ctx).result!!
             assertEquals(ToolOutcome.COMPLETED, installed.outcome)
             assertNull(installed.card)

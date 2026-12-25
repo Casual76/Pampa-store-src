@@ -3,13 +3,16 @@ package com.pampa.store.ui
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -18,7 +21,6 @@ import com.pampa.store.R
 import com.pampa.store.account.StoreAccountInput
 import com.pampa.store.account.restoreCandidates
 import com.pampa.store.data.StoreUiState
-import dev.antigravity.fluidengine.account.BackupInfo
 import dev.antigravity.fluidengine.account.Place
 import dev.antigravity.fluidengine.account.host.AppPolicy
 import dev.antigravity.fluidengine.account.host.PlaceAccess
@@ -28,12 +30,7 @@ import dev.antigravity.fluidengine.sync.SyncFailure
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidCheckbox
-import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
-import dev.antigravity.fluidengine.ui.fluid.icons.Add
-import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
-import dev.antigravity.fluidengine.ui.fluid.icons.Security
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
-import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -78,25 +75,26 @@ internal fun PlacesPage(page: HubPage) {
 
     HubScreen(
         R.string.hub_places, page.back,
-        page.message() ?: if (offline) stringResource(R.string.hub_operation_failed) else syncStatus?.let { stringResource(it) },
-        onRefresh = ::sync,
+        page.message() ?: if (offline) hubNote(R.string.hub_operation_failed) else syncStatus?.let { hubNote(it) { syncStatus = null } },
+        // Finché il server non apre la raccolta, i luoghi restano qui e non c'è niente da aggiornare.
+        // Lo stesso per chi non ha un account da poter usare: gli si direbbe di accedere.
+        onRefresh = if (page.closed || page.signedIn == null && !LocalAccountOffered.current) null else ::sync,
     ) {
         item {
-            FluidListGroup(glass = true) {
-                HubRow(R.string.hub_place_add, icon = FluidIcons.Add, enabled = !page.state.busy) { edit = PlaceEdit(null) }
-                FluidListDivider()
-                HubRow(R.string.hub_place_access, icon = FluidIcons.Security) { page.open(Routes.AccountPlaceAccess) }
+            AccountSection(null, footnote = if (places?.isEmpty() == true) stringResource(R.string.hub_no_places) else null) {
+                for (place in places.orEmpty()) {
+                    AccountRow(
+                        AccountGlyph.Places, place.name,
+                        listOfNotNull(stringResource(placeKinds[place.kind] ?: R.string.hub_place_other), place.address).joinToString(" · "),
+                    ) { edit = PlaceEdit(place) }
+                    FluidListDivider()
+                }
+                AccountRow(AccountGlyph.Add, stringResource(R.string.hub_place_add), stringResource(R.string.acct_place_add_about), enabled = !page.state.busy) { edit = PlaceEdit(null) }
             }
         }
-        if (places?.isEmpty() == true) item { FluidSectionFootnote(stringResource(R.string.hub_no_places)) }
-        items(places.orEmpty(), key = Place::id) { place ->
-            FluidListGroup(glass = true) {
-                FluidListRow(
-                    title = place.name,
-                    subtitle = stringResource(placeKinds[place.kind] ?: R.string.hub_place_other),
-                    meta = place.address,
-                    onClick = { edit = PlaceEdit(place) },
-                )
+        item {
+            AccountSection(stringResource(R.string.acct_places_privacy)) {
+                AccountRow(AccountGlyph.Security, stringResource(R.string.hub_place_access), stringResource(R.string.acct_place_access_about)) { page.open(Routes.AccountPlaceAccess) }
             }
         }
     }
@@ -120,7 +118,7 @@ internal fun PlacesPage(page: HubPage) {
     }
 
     delete?.let { place ->
-        HubConfirm(R.string.hub_place_delete, R.string.hub_place_delete_detail, { delete = null }, destructive = true) {
+        HubConfirm(R.string.hub_place_delete, R.string.hub_place_delete_detail, { delete = null }, confirm = R.string.hub_place_delete, destructive = true) {
             page.action {
                 page.host.placesStore.delete(null, place.id)
                 if (page.host.signedIn() != null) page.host.syncPlaces()
@@ -155,7 +153,7 @@ private fun PlaceEditor(place: Place?, dismiss: () -> Unit, save: (Place) -> Uni
         },
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HubField(name, R.string.hub_place_name) { name = it }
+                HubField(name, R.string.hub_place_name, limit = 80) { name = it }
                 for ((value, label) in placeKinds) {
                     FluidCheckbox(checked = kind == value, onCheckedChange = { kind = value }, label = stringResource(label))
                 }
@@ -168,7 +166,7 @@ private fun PlaceEditor(place: Place?, dismiss: () -> Unit, save: (Place) -> Uni
 }
 
 @Composable
-internal fun PlaceAccessPage(page: HubPage) {
+internal fun PlaceAccessPage(page: HubPage, state: StoreUiState) {
     val changes by page.host.changes.collectAsStateWithLifecycle()
     var decisions by remember { mutableStateOf<Map<String, PlaceAccess>>(emptyMap()) }
     var failed by remember { mutableStateOf(false) }
@@ -191,15 +189,19 @@ internal fun PlaceAccessPage(page: HubPage) {
     val entries = (policy.apps.keys + decisions.keys).mapNotNull(policy::entryFor).filter { it.places == AppPolicy.Places.ASK }
         .sortedWith(compareBy(AppPolicy.AppEntry::name, AppPolicy.AppEntry::packageName))
 
-    HubScreen(R.string.hub_place_access, page.back, page.message() ?: if (failed) stringResource(R.string.hub_operation_failed) else null) {
-        items(entries, key = AppPolicy.AppEntry::packageName) { entry ->
-            FluidListGroup(glass = true) {
-                FluidListRow(
-                    title = entry.name,
-                    subtitle = stringResource(decisions[entry.packageName].label()),
-                    meta = entry.packageName,
-                    onClick = { app = entry },
-                )
+    HubScreen(R.string.hub_place_access, page.back, page.message() ?: if (failed) hubNote(R.string.hub_operation_failed) else null) {
+        item {
+            AccountSection(null, footnote = stringResource(R.string.acct_place_access_note)) {
+                entries.forEachIndexed { index, entry ->
+                    if (index > 0) FluidListDivider()
+                    FluidListRow(
+                        title = entry.name,
+                        subtitle = stringResource(decisions[entry.packageName].stateLabel()),
+                        leading = { AccountAppIcon(entry.packageName, entry.name, state.iconUrl(entry.packageName)) },
+                        leadingTile = false,
+                        onClick = { app = entry },
+                    )
+                }
             }
         }
     }
@@ -214,7 +216,7 @@ internal fun PlaceAccessPage(page: HubPage) {
 
         FluidAlert(
             title = entry.name,
-            message = stringResource(decisions[entry.packageName].label()),
+            message = stringResource(decisions[entry.packageName].stateLabel()),
             onDismissRequest = { app = null },
             actions = listOf(
                 FluidAlertAction(stringResource(R.string.hub_cancel), { app = null }),
@@ -244,49 +246,76 @@ internal fun placesSyncStatusMessage(result: StoreSyncResult): Int = when (resul
     }
 }
 
+/** Com'è adesso, non il comando che lo cambia: «Può leggerli», non «Consenti lettura». */
 @StringRes
-private fun PlaceAccess?.label(): Int = when (this) {
-    PlaceAccess.READ -> R.string.hub_places_read
-    PlaceAccess.READ_WRITE -> R.string.hub_places_write
+private fun PlaceAccess?.stateLabel(): Int = when (this) {
+    PlaceAccess.READ -> R.string.acct_place_reads
+    PlaceAccess.READ_WRITE -> R.string.acct_place_writes
     PlaceAccess.NONE -> R.string.hub_places_denied
     null -> R.string.hub_places_undecided
 }
 
 @Composable
 internal fun BackupPage(page: HubPage, state: StoreUiState, enqueue: (Set<String>) -> Unit) {
-    if (page.signedIn == null) return SignedInRequired(page, R.string.hub_backup)
-    var latest by remember(page.signedIn.deviceId) { mutableStateOf<BackupInfo?>(null) }
+    if (page.signedIn == null) return SignedInRequired(page, R.string.acct_sync_title)
+    if (page.closed) return ClosedPage(page, R.string.acct_sync_title)
+    val overview by page.controller.overview.collectAsStateWithLifecycle()
     var loaded by remember(page.signedIn.deviceId) { mutableStateOf(false) }
     var outcome by remember { mutableStateOf<Int?>(null) }
     var packages by remember(page.signedIn.deviceId) { mutableStateOf<Set<String>?>(null) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
+    var version by remember { mutableIntStateOf(0) }
 
-    fun refresh() = page.run({ listOfNotNull(lastBackup()) }) {
-        latest = it.firstOrNull()
+    LaunchedEffect(page.signedIn.deviceId, version) {
+        page.controller.refreshOverview(force = version > 0)
         loaded = true
     }
 
-    LaunchedEffect(page.signedIn.deviceId) {
-        try {
-            latest = withContext(Dispatchers.IO) { page.controller.lastBackup() }
-            loaded = true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            outcome = R.string.hub_backup_unavailable
+    val backups = overview.backups
+    val mine = backups?.firstOrNull { it.packageName == AppPolicy.STORE }
+    val keysClosed = page.state.needsDoor || !page.state.hasCustody
+    HubScreen(
+        R.string.acct_sync_title, page.back,
+        page.message() ?: outcome?.let { hubNote(it) { outcome = null } },
+        onRefresh = { outcome = null; version++ },
+    ) {
+        if (page.state.unreachable || loaded && backups == null) item(key = "offline") {
+            AccountOfflineCard(stringResource(R.string.acct_offline_list), page.state.busy) { version++ }
+        } else if (keysClosed && page.state.profile != null) item(key = "closed") {
+            val locked = page.state.needsDoor
+            AccountStatusCard(
+                AccountGlyph.Lock, stringResource(if (locked) R.string.acct_locked_title else R.string.acct_encrypt_title),
+                stringResource(if (locked) R.string.acct_backup_locked else R.string.acct_encrypt_text), hue = AccountHue.Amber,
+                actions = listOf(AccountAction(stringResource(if (locked) R.string.hub_open_encryption else R.string.hub_start_encryption)) {
+                    page.open(if (locked) Routes.AccountSecurity else Routes.AccountRecoveryCode)
+                }),
+            )
         }
-    }
-
-    HubScreen(R.string.hub_backup, page.back, page.message() ?: outcome?.let { stringResource(it) }, onRefresh = ::refresh) {
-        item {
-            FluidListGroup(glass = true) {
-                FluidListRow(
-                    title = stringResource(R.string.hub_last_backup),
-                    subtitle = latest?.let { hubDate(it.createdAt) } ?: stringResource(if (loaded) R.string.hub_no_backup else R.string.hub_backup_status_loading),
-                    disclosure = false,
-                )
-                FluidListDivider()
-                HubRow(R.string.hub_backup_now, enabled = !page.state.busy) {
+        item(key = "space") {
+            AccountStatusCard(AccountGlyph.Sync, stringResource(R.string.acct_space_title), stringResource(R.string.acct_space_text)) {
+                // Due voci e nessun totale: la quota della sincronizzazione non conta i backup, e un numero unico mentirebbe.
+                val waiting = stringResource(if (loaded) R.string.acct_space_unknown else R.string.acct_space_loading)
+                val sync = overview.sync
+                val saved = overview.backupSpace
+                AccountSpaceBar(stringResource(R.string.acct_space_sync), sync?.let { spaceLabel(it.bytes, it.cap) } ?: waiting, sync?.fraction ?: 0f, AccountHue.Violet)
+                AccountSpaceBar(stringResource(R.string.acct_space_backup), saved?.let { spaceLabel(it.bytes, it.cap) } ?: waiting, saved?.fraction ?: 0f, AccountHue.Blue)
+            }
+        }
+        // Una voce spenta dice perché: i dati chiusi, o ancora nessun backup da cui partire.
+        val closed = if (!keysClosed) null else if (page.state.needsDoor) R.string.acct_open_first else R.string.acct_backup_off
+        val missing = when {
+            mine != null -> null
+            backups != null -> R.string.hub_no_backup
+            else -> if (loaded) R.string.hub_backup_unavailable else R.string.hub_backup_status_loading
+        }
+        item(key = "store") {
+            AccountSection(stringResource(R.string.acct_backup_store), footnote = stringResource(R.string.acct_backup_store_note)) {
+                AccountRow(
+                    AccountGlyph.Backup, stringResource(R.string.hub_backup_now),
+                    if (closed == null && mine != null) stringResource(R.string.acct_backup_last, accountMoment(mine.createdAt))
+                    else stringResource(closed ?: missing ?: R.string.hub_no_backup),
+                    enabled = !page.state.busy && !keysClosed, disclosure = false,
+                ) {
                     page.run({ page.host.runBackup() }) {
                         outcome = when (it) {
                             is StoreBackupJob.Outcome.Uploaded -> R.string.hub_backup_done
@@ -296,17 +325,41 @@ internal fun BackupPage(page: HubPage, state: StoreUiState, enqueue: (Set<String
                             StoreBackupJob.Outcome.Offline -> R.string.hub_offline
                             is StoreBackupJob.Outcome.Failed -> R.string.hub_operation_failed
                         }
-                        if (it is StoreBackupJob.Outcome.Uploaded) refresh()
+                        if (it is StoreBackupJob.Outcome.Uploaded) version++
                     }
                 }
                 FluidListDivider()
-                HubRow(R.string.hub_restore_backup, enabled = !page.state.busy) {
+                AccountRow(
+                    AccountGlyph.Restore, stringResource(R.string.hub_restore_backup), stringResource(closed ?: missing ?: R.string.acct_restore_about),
+                    enabled = !page.state.busy && mine != null && !keysClosed,
+                ) {
                     page.run({
                         restorePackages() ?: throw StoreAccountInput(R.string.hub_no_backup)
                     }) {
                         packages = it
                         selected = state.apps.restoreCandidates(it).map { app -> app.entry.packageName }.toSet()
                     }
+                }
+            }
+        }
+        val others = backups.orEmpty().filter { it.packageName != AppPolicy.STORE }
+        if (others.isNotEmpty()) item(key = "apps") {
+            AccountSection(stringResource(R.string.acct_backup_apps), footnote = stringResource(R.string.acct_backup_apps_note)) {
+                others.forEachIndexed { index, backup ->
+                    if (index > 0) FluidListDivider()
+                    FluidListRow(
+                        title = backup.name,
+                        subtitle = stringResource(R.string.acct_backup_last, accountMoment(backup.createdAt)),
+                        leading = { AccountAppIcon(backup.packageName, backup.name, state.iconUrl(backup.packageName)) },
+                        leadingTile = false,
+                        badge = {
+                            Text(
+                                accountBytes(backup.total, LocalLocale.current.platformLocale),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        disclosure = false,
+                    )
                 }
             }
         }

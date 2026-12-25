@@ -51,7 +51,7 @@ class StoreAccountFlowsTest {
         val server = HubTestServer()
         val old = phone(server)
         val credentials = TestCredentials(true)
-        old.host.controller.register("Test Person", true, credentials)
+        old.host.controller.register("Test Person", 2000, credentials)
         assertTrue(old.host.keyring.hasCustody)
         assertTrue(old.schedule.last())
         val request = server.requests.first { it.path.endsWith("register/options") }
@@ -150,7 +150,7 @@ class StoreAccountFlowsTest {
         val credentials = TestCredentials()
         server.dropAfter = "POST /v1/keys/epochs"
         val firstHost = store.host
-        assertNotNull(firstHost.controller.perform { firstHost.controller.register("Test Person", true, credentials) })
+        assertNotNull(firstHost.controller.perform { firstHost.controller.register("Test Person", 2000, credentials) })
         assertNotNull(firstHost.signedIn())
         assertNotNull(firstHost.controller.state.value.profile)
         assertEquals(R.string.hub_offline, firstHost.controller.state.value.notice)
@@ -582,7 +582,7 @@ class StoreAccountFlowsTest {
         store.signIn()
         store.notifications.clear()
 
-        assertNull(store.host.controller.perform { store.host.controller.updateDisplayName("a".repeat(81), TestCredentials()) })
+        assertNull(store.host.controller.perform { store.host.controller.updateDisplayName("a".repeat(41), TestCredentials()) })
         assertEquals(R.string.hub_display_name_invalid, store.host.controller.state.value.notice)
 
         store.host.controller.updateDisplayName("  Nuovo Nome  ", TestCredentials())

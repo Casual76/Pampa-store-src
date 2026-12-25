@@ -1,6 +1,9 @@
 # Permesso aggiuntivo per le librerie di Google (GPL-3.0, sezione 7)
 
-Pampa Store include i moduli opzionali `engine-auth-google` (accesso con Google tramite Google Play services, Google
+**La versione pubblicata non contiene nessuna di queste librerie:** entrano solo in una build fatta con
+`-Ppampa.googleLibraries=true`. Il resto di questo testo vale per quella.
+
+Pampa Store può includere i moduli opzionali `engine-auth-google` (accesso con Google tramite Google Play services, Google
 Identity e Credential Manager per Play services) ed `engine-push-fcm` (campanello push via Firebase Cloud Messaging),
 attivi solo quando configurati esternamente tramite proprietà non tracciate in git (`local.properties` o variabili
 d'ambiente) e mai avviati prima dell'azione dell'utente o dell'accesso all'account.

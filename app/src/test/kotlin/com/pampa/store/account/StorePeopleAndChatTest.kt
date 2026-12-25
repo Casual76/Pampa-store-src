@@ -3,6 +3,7 @@ package com.pampa.store.account
 import android.content.pm.PackageInfo
 import android.content.pm.Signature
 import androidx.test.core.app.ApplicationProvider
+import com.pampa.store.R
 import dev.antigravity.fluidengine.account.AccountChatCapabilities
 import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.AccountSections
@@ -793,6 +794,34 @@ class StorePeopleAndChatTest {
         assertEquals(listOf("Bruno"), people.view.value.contacts.map { it.name })
         val restoredPid = dev.antigravity.fluidengine.people.store.PeopleChatIds(people.peopleClient()!!).pid(bruno.root)
         assertEquals(originalPid, restoredPid)
+    }
+
+    /** La copia c'è e qui non si legge, o la rete manca: creare una persona nuova taglierebbe fuori codice e contatti di prima. */
+    @Test
+    fun aCopyThatCannotBeReadNeverBecomesASecondPerson() = runBlocking {
+        val phone = phone()
+        phone.signIn()
+        val code = dev.antigravity.fluidengine.account.host.custody.RecoveryCode.generate()
+        phone.host.custody.startEncryption(code)
+        val people = phone.host.people
+        assertTrue(people.activate("Ada"))
+        val originalCode = checkNotNull(people.view.value.code)
+        people.syncCopies()
+        phone.host.controller.signOut()
+        phone.signIn(SecondDevice)
+
+        assertFalse(people.activate("Ada"))
+        assertFalse(people.exists)
+        assertEquals(R.string.people_open_data_first, people.view.value.notice)
+
+        phone.host.custody.openWithDoor(dev.antigravity.fluidengine.account.host.custody.DoorSecret.recovery(code))
+        phone.account.offline = true
+        assertFalse(people.activate("Ada"))
+        assertFalse(people.exists)
+
+        phone.account.offline = false
+        assertTrue(people.activate("Ada"))
+        assertEquals(originalCode, people.view.value.code)
     }
 
     @Test

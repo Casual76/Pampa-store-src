@@ -5,6 +5,9 @@ import com.pampa.store.wear.protocol.STORE_INDEX_OWNER
 import com.pampa.store.wear.protocol.STORE_INDEX_REPOSITORY
 import com.pampa.store.wear.protocol.StoreIndexEntry
 import com.pampa.store.wear.protocol.rawUrl
+import dev.antigravity.fluidengine.foundation.EngineFlag
+import dev.antigravity.fluidengine.foundation.EngineManifestParser
+import dev.antigravity.fluidengine.foundation.resolveEngineConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -27,7 +30,20 @@ data class CatalogFetchResult(
     val apps: List<AppEntry>,
     val storeReleases: StoreReleaseChannels,
     val warnings: List<String>,
+    val accountOpen: Boolean = false,
 )
+
+/**
+ * L'interruttore dell'Account Pampa, uno solo per tutti: `engine.flags.accountOpen` nell'indice del catalogo, che lo Store legge già.
+ * Chiuso finché l'indice non dice il contrario, quindi anche senza rete e dopo un aggiornamento.
+ */
+internal val AccountOpen = EngineFlag(key = "accountOpen", default = false)
+
+internal fun accountOpen(index: String): Boolean = runCatching {
+    resolveEngineConfig(EngineManifestParser.parse(index), STORE_PACKAGE, fetchedAtEpochMillis = null).isEnabled(AccountOpen)
+}.getOrDefault(AccountOpen.default)
+
+private const val STORE_PACKAGE = "com.pampa.store"
 
 class CatalogClient(
     private val storeRepository: RepositoryRef = RepositoryRef(
@@ -51,7 +67,7 @@ class CatalogClient(
 
         val result = if (isIndex) fetchIndexedCatalog(root) else fetchLegacyCatalog(rootText)
         val checked = CachedCatalog(result.apps, result.storeReleases).checkWatchPackages()
-        return result.copy(apps = checked.apps, storeReleases = checked.storeReleases)
+        return result.copy(apps = checked.apps, storeReleases = checked.storeReleases, accountOpen = accountOpen(rootText))
     }
 
     private suspend fun fetchIndexedCatalog(root: JsonObject): CatalogFetchResult = coroutineScope {

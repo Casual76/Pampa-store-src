@@ -24,6 +24,14 @@ class PublishedCatalogTest {
         assertEquals(RepositoryRef("Casual76", "PampAI"), entry.distribution(RepositoryRef("Casual76", "PampAI")))
     }
 
+    @Test fun `una voce ferma a un commit vale solo per gli Store di prima`() {
+        fun url(ref: String) = StoreIndexEntry("a", "Casual76", "Fluidify", ref = ref).repository().rawUrl()
+        val root = "https://raw.githubusercontent.com/Casual76/Fluidify"
+        assertEquals("$root/HEAD/manifest.json", url("c6162addeae721d0ef33843c34b13a686b52e21a"))
+        assertEquals("$root/main/manifest.json", url(""))
+        assertEquals("Un nome di ramo resta un ramo", "$root/c6162add/manifest.json", url("c6162add"))
+    }
+
     @Test fun `ogni pacchetto ha il solo repository che la tabella ammette`() {
         for (name in listOf(WatchTrust.STORE_PACKAGE, pkg, "dev.pampa.pampai")) {
             val home = checkNotNull(WatchTrust.published.repository(name))

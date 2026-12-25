@@ -207,6 +207,8 @@ internal class StorePeople(
     private val onRevoked: suspend (String?) -> Unit = {},
     /** Verifica esplicita revoca account (es. su chiusura WebSocket `4003`). */
     private val verifySession: suspend () -> Unit = {},
+    /** Il nome di questo dispositivo, per gli altri della persona: lo stesso che si vede nell'account. */
+    private val deviceName: () -> String = { Build.MODEL.orEmpty().ifBlank { "Android" } },
 ) {
     val personVault: PersonVault = StorePersonVault(custodyVault)
     private val peopleDir = File(root, "people")
@@ -480,7 +482,7 @@ internal class StorePeople(
         val provider = PeopleProviderMethods(
             client,
             hasOtherDevices = { otherDevices > 0 },
-            deviceName = { Build.MODEL.orEmpty().ifBlank { "Android" } },
+            deviceName = deviceName,
             groups = groups.takeIf { deps.chatOptions.groups },
         )
         return Engine(gen, accountId, enginePersona, client, state, api, archive, groups, seals, dispatcher, PeopleBell(client, dispatcher), provider)
@@ -549,7 +551,10 @@ internal class StorePeople(
      * custodia è aperta, PRIMA di offrire una nuova creazione (B1). Se sul server non esiste nessuna copia, non crea nulla
      * (R3 rispettato al 100%).
      */
-    suspend fun restoreFromServerIfPresent(): Boolean {
+    suspend fun restoreFromServerIfPresent(): Boolean = restoreFromServer(creating = false)
+
+    /** [creating]: si sta per creare una persona, quindi un controllo non riuscito ferma tutto invece di passare per «non c'è». */
+    private suspend fun restoreFromServer(creating: Boolean): Boolean {
         val sync = peopleSync ?: return false
         val current = synchronized(lock) { slot } ?: return false
         if (current.engine != null && current.engine.persona.exists) {
@@ -561,10 +566,15 @@ internal class StorePeople(
         val fencedVault = FencedPersonVault(personVault, gen) { generation }
         val restorePersona = PersonaStore(peopleDir, fencedVault, deps.clock)
         val restored = try {
-            sync.pullPersona(current.accountId, restorePersona)
+            if (creating) when (sync.findPersona(current.accountId, restorePersona)) {
+                StorePeopleSync.PersonaCopy.Restored -> true
+                StorePeopleSync.PersonaCopy.None -> false
+                StorePeopleSync.PersonaCopy.Locked -> throw StoreAccountInput(R.string.people_open_data_first)
+            } else sync.pullPersona(current.accountId, restorePersona)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (creating) throw e
             return false
         }
         if (!restored) return false
@@ -581,7 +591,7 @@ internal class StorePeople(
                 }
                 built
             }
-        } ?: return false
+        } ?: if (creating) throw StoreAccountInput(R.string.hub_operation_failed) else return false
         runCatching { sync.pullRubrica(current.accountId, engine.client) }
         runCatching { publishIfNeeded() }
         runCatching { dispatchPending() }
@@ -817,12 +827,16 @@ internal class StorePeople(
      * L'unico punto in cui nasce la persona (R3): il tocco su «Attiva Persone». Prima verifica se esiste già una copia
      * cifrata sul server (`K_com(persona)`) da ripristinare per non perdere codice PMP e rubrica (B1); solo se non esiste
      * crea una nuova radice, collega il gestore Chat, pubblica la scheda e carica la copia sul server.
+     *
+     * Se il controllo non riesce (rete, dati cifrati chiusi) non crea niente: una seconda persona taglierebbe fuori il codice
+     * PMP e i contatti di prima. [mayHaveCopy] è falso solo quando il server ha detto che la cifratura non è mai partita:
+     * senza, una copia non può esistere.
      */
-    suspend fun activate(displayName: String): Boolean {
+    suspend fun activate(displayName: String, mayHaveCopy: Boolean = true): Boolean {
         if (!operation.tryLock()) return false
         busy(true)
         return try {
-            if (!restoreFromServerIfPresent()) {
+            if (!mayHaveCopy || !restoreFromServer(creating = true)) {
                 activateLocked(displayName)
             }
             true

@@ -57,7 +57,12 @@ fun resolveStoreApps(
                 isVersionNewer(latest.version, installedVersion),
         )
     }
+    // Una voce senza nessun APK non si può né installare né aggiornare: resta nel catalogo, e si vede quando ne avrà uno.
+    .filter { it.installedVersion != null || it.entry.hasApk }
     .sortedBy { it.entry.name.lowercase() }
+
+internal val AppEntry.hasApk: Boolean
+    get() = packageName.isNotBlank() && (listOfNotNull(stable, beta) + history).any { it.apkAsset.isNotBlank() && it.releaseTag.isNotBlank() }
 
 /**
  * Se lo Store stesso ha una versione più recente di quella in esecuzione.

@@ -1,6 +1,5 @@
 package com.pampa.store.watch
 
-import com.google.android.gms.wearable.ChannelClient
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -15,13 +14,16 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
+/** `ChannelClient.ChannelCallback.CLOSE_REASON_REMOTE_CLOSE` di Play services. */
+private const val RemoteClose = 2
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class WatchTransportTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test fun ilPolsoPuoChiudereIlCanaleDopoLUltimoByte() = runTest {
         val file = folder.newFile().apply { writeBytes(ByteArray(80_000)) }
-        val finished = CompletableDeferred(ChannelClient.ChannelCallback.CLOSE_REASON_REMOTE_CLOSE)
+        val finished = CompletableDeferred(RemoteClose)
         val output = object : ByteArrayOutputStream() {
             override fun close() { throw IOException() }
         }
@@ -49,7 +51,7 @@ class WatchTransportTest {
                 super.write(bytes, offset, length)
             }
         }
-        val finished = CompletableDeferred(ChannelClient.ChannelCallback.CLOSE_REASON_REMOTE_CLOSE)
+        val finished = CompletableDeferred(RemoteClose)
         val error = runCatching { sendWatchFile(file, output, finished, {}, {}) }.exceptionOrNull()
         assertTrue(error.toString(), error is IOException)
         assertTrue(output.size() in 1 until file.length().toInt())

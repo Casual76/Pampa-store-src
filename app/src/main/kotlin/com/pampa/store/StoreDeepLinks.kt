@@ -38,6 +38,14 @@ internal sealed interface StoreDestination {
     data class App(val packageName: String, val watchPackageName: String? = null) : StoreDestination
 }
 
+internal val StoreDestination.opensWatch: Boolean
+    get() = this == StoreDestination.WatchSetup || this is StoreDestination.UnknownWatch || this is StoreDestination.App && watchPackageName != null
+
+/** Pagine che senza account non hanno niente da mostrare. L'aspetto e i luoghi funzionano anche senza. */
+internal val StoreDestination.needsAccount: Boolean
+    get() = this is StoreDestination.PeopleContact ||
+        this is StoreDestination.AccountSection && this != StoreDestination.AccountSection.Appearance && this != StoreDestination.AccountSection.Places
+
 /** Le sezioni dello Store che `engine-account` non nomina ancora: persone, aggiunta persona e Chat. */
 internal const val SECTION_PEOPLE = "people"
 internal const val SECTION_PEOPLE_ADD = "people.add"

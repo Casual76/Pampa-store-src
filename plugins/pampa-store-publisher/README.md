@@ -82,6 +82,20 @@ Nel JSON di risposta controlla `mode`, `sourcePreflight`, `checks`, `apk`, `wear
 Il publisher genera la sezione dai byte firmati secondo il [contratto orologio](../../docs/orologio/contratto.md).
 Non compilare `wear` a mano e non creare un manifest separato per l'orologio.
 
+### Impronta attesa e secondo lancio
+
+`--expected-sha256` (`expectedSha256` nell'MCP) ricalcola lo SHA-256 dell'APK del telefono e si ferma, prima di ogni scrittura, se è un altro file.
+
+Se una pubblicazione del solo telefono si interrompe, basta rilanciare **lo stesso comando con lo stesso APK**: il publisher riconosce release,
+APK, manifest e indice già a posto e completa il resto. Si ferma se la release punta a un altro commit o contiene un altro file. Con l'orologio
+restano le istruzioni di recupero scritte nell'errore.
+
+### Un'uscita con lo Store per primo
+
+Nell'indice, un `ref` che è un commit di 40 cifre invece del ramo ferma quell'app, ma solo per gli Store prima della 2.0.0. Dalla 2.0.0 lo
+Store legge sempre il ramo del repository. Chi ha uno Store vecchio vede quindi un solo aggiornamento, quello dello Store, e dopo averlo
+fatto trova le app. Il publisher non scongela una voce quando pubblica l'app: per riaprirla a tutti si rimette il ramo in `ref`.
+
 ### Controlli obbligatori
 
 - `apksigner verify --print-certs` verifica le firme. Per la coppia di APK, pacchetto,

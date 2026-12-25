@@ -84,7 +84,7 @@
       {
         "version": "1.7.1",
         "releaseDate": "2026-09-19",
-        "changelog": "La pillola in basso e gli interruttori.\n\nLa barra di navigazione e' piu' bassa e le scritte hanno la misura di un'etichetta: prima le schede venivano disposte alla larghezza piena qualunque fosse lo schermo, quindi le parole andavano a capo e la barra cresceva per contenerle. L'indicatore della scheda scelta ha preso il colore dell'app, parte insieme al dito e si vede muoversi per intero prima che la pagina cambi; si puo' anche trascinare e resta sotto il dito per tutta la corsa. Ripiegandosi si raccoglie a sinistra, dove il pollice la raggiunge, come un tasto tondo piu' grande.\n\nGli interruttori sono quelli di vetro vero: il pomello e' l'unica lastra del controllo, a riposo bianco pieno, e tenuto premuto il bianco sparisce e sotto si apre una copia schiacciata della pista, con la frangia cromatica sul bordo. Si commutano con un tocco in qualunque punto oppure trascinandoli.\n\nFluid Engine 2.3.2.",
+        "changelog": "La pillola in basso e gli interruttori.\n\nLa barra di navigazione è più bassa e le scritte hanno la misura di un'etichetta: prima le schede venivano disposte alla larghezza piena qualunque fosse lo schermo, quindi le parole andavano a capo e la barra cresceva per contenerle. L'indicatore della scheda scelta ha preso il colore dell'app, parte insieme al dito e si vede muoversi per intero prima che la pagina cambi; si può anche trascinare e resta sotto il dito per tutta la corsa. Ripiegandosi si raccoglie a sinistra, dove il pollice la raggiunge, come un tasto tondo più grande.\n\nGli interruttori sono quelli di vetro vero: il pomello è l'unica lastra del controllo, a riposo bianco pieno, e tenuto premuto il bianco sparisce e sotto si apre una copia schiacciata della pista, con la frangia cromatica sul bordo. Si commutano con un tocco in qualunque punto oppure trascinandoli.\n\nFluid Engine 2.3.2.",
         "releaseTag": "stable-pampa-store-v1.7.1",
         "apkAsset": "pampa-store-1.7.1.apk",
         "sizeBytes": 3886007
@@ -92,7 +92,7 @@
       {
         "version": "1.7.0",
         "releaseDate": "2026-09-08",
-        "changelog": "Lo Store parla con Aria: otto strumenti (catalogo, scheda di un'app, aggiornamenti, installazione e aggiornamento di tutto con conferma, apertura, canale, coda) e il ponte che li espone all'assistente PampAI. Dentro, il motore dello Store e' uno solo per processo, cosi' una coda avviata da fuori arriva in fondo.",
+        "changelog": "Lo Store parla con Aria: otto strumenti (catalogo, scheda di un'app, aggiornamenti, installazione e aggiornamento di tutto con conferma, apertura, canale, coda) e il ponte che li espone all'assistente PampAI. Dentro, il motore dello Store è uno solo per processo, così una coda avviata da fuori arriva in fondo.",
         "releaseTag": "stable-pampa-store-v1.7.0",
         "apkAsset": "pampa-store-1.7.0.apk",
         "sizeBytes": 3836840
@@ -100,7 +100,7 @@
       {
         "version": "1.6.4",
         "releaseDate": "2026-08-27",
-        "changelog": "Lo Store adesso si accorge dei propri aggiornamenti anche quando e' chiuso, e te lo dice.\n\nIl controllo che gira ogni sei ore in background guardava le app installate ma non lo Store stesso: l'unica app di cui nessun altro puo' darti la notizia era anche l'unica che nessuno annunciava. Ora ci sta dentro, e la sua nuova versione arriva in notifica insieme alle altre - una volta sola, non ogni sei ore.\n\nE in Altro > Pampa Store c'e' un tasto per controllare adesso. Risponde sempre: se c'e' una versione nuova la riga diventa \"Aggiorna alla ...\", altrimenti ti dice che sei all'ultima - o che non e' riuscito a chiederlo, se manca la rete. Funziona anche con il controllo automatico spento.",
+        "changelog": "Lo Store adesso si accorge dei propri aggiornamenti anche quando è chiuso, e te lo dice.\n\nIl controllo che gira ogni sei ore in background guardava le app installate ma non lo Store stesso: l'unica app di cui nessun altro può darti la notizia era anche l'unica che nessuno annunciava. Ora ci sta dentro, e la sua nuova versione arriva in notifica insieme alle altre - una volta sola, non ogni sei ore.\n\nE in Altro > Pampa Store c'è un tasto per controllare adesso. Risponde sempre: se c'è una versione nuova la riga diventa \"Aggiorna alla ...\", altrimenti ti dice che sei all'ultima - o che non è riuscito a chiederlo, se manca la rete. Funziona anche con il controllo automatico spento.",
         "releaseTag": "stable-pampa-store-v1.6.4",
         "apkAsset": "pampa-store-1.6.4.apk",
         "sizeBytes": 3820201
@@ -108,7 +108,7 @@
       {
         "version": "1.6.3",
         "releaseDate": "2026-08-27",
-        "changelog": "Gli APK scaricati per installare le app non restano piu' sul telefono.\n\nOgni installazione ne lasciava uno in una cartella che nessuno svuota mai: dopo qualche decina di aggiornamenti sono un centinaio di megabyte di file che hanno gia' finito il loro lavoro. Adesso il pacchetto si cancella appena Android conferma l'installazione.\n\nAll'avvio, poi, lo Store ripulisce quello che era rimasto indietro: le installazioni fallite, e soprattutto il suo stesso aggiornamento - quello Android lo chiude terminando il processo, prima che ci sia modo di cancellare alcunche'.",
+        "changelog": "Gli APK scaricati per installare le app non restano più sul telefono.\n\nOgni installazione ne lasciava uno in una cartella che nessuno svuota mai: dopo qualche decina di aggiornamenti sono un centinaio di megabyte di file che hanno già finito il loro lavoro. Adesso il pacchetto si cancella appena Android conferma l'installazione.\n\nAll'avvio, poi, lo Store ripulisce quello che era rimasto indietro: le installazioni fallite, e soprattutto il suo stesso aggiornamento - quello Android lo chiude terminando il processo, prima che ci sia modo di cancellare alcunché.",
         "releaseTag": "stable-pampa-store-v1.6.3",
         "apkAsset": "pampa-store-1.6.3.apk",
         "sizeBytes": 3820194
@@ -116,7 +116,7 @@
       {
         "version": "1.6.2",
         "releaseDate": "2026-08-26",
-        "changelog": "Due correzioni alla cronologia delle versioni.\n\nLe release piu' vecchie non si potevano toccare. Un'app con settantotto versioni le teneva tutte in un pannello solo, alto decine di migliaia di pixel, e un nodo cosi' alto smette di ricevere i tocchi molto prima di smettere di disegnarsi: le righe in fondo si vedevano benissimo e il dito non otteneva niente. Ora la cronologia e' tagliata in piu' pannelli - a vedersi resta un gruppo solo, ma si tocca fino all'ultima.\n\nE il pannello si richiudeva al centro dello schermo invece di rientrare nella riga da cui era nato.\n\nIn piu': con due release che portano lo stesso numero di versione non si confondono piu', e il peso del pacchetto compare solo quando c'e' davvero invece di lasciare un trattino accanto alla data.",
+        "changelog": "Due correzioni alla cronologia delle versioni.\n\nLe release più vecchie non si potevano toccare. Un'app con settantotto versioni le teneva tutte in un pannello solo, alto decine di migliaia di pixel, e un nodo così alto smette di ricevere i tocchi molto prima di smettere di disegnarsi: le righe in fondo si vedevano benissimo e il dito non otteneva niente. Ora la cronologia è tagliata in più pannelli - a vedersi resta un gruppo solo, ma si tocca fino all'ultima.\n\nE il pannello si richiudeva al centro dello schermo invece di rientrare nella riga da cui era nato.\n\nIn più: con due release che portano lo stesso numero di versione non si confondono più, e il peso del pacchetto compare solo quando c'è davvero invece di lasciare un trattino accanto alla data.",
         "releaseTag": "stable-pampa-store-v1.6.2",
         "apkAsset": "pampa-store-1.6.2.apk",
         "sizeBytes": 3820189
@@ -124,7 +124,7 @@
       {
         "version": "1.6.1",
         "releaseDate": "2026-08-26",
-        "changelog": "Le vecchie versioni si possono rimettere.\n\nNella scheda di ogni app la Cronologia elencava le release precedenti senza poterci fare niente. Ora ogni versione con un APK si tocca: la riga diventa un pannello con le sue note, la data e il peso, e un tasto per installarla.\n\nTornare indietro pero' non e' un'installazione qualunque, e adesso te lo dice prima e non dopo. Android non lascia sovrascrivere una versione con una piu' vecchia, quindi l'unica strada e' rimuovere l'app - e i suoi dati se ne vanno con lei. Lo Store apre il dialogo di disinstallazione, aspetta, e appena l'app e' sparita installa da solo la versione che hai scelto. Se annulli, non succede niente.\n\nCorretti anche i due pannelli che crescono dalla riga toccata - quello della cronologia e quello degli aggiornamenti: uscivano vuoti.",
+        "changelog": "Le vecchie versioni si possono rimettere.\n\nNella scheda di ogni app la Cronologia elencava le release precedenti senza poterci fare niente. Ora ogni versione con un APK si tocca: la riga diventa un pannello con le sue note, la data e il peso, e un tasto per installarla.\n\nTornare indietro però non è un'installazione qualunque, e adesso te lo dice prima e non dopo. Android non lascia sovrascrivere una versione con una più vecchia, quindi l'unica strada è rimuovere l'app - e i suoi dati se ne vanno con lei. Lo Store apre il dialogo di disinstallazione, aspetta, e appena l'app è sparita installa da solo la versione che hai scelto. Se annulli, non succede niente.\n\nCorretti anche i due pannelli che crescono dalla riga toccata - quello della cronologia e quello degli aggiornamenti: uscivano vuoti.",
         "releaseTag": "stable-pampa-store-v1.6.1",
         "apkAsset": "pampa-store-1.6.1.apk",
         "sizeBytes": 3803819
@@ -132,7 +132,7 @@
       {
         "version": "1.6.0",
         "releaseDate": "2026-08-26",
-        "changelog": "Il vetro liquido, finalmente con qualcosa da rifrangere.\n\nOgni schermata ha un fondale suo — Home, Catalogo, Aggiornamenti e Altro si riconoscono al colore prima ancora di leggerli — e i contenitori sopra sono di vetro vero: una lente sopra una pagina piatta produce una pagina piatta, ed era il motivo per cui il materiale non si vedeva. I preset dell'accento sono piu' saturi e ne arrivano due nuovi, Plasma Magenta e Cyan Tide.\n\nAggiornamenti e' una scheda, non piu' un filtro nascosto nel Catalogo. La riga che tocchi diventa il pannello col changelog e ci ritorna dentro; \"Aggiorna tutto\" e' un tasto che, tenuto premuto, si trasforma nel proprio menu. La coda mostra il progresso di ogni download e riprova quelli che non sono riusciti, uno alla volta perche' Android chiede conferma per ogni pacchetto.\n\nE lo Store guarda anche quando e' chiuso: ogni sei ore controlla se una delle app installate ha una versione nuova e te lo dice con una notifica sola, raggruppata, che non ripete la stessa versione due volte.\n\nLa barra di navigazione si ripiega mentre scorri e torna toccandola. Tenendo premuta un'app installata la apri senza passare dalla scheda. Sotto: Fluid Engine 1.4.0 -> 1.9.11.",
+        "changelog": "Il vetro liquido, finalmente con qualcosa da rifrangere.\n\nOgni schermata ha un fondale suo — Home, Catalogo, Aggiornamenti e Altro si riconoscono al colore prima ancora di leggerli — e i contenitori sopra sono di vetro vero: una lente sopra una pagina piatta produce una pagina piatta, ed era il motivo per cui il materiale non si vedeva. I preset dell'accento sono più saturi e ne arrivano due nuovi, Plasma Magenta e Cyan Tide.\n\nAggiornamenti è una scheda, non più un filtro nascosto nel Catalogo. La riga che tocchi diventa il pannello col changelog e ci ritorna dentro; \"Aggiorna tutto\" è un tasto che, tenuto premuto, si trasforma nel proprio menu. La coda mostra il progresso di ogni download e riprova quelli che non sono riusciti, uno alla volta perché Android chiede conferma per ogni pacchetto.\n\nE lo Store guarda anche quando è chiuso: ogni sei ore controlla se una delle app installate ha una versione nuova e te lo dice con una notifica sola, raggruppata, che non ripete la stessa versione due volte.\n\nLa barra di navigazione si ripiega mentre scorri e torna toccandola. Tenendo premuta un'app installata la apri senza passare dalla scheda. Sotto: Fluid Engine 1.4.0 -> 1.9.11.",
         "releaseTag": "stable-pampa-store-v1.6.0",
         "apkAsset": "pampa-store-1.6.0.apk",
         "sizeBytes": 3803793
@@ -140,7 +140,7 @@
       {
         "version": "1.4.0",
         "releaseDate": "2026-08-24",
-        "changelog": "Pampa Store e' stato ricostruito da zero per Android con Fluid Engine 1.2.3. Nuove Home, Catalogo, Dettaglio e Altro, navigazione adattiva per telefoni e tablet, ricerca e filtri, temi Nebula 76 e Material You, cache offline e flussi di installazione e aggiornamento piu' chiari. Rimossi definitivamente il client Windows e il pannello Admin.",
+        "changelog": "Pampa Store è stato ricostruito da zero per Android con Fluid Engine 1.2.3. Nuove Home, Catalogo, Dettaglio e Altro, navigazione adattiva per telefoni e tablet, ricerca e filtri, temi Nebula 76 e Material You, cache offline e flussi di installazione e aggiornamento più chiari. Rimossi definitivamente il client Windows e il pannello Admin.",
         "releaseTag": "stable-pampa-store-v1.4.0",
         "apkAsset": "pampa-store-1.4.0.apk",
         "sizeBytes": 3570367
@@ -148,7 +148,7 @@
       {
         "version": "1.3.2",
         "releaseDate": "2026-08-24",
-        "changelog": "Lo store ora dichiara la visibilita' dei pacchetti: da Android 11 un'app non vede quali altre app sono installate se non lo dichiara, e senza questa lo store concludeva che non fosse installato niente. In piu' un avviso del catalogo non fa piu' comparire 'Connessione non disponibile' al posto delle app, e un filtro senza risultati lo dice invece di sembrare un guasto di rete.",
+        "changelog": "Lo store ora dichiara la visibilità dei pacchetti: da Android 11 un'app non vede quali altre app sono installate se non lo dichiara, e senza questa lo store concludeva che non fosse installato niente. In più un avviso del catalogo non fa più comparire 'Connessione non disponibile' al posto delle app, e un filtro senza risultati lo dice invece di sembrare un guasto di rete.",
         "releaseTag": "stable-pampa-store-v1.3.2",
         "apkAsset": "pampa-store-1.3.2.apk",
         "exeAsset": "",
@@ -157,7 +157,7 @@
       {
         "version": "1.3.1",
         "releaseDate": "2026-08-24",
-        "changelog": "Un avviso del catalogo non e' piu' un guasto di rete. Le note tipo \"l'app X usa un id diverso nel proprio manifest\" finivano nella stessa variabile degli errori di caricamento: bastava che un filtro non producesse risultati perche' lo store dicesse 'Connessione non disponibile' al posto del catalogo, che intanto si era caricato benissimo. Ora un filtro senza risultati lo dice, e basta.",
+        "changelog": "Un avviso del catalogo non è più un guasto di rete. Le note tipo \"l'app X usa un id diverso nel proprio manifest\" finivano nella stessa variabile degli errori di caricamento: bastava che un filtro non producesse risultati perché lo store dicesse 'Connessione non disponibile' al posto del catalogo, che intanto si era caricato benissimo. Ora un filtro senza risultati lo dice, e basta.",
         "releaseTag": "stable-pampa-store-v1.3.1",
         "apkAsset": "pampa-store-1.3.1.apk",
         "exeAsset": "",

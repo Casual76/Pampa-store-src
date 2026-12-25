@@ -1,25 +1,13 @@
 package com.pampa.store.ui
 
+import com.pampa.store.BuildConfig
 import dev.antigravity.fluidengine.ui.fluid.FluidLicense
 
 /**
- * Le opere di terzi che lo Store porta nell'APK oltre a `FluidEngineLicenses` e `FluidQrLicenses`, più
- * l'engine stesso e il permesso della GPL-3.0 § 7.
- *
- * Il permesso sta qui come voce e nel repository (`LICENSES/Permesso-librerie-Google.md` e
- * `engine/LICENSES/Permesso-librerie-Google.md`): `engine-auth-google` ed `engine-push-fcm` uniscono
- * l'app con Google Play services e Firebase Cloud Messaging, che non sono liberi. Identificativi di
- * licenza in inglese e ruoli in italiano, coerenti con `FluidEngineLicenses` e `FluidQrLicenses`.
+ * Le librerie di Google non libere e il permesso della GPL-3.0 § 7 che le riguarda (`LICENSES/Permesso-librerie-Google.md`): solo nelle
+ * build che le portano davvero.
  */
-val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
-    FluidLicense(
-        name = "Fluid Engine",
-        author = "Alessio Pampaloni",
-        licence = "GPL-3.0 with section 7 additional permission",
-        url = "https://www.gnu.org/licenses/gpl-3.0.html",
-        sourceUrl = "https://github.com/Casual76/fluid-engine/tree/2f13ea06dbc5c6c8df4698e2e7cc7b3566fdca45",
-        role = "Le fondamenta condivise delle app Pampa: design system, vetro, pagine, trasferimenti, account e notifiche.",
-    ),
+private val GoogleLibraryLicenses: List<FluidLicense> = listOf(
     FluidLicense(
         name = "GPL-3.0 § 7 · Google libraries",
         author = "Alessio Pampaloni",
@@ -35,7 +23,7 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
         author = "Alessio Pampaloni",
         licence = "GPL-3.0 with section 7 additional permission",
         url = "https://github.com/Casual76/Pampa-store-src/blob/master/LICENSES/Permesso-librerie-Google.md",
-        sourceUrl = "https://github.com/Casual76/fluid-engine/tree/2f13ea06dbc5c6c8df4698e2e7cc7b3566fdca45/engine-auth-google",
+        sourceUrl = "https://github.com/Casual76/fluid-engine/tree/v4.0.0-r39.4/engine-auth-google",
         role = "Accesso opzionale con Google, disponibile solo con un OAuth client ID configurato esternamente.",
     ),
     FluidLicense(
@@ -43,7 +31,7 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
         author = "Alessio Pampaloni",
         licence = "GPL-3.0 with section 7 additional permission",
         url = "https://github.com/Casual76/Pampa-store-src/blob/master/LICENSES/Permesso-librerie-Google.md",
-        sourceUrl = "https://github.com/Casual76/fluid-engine/tree/2f13ea06dbc5c6c8df4698e2e7cc7b3566fdca45/engine-push-fcm",
+        sourceUrl = "https://github.com/Casual76/fluid-engine/tree/v4.0.0-r39.4/engine-push-fcm",
         role = "Campanello push opzionale, acceso dopo l’accesso all’account solo con una configurazione Firebase completa.",
     ),
     FluidLicense(
@@ -60,12 +48,35 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
         url = "https://developer.android.com/studio/terms",
         role = "Wear OS Data Layer · GPL-3.0 § 7",
     ),
+)
+
+/**
+ * Le opere di terzi che lo Store porta nell'APK oltre a `FluidEngineLicenses` e `FluidQrLicenses`, più l'engine stesso. Identificativi di
+ * licenza in inglese e ruoli in italiano, coerenti con `FluidEngineLicenses` e `FluidQrLicenses`.
+ */
+val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
+    FluidLicense(
+        name = "Fluid Engine",
+        author = "Alessio Pampaloni",
+        licence = if (BuildConfig.GOOGLE_LIBRARIES) "GPL-3.0 with section 7 additional permission" else "GPL-3.0",
+        url = "https://www.gnu.org/licenses/gpl-3.0.html",
+        sourceUrl = "https://github.com/Casual76/fluid-engine/tree/v4.0.0-r39.4",
+        role = "Le fondamenta condivise delle app Pampa: design system, vetro, pagine, trasferimenti, account e notifiche.",
+    ),
     FluidLicense(
         name = "AndroidX, Jetpack Compose, WorkManager",
         author = "The Android Open Source Project",
         licence = "Apache License 2.0",
         url = "https://www.apache.org/licenses/LICENSE-2.0",
         role = "Interfaccia utente, navigazione, archiviazione e controlli periodici in background.",
+    ),
+    FluidLicense(
+        name = "Protocol Buffers (in DataStore)",
+        author = "Google Inc.",
+        licence = "BSD-3-Clause",
+        url = "https://github.com/protocolbuffers/protobuf/blob/main/LICENSE",
+        sourceUrl = "https://github.com/protocolbuffers/protobuf",
+        role = "Formato con cui le impostazioni si salvano sul dispositivo.",
     ),
     FluidLicense(
         name = "CameraX",
@@ -132,4 +143,4 @@ val StoreThirdPartyLicenses: List<FluidLicense> = listOf(
         url = "https://www.apache.org/licenses/LICENSE-2.0",
         role = "Caricamento e cache delle icone e delle schermate delle app.",
     ),
-)
+) + if (BuildConfig.GOOGLE_LIBRARIES) GoogleLibraryLicenses else emptyList()

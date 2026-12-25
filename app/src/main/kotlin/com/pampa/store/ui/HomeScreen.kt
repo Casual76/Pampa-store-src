@@ -64,6 +64,7 @@ fun HomeScreen(
     val refreshLabel = stringResource(R.string.action_refresh_catalog)
     val transfersLabel = stringResource(R.string.action_transfers)
     val accountLabel = stringResource(R.string.tab_account)
+    val accountOffered = LocalAccountOffered.current
 
     FluidScreen(
         title = stringResource(R.string.app_name),
@@ -89,7 +90,7 @@ fun HomeScreen(
                     badge = activeTransfers,
                 )
             }
-            button(StoreToolbarIds.Account, FluidIcons.Person, accountLabel, onClick = onOpenAccount)
+            if (accountOffered) button(StoreToolbarIds.Account, FluidIcons.Person, accountLabel, onClick = onOpenAccount)
         },
     ) {
         if (state.isLoading && state.apps.isEmpty()) {

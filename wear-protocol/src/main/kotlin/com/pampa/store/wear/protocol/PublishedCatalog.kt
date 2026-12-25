@@ -35,11 +35,17 @@ data class StoreIndexEntry(
     val manifestPath: String = STORE_MANIFEST_PATH,
     val ref: String = "",
 ) {
-    fun repository(): RepositoryRef = RepositoryRef(repoOwner, repoName, manifestPath, ref)
+    /**
+     * Un [ref] che è un commit ferma l'app a quella versione, ma solo per gli Store prima della 2.0.0, che leggono [ref] e basta: vedono
+     * per primo l'aggiornamento dello Store, e le app dopo. Da qui in poi si legge sempre il ramo del repository.
+     */
+    fun repository(): RepositoryRef = RepositoryRef(repoOwner, repoName, manifestPath, if (Commit.matches(ref)) "HEAD" else ref)
 
     /** Da dove si scaricano le release: il repository dichiarato nel manifest, se c'è, altrimenti quello dell'indice. */
     fun distribution(declared: RepositoryRef): RepositoryRef = declared.takeIf { it.isConfigured } ?: repository()
 }
+
+private val Commit = Regex("[0-9a-f]{40}")
 
 fun RepositoryRef.rawUrl(): String =
     "https://raw.githubusercontent.com/$repoOwner/$repoName/$branch/$manifestPath"

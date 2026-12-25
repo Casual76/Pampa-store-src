@@ -5,7 +5,6 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.XmlResourceParser
 import androidx.test.core.app.ApplicationProvider
-import com.google.firebase.FirebaseApp
 import com.pampa.store.account.BlockedRow
 import com.pampa.store.account.ChatSignInStore
 import com.pampa.store.account.FirebasePushBackend
@@ -17,6 +16,7 @@ import com.pampa.store.account.RequestRow
 import com.pampa.store.account.StoreAccountHost
 import com.pampa.store.account.StoreAccountState
 import com.pampa.store.account.StoreFcmConfig
+import com.pampa.store.account.firebaseApps
 import com.pampa.store.account.StorePushManager
 import com.pampa.store.account.TestAccount
 import com.pampa.store.ui.StoreThirdPartyLicenses
@@ -37,6 +37,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.*
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -102,6 +103,11 @@ class StoreSecurityHardeningTest {
         assertEquals(ActivityInfo.LAUNCH_MULTIPLE, open.launchMode)
 
         assertFalse(pkg.providers!!.any { it.name == "com.google.firebase.provider.FirebaseInitProvider" })
+        if (!BuildConfig.GOOGLE_LIBRARIES) {
+            val parts = pkg.activities.orEmpty().toList() + pkg.services.orEmpty() + pkg.receivers.orEmpty() + pkg.providers.orEmpty()
+            assertEquals(emptyList<String>(), parts.map { it.name }.filter(::isGoogleLibrary))
+            return
+        }
         val meta = checkNotNull(pkg.applicationInfo?.metaData)
         assertFalse(meta.getBoolean("firebase_messaging_auto_init_enabled", true))
         assertFalse(meta.getBoolean("firebase_analytics_collection_enabled", true))
@@ -150,6 +156,15 @@ class StoreSecurityHardeningTest {
         val allProviders = application.directChildren("provider").mapNotNull { it.androidAttr("name") }
         assertFalse("FirebaseInitProvider presente nel manifest release", "com.google.firebase.provider.FirebaseInitProvider" in allProviders)
 
+        val open = application.directChildren("activity")
+            .single { it.androidAttr("name") == StoreOpenActivity::class.java.name }
+        assertEquals("standard", open.androidAttr("launchMode"))
+
+        if (!BuildConfig.GOOGLE_LIBRARIES) {
+            val text = manifest.readText()
+            assertEquals(emptyList<String>(), GoogleLibraries.filter { it in text })
+            return
+        }
         val appMeta = application.directChildren("meta-data")
             .associate { checkNotNull(it.androidAttr("name")) to it.androidAttr("value") }
         assertEquals("false", appMeta["firebase_messaging_auto_init_enabled"])
@@ -160,11 +175,25 @@ class StoreSecurityHardeningTest {
             .single { it.androidAttr("name") == "dev.antigravity.fluidengine.push.PampaFcmService" }
         assertEquals("false", fcm.androidAttr("exported"))
         assertEquals("false", fcm.androidAttr("directBootAware"))
-
-        val open = application.directChildren("activity")
-            .single { it.androidAttr("name") == StoreOpenActivity::class.java.name }
-        assertEquals("standard", open.androidAttr("launchMode"))
     }
+
+    /** Finché l'engine porta codice GPL di altri, la build che si pubblica non può unirlo a librerie non libere: nemmeno spente. */
+    @Test
+    fun theStoreCarriesNoNonFreeGoogleLibrary() {
+        assumeFalse(BuildConfig.GOOGLE_LIBRARIES)
+        val found = listOf(
+            "com.google.android.gms.common.GoogleApiAvailability", "com.google.android.gms.wearable.Wearable",
+            "com.google.android.gms.tasks.Task", "com.google.firebase.FirebaseApp", "com.google.firebase.messaging.FirebaseMessagingService",
+            "com.google.android.libraries.identity.googleid.GoogleIdTokenCredential",
+            "androidx.credentials.playservices.CredentialProviderPlayServicesImpl",
+        ).filter { runCatching { Class.forName(it, false, javaClass.classLoader) }.isSuccess }
+        assertEquals(emptyList<String>(), found)
+        assertEquals("", BuildConfig.GOOGLE_WEB_CLIENT_ID)
+        assertEquals(StoreFcmConfig("", "", "", ""), StoreFcmConfig.fromBuildConfig())
+        assertEquals(emptyList<String>(), StoreThirdPartyLicenses.filter { "Google LLC" in it.author || "section 7" in it.licence || "§ 7" in it.name }.map { it.name })
+    }
+
+    private fun isGoogleLibrary(name: String) = GoogleLibraries.any(name::startsWith)
 
     @Test
     fun packagedBackupRulesExcludeAllStorageFromCloudDeviceAndCrossPlatformTransfer() {
@@ -191,6 +220,7 @@ class StoreSecurityHardeningTest {
         assertTrue(names.any { it.contains("Bouncy Castle") })
         assertTrue(names.any { it.contains("OkHttp") })
         assertTrue(names.any { it.contains("SLF4J") })
+        if (!BuildConfig.GOOGLE_LIBRARIES) return
         assertTrue(names.any { it.contains("Google Play services") })
         val section7 = combined.single { it.name.contains("GPL-3.0 § 7") }
         assertTrue(section7.url.endsWith("LICENSES/Permesso-librerie-Google.md"))
@@ -242,7 +272,7 @@ class StoreSecurityHardeningTest {
         push.onNewToken("test-unconfigured-token")
         assertFalse(config.complete)
         assertFalse(push.enabled)
-        assertTrue(FirebaseApp.getApps(app).isEmpty())
+        assertEquals(0, firebaseApps(app))
         assertEquals(ChatPushState.POLLING, push.state.value.state)
         assertTrue(poll.scheduled)
     }
@@ -330,6 +360,7 @@ class StoreSecurityHardeningTest {
             .filter { it.tagName == tag }
 
     private companion object {
+        val GoogleLibraries = listOf("com.google.android.", "com.google.firebase", "com.google.mlkit", "com.google.ar.", "dev.antigravity.fluidengine.push")
         const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
         val allStorageDomains = setOf(
             "root", "file", "database", "sharedpref", "external",
@@ -348,17 +379,19 @@ class StoreSecurityHardeningTest {
             "com.pampa.store.pampai.StoreToolHostProvider" to (null to null),
         )
         val expectedExportedServices: Map<String, String?> = mapOf(
+            "androidx.work.impl.background.systemjob.SystemJobService" to
+                "android.permission.BIND_JOB_SERVICE",
+        ) + if (BuildConfig.GOOGLE_LIBRARIES) mapOf(
             "com.pampa.store.watch.PhoneWatchListener" to null,
             "com.google.android.gms.auth.api.signin.RevocationBoundService" to
                 "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
-            "androidx.work.impl.background.systemjob.SystemJobService" to
-                "android.permission.BIND_JOB_SERVICE",
-        )
+        ) else emptyMap()
         val expectedExportedReceivers: Map<String, String?> = mapOf(
             "dev.antigravity.fluidengine.account.PampaAccountChangedReceiver" to null,
-            "com.google.firebase.iid.FirebaseInstanceIdReceiver" to "com.google.android.c2dm.permission.SEND",
             "androidx.work.impl.diagnostics.DiagnosticsReceiver" to "android.permission.DUMP",
             "androidx.profileinstaller.ProfileInstallReceiver" to "android.permission.DUMP",
-        )
+        ) + if (BuildConfig.GOOGLE_LIBRARIES) {
+            mapOf("com.google.firebase.iid.FirebaseInstanceIdReceiver" to "com.google.android.c2dm.permission.SEND")
+        } else emptyMap()
     }
 }

@@ -7,6 +7,7 @@ import argparse
 import base64
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
@@ -27,6 +28,7 @@ from android_apk import SkillError, sha256_file
 DEFAULT_STORE_OWNER = "Casual76"
 DEFAULT_STORE_REPO = "Pampa-store"
 DEFAULT_MANIFEST_PATH = "manifest.json"
+NETWORK_TIMEOUT_SECONDS = 120
 USER_AGENT = "PampaStorePublisherMCP/1.0"
 
 PUBLISH_TOOL_INPUT_SCHEMA: dict[str, Any] = {
@@ -52,6 +54,7 @@ PUBLISH_TOOL_INPUT_SCHEMA: dict[str, Any] = {
         "wearApk": {"type": "string", "description": "APK firmato dell'orologio. Vuoto equivale a omesso e attiva il flusso del solo telefono."},
         "buildTools": {"type": "string", "description": "Con wearApk, cartella build-tools/<versione> nell'SDK del server."},
         "changelog": {"type": "string"},
+        "expectedSha256": {"type": "string", "description": "SHA-256 atteso dell'APK del telefono: se è un altro file non si pubblica."},
         "releaseOwner": {"type": "string", "description": "Release asset owner override."},
         "releaseRepo": {"type": "string", "description": "Release asset repository override."},
     },
@@ -73,7 +76,30 @@ class GitHubHttpError(SkillError):
         super().__init__(message)
 
 
+def use_utf8(*streams: Any) -> None:
+    """La console di Windows ha un'altra codifica: una nota con «CO₂» farebbe cadere la stampa."""
+    for stream in streams:
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+def print_result(result: dict[str, Any]) -> None:
+    """La pubblicazione è già fatta: una stampa che non riesce non deve farla sembrare fallita, o qualcuno la rilancia."""
+    try:
+        print(json.dumps(result, indent=2, ensure_ascii=False), flush=True)
+    except (UnicodeError, ValueError, OSError):
+        # All'uscita Python svuota di nuovo stdout, e un altro errore lì cambierebbe il codice.
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        try:
+            print("Operazione riuscita, ma il risultato non si può stampare.", file=sys.stderr, flush=True)
+        except (UnicodeError, ValueError, OSError):
+            sys.stderr = sys.stdout
+
+
 def main() -> int:
+    use_utf8(sys.stdout, sys.stderr)
     parser = build_parser()
     args = parser.parse_args()
 
@@ -84,11 +110,11 @@ def main() -> int:
             result = publish(args)
         else:
             raise SkillError("Unknown command.")
-    except SkillError as error:
+    except (SkillError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 1
 
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+    print_result(result)
     return 0
 
 
@@ -135,6 +161,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override the GitHub repository used only for the release tag and APK asset.",
     )
     publish_parser.add_argument("--apk-path", default="", help="Use an existing APK instead of discovering one.")
+    publish_parser.add_argument("--expected-sha256", default="", help="SHA-256 atteso dell'APK: se è un altro file non si pubblica.")
     publish_parser.add_argument("--wear-apk", default="", help="APK per orologio da affiancare a --apk-path. Vuoto equivale a omesso.")
     publish_parser.add_argument("--build-tools", default="", help="Solo con --wear-apk, cartella della versione dei Build Tools.")
     publish_parser.add_argument("--task", default="", help="Explicit Gradle release task.")
@@ -239,6 +266,7 @@ def build_publish_namespace(params: dict[str, Any] | None) -> argparse.Namespace
         release_owner=coerce_string(source.get("releaseOwner")),
         release_repo=coerce_string(source.get("releaseRepo")),
         apk_path=coerce_string(source.get("apkPath")),
+        expected_sha256=coerce_string(source.get("expectedSha256")),
         wear_apk=wear_apk,
         from_mcp=True,
         build_tools=coerce_string(source.get("buildTools")),
@@ -362,7 +390,13 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
             "verificare gli SHA-256 di entrambi gli APK nella release e completare solo le modifiche "
             "eventualmente mancanti nell'indice Store. Non ripubblicare lo stesso tag."
         )
-    if not args.force:
+    # La stessa versione è già nel manifest: può essere un secondo lancio dopo un'interruzione. Lo dice l'APK, più sotto.
+    again = (
+        not wear_path and bool(args.apk_path.strip())
+        and app_manifest_get(app_manifest, channel, "releaseTag") == release_tag
+        and app_manifest_get(app_manifest, channel, "version") == version
+    )
+    if not args.force and not again:
         ensure_version_is_newer(app_manifest, channel, version)
     changelog = resolve_changelog(args, version)
     description = resolve_description(args, app_manifest, app_name)
@@ -373,6 +407,10 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         # Come in 1296869, risolvere anche il changelog prima dell'eventuale build.
         apk_path = resolve_apk_path(args, repo_root, selected_module)
         apk_stats = inspect_apk(apk_path)
+    check_expected_sha256(getattr(args, "expected_sha256", ""), apk_path, apk_stats)
+    in_manifest = again and app_manifest["app"][channel].get("sha256") == apk_stats["sha256"]
+    if again and not in_manifest:
+        raise SkillError(f"{app_name} {version} è già nel manifest con un altro APK. Serve una versione nuova.")
     asset_name = f"{app_id}-{version}.apk"
     release_name = f"{app_name} {version}" if channel == "stable" else f"{app_name} Beta {version}"
 
@@ -424,6 +462,8 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         size_bytes=apk_stats["sizeBytes"],
         sha256=apk_stats["sha256"],
     )
+    if in_manifest:
+        version_info = deep_copy(app_manifest["app"][channel])
     # Which branch the store should read the app manifest from.
     #
     # It used to be written as the empty string, always. The store app reads that
@@ -437,7 +477,7 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         token=token,
     )
 
-    updated_app_manifest = upsert_app_manifest(
+    updated_app_manifest = deep_copy(app_manifest) if in_manifest else upsert_app_manifest(
         existing_manifest=app_manifest,
         repo_owner=repository["repoOwner"],
         repo_name=repository["repoName"],
@@ -495,15 +535,14 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
             "Stesso releaseTag del telefono, tag libero e nessuna sostituzione di asset.",
         ]
 
-    if (wear_path or not args.dry_run) and version_exists(
+    existing_release = find_release(
         owner=release_repository["repoOwner"], repo=release_repository["repoName"], tag=release_tag, token=token,
-    ):
-        if wear_path:
-            raise SkillError(f"Il tag {release_tag} esiste già. " + recovery_notes(release_repository, release_tag))
-        raise SkillError(
-            f"Release tag '{release_tag}' already exists in "
-            f"{release_repository['repoOwner']}/{release_repository['repoName']}."
-        )
+    ) if wear_path or not args.dry_run else None
+    if existing_release is not None and wear_path:
+        raise SkillError(f"Il tag {release_tag} esiste già. " + recovery_notes(release_repository, release_tag))
+    if in_manifest and existing_release is None and not args.dry_run:
+        raise SkillError(f"{release_tag} è nel manifest ma la sua release non c'è: va guardato a mano, non ho scritto niente.")
+    asset_there = existing_release is not None and check_resumable(existing_release, release_target_commitish, asset_name, apk_stats)
 
     summary: dict[str, Any] = {
         "mode": "dry-run" if args.dry_run else "publish",
@@ -578,18 +617,27 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         assets.append((wear_asset["assetName"], read_inspected_apk(wear_path, wear_asset)))
 
     stage = "creazione della release"
+    already: list[str] = []
     try:
-        release_payload = create_release(
-            owner=release_repository["repoOwner"],
-            repo=release_repository["repoName"],
-            token=token,
-            tag=release_tag,
-            name=release_name,
-            body=release_body,
-            prerelease=(channel == "beta"),
-            target_commitish=release_target_commitish,
-        )
+        if existing_release is not None:
+            already.append("release")
+            release_payload = existing_release
+            drop_unfinished_asset(release_repository, existing_release, asset_name, token)
+        else:
+            release_payload = create_release(
+                owner=release_repository["repoOwner"],
+                repo=release_repository["repoName"],
+                token=token,
+                tag=release_tag,
+                name=release_name,
+                body=release_body,
+                prerelease=(channel == "beta"),
+                target_commitish=release_target_commitish,
+            )
 
+        if asset_there:
+            already.append("APK")
+            assets = []
         for name, payload in assets:
             stage = f"caricamento di {name}"
             upload_asset(
@@ -601,27 +649,35 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
             )
 
         stage = "aggiornamento del manifest app"
-        upsert_remote_file(
-            owner=repository["repoOwner"],
-            repo=repository["repoName"],
-            manifest_path=app_manifest_path,
-            token=token,
-            content=updated_app_manifest,
-            existing_sha=app_manifest_sha,
-            create_message=f"Inizializza manifest app {app_id}",
-            update_message=f"Aggiorna manifest app {app_id}",
-        )
+        if in_manifest:
+            already.append("manifest dell'app")
+        else:
+            upsert_remote_file(
+                owner=repository["repoOwner"],
+                repo=repository["repoName"],
+                manifest_path=app_manifest_path,
+                token=token,
+                content=updated_app_manifest,
+                existing_sha=app_manifest_sha,
+                create_message=f"Inizializza manifest app {app_id}",
+                update_message=f"Aggiorna manifest app {app_id}",
+            )
         stage = "aggiornamento dell’indice Store"
-        upsert_remote_file(
-            owner=store_owner,
-            repo=store_repo,
-            manifest_path=store_manifest_path,
-            token=token,
-            content=updated_store_manifest,
-            existing_sha=store_manifest_sha,
-            create_message="Inizializza indice store",
-            update_message="Aggiorna indice store",
-        )
+        if updated_store_manifest == store_manifest:
+            # Niente da cambiare, niente commit: l'indice resta quello che gli Store hanno già letto.
+            if in_manifest:
+                already.append("indice dello Store")
+        else:
+            upsert_remote_file(
+                owner=store_owner,
+                repo=store_repo,
+                manifest_path=store_manifest_path,
+                token=token,
+                content=updated_store_manifest,
+                existing_sha=store_manifest_sha,
+                create_message="Inizializza indice store",
+                update_message="Aggiorna indice store",
+            )
     except (SkillError, OSError, http.client.HTTPException, KeyError) as exc:
         if not wear_path:
             raise
@@ -639,7 +695,45 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         "Release pushed to GitHub.",
         "App manifest and store index updated.",
     ]
+    if already:
+        summary["alreadyPublished"] = already
+        summary["notes"] = [
+            "Secondo lancio: era già a posto " + ", ".join(already) + ".",
+            "Non c'era niente da fare." if len(already) == 4 else "Ho completato il resto.",
+        ]
     return summary
+
+
+def check_expected_sha256(expected: str, apk_path: Path, apk_stats: dict[str, Any]) -> None:
+    """La lista delle impronte la tiene chi coordina l'uscita: si ricalcola qui, sul file che sta per partire."""
+    wanted = coerce_string(expected).lower()
+    if not wanted:
+        return
+    if not re.fullmatch(r"[0-9a-f]{64}", wanted):
+        raise SkillError("L'impronta attesa non è uno SHA-256: servono 64 cifre esadecimali.")
+    if wanted != apk_stats["sha256"]:
+        raise SkillError(f"'{apk_path}' non è l'APK atteso: SHA-256 {apk_stats['sha256']}, atteso {wanted}. Non ho pubblicato niente.")
+
+
+def check_resumable(release: dict[str, Any], commitish: str, asset_name: str, apk_stats: dict[str, Any]) -> bool:
+    """Una release che c'è già si riprende solo se è questa: stesso commit, e l'APK che manca o è lo stesso file. Vero se c'è già."""
+    tag = release.get("tag_name", "")
+    if release.get("target_commitish") != commitish:
+        raise SkillError(f"Release tag '{tag}' already exists: punta al commit {release.get('target_commitish')}, non a {commitish}.")
+    asset = next((a for a in release.get("assets") or [] if a.get("name") == asset_name), None)
+    if asset is None or asset.get("state") != "uploaded":
+        return False
+    if asset.get("size") != apk_stats["sizeBytes"] or asset.get("digest") != f"sha256:{apk_stats['sha256']}":
+        raise SkillError(f"Release tag '{tag}' already exists: il suo {asset_name} non è questo APK, o GitHub non ne dice l'impronta.")
+    return True
+
+
+def drop_unfinished_asset(repository: dict[str, str], release: dict[str, Any], asset_name: str, token: str) -> None:
+    """Un caricamento interrotto lascia un file a metà che occupa il nome."""
+    for asset in release.get("assets") or []:
+        if asset.get("name") == asset_name and asset.get("state") != "uploaded":
+            url = f"https://api.github.com/repos/{repository['repoOwner']}/{repository['repoName']}/releases/assets/{asset['id']}"
+            github_request("DELETE", url, token=token)
 
 
 def recovery_notes(repository: dict[str, str], tag: str) -> str:
@@ -673,7 +767,7 @@ def check_watch_package_unique(index: dict[str, Any], app_id: str, package: str,
             continue
         manifest, _ = load_app_manifest(
             entry["repoOwner"], entry["repoName"], entry["manifestPath"], token,
-            allow_missing=False, ref=entry["ref"] or "main",
+            allow_missing=False, ref="" if is_frozen(entry["ref"]) else entry["ref"] or "main",
         )
         other = app_manifest_get(manifest, "packageName")
         if not other:
@@ -809,6 +903,16 @@ def inspect_source_preflight(repo_root: Path) -> dict[str, Any]:
             check=False,
         )
         head_in_upstream = ancestor_process.returncode == 0
+    if commit_sha and not head_in_upstream:
+        # A release folder can sit on a detached commit, or on a branch of its own. What
+        # matters is that origin already has the commit: a push of it says so here too.
+        remote_process = run_command(
+            ["git", "for-each-ref", "--count=1", f"--contains={commit_sha}", "--format=%(refname:short)", "refs/remotes/origin"],
+            cwd=repo_root,
+            check=False,
+        )
+        if remote_process.returncode == 0 and remote_process.stdout.strip():
+            upstream, head_in_upstream = remote_process.stdout.strip(), True
 
     issues: list[str] = []
     if not commit_sha:
@@ -854,8 +958,8 @@ def discover_git_remote(repo_root: Path) -> str:
 
 def parse_github_remote(remote_url: str) -> dict[str, str]:
     patterns = (
-        r"github\.com[:/](?P<owner>[^/]+)/(?P<repo>[^/]+?)(?:\.git)?$",
-        r"ssh://git@github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+?)(?:\.git)?$",
+        r"github\.com[:/](?P<owner>[^/]+)/(?P<repo>[^/]+?)(?:\.git)?/?$",
+        r"ssh://git@github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+?)(?:\.git)?/?$",
     )
     for pattern in patterns:
         match = re.search(pattern, remote_url)
@@ -1173,7 +1277,7 @@ def resolve_changelog(args: argparse.Namespace, version: str) -> str:
         changelog_path = Path(args.changelog_file).resolve()
         if not changelog_path.exists():
             raise SkillError(f"Changelog file not found: {changelog_path}")
-        text = changelog_path.read_text(encoding="utf-8", errors="ignore").strip()
+        text = changelog_path.read_text(encoding="utf-8-sig", errors="ignore").strip()
         if text:
             return text
     if args.changelog.strip():
@@ -1272,12 +1376,38 @@ def validate_apk_is_valid_zip(apk_path: Path) -> None:
         raise SkillError(f"Failed to validate APK file: {e}")
 
 
+SIGNATURE_BLOCK_IDS = {0x7109871A, 0xF05368C0, 0x1B93AD61}  # v2, v3, v3.1
+
+
+def has_signing_block(apk_path: Path, directory_start: int) -> bool:
+    """La firma v2 e successive sta in un blocco subito prima dell'indice dello ZIP: coppie lunghezza, tipo, contenuto."""
+    with apk_path.open("rb") as apk:
+        apk.seek(max(directory_start - 24, 0))
+        footer = apk.read(24)
+        size = int.from_bytes(footer[:8], "little")
+        if footer[8:] != b"APK Sig Block 42" or not 24 <= size <= directory_start - 8:
+            return False
+        position, end = directory_start - size, directory_start - 24
+        while position + 12 <= end:
+            apk.seek(position)
+            length, kind = int.from_bytes(apk.read(8), "little"), int.from_bytes(apk.read(4), "little")
+            if kind in SIGNATURE_BLOCK_IDS:
+                return True
+            if length < 4:
+                return False
+            position += 8 + length
+    return False
+
+
 def validate_apk_is_signed(apk_path: Path) -> None:
-    """Verifica la presenza dei file della firma v1, senza verifica crittografica."""
+    """Verifica che una firma ci sia, v1 oppure v2 e successive, senza verifica crittografica."""
     import zipfile
 
     try:
         with zipfile.ZipFile(apk_path, 'r') as zip_ref:
+            # Da minSdk 24 gli strumenti di Android firmano senza v1: in META-INF non c'è niente, ed è giusto così.
+            if has_signing_block(apk_path, zip_ref.start_dir):
+                return
             has_manifest = 'META-INF/MANIFEST.MF' in zip_ref.namelist()
             has_cert = any(
                 name.startswith("META-INF/") and name.upper().endswith((".RSA", ".EC", ".DSA"))
@@ -1391,6 +1521,11 @@ def upsert_app_manifest(
     return manifest
 
 
+def is_frozen(ref: str) -> bool:
+    """Un commit al posto del ramo: gli Store prima della 2.0.0 restano a quella versione dell'app, gli altri leggono il ramo."""
+    return re.fullmatch(r"[0-9a-f]{40}", ref) is not None
+
+
 def upsert_store_manifest(
     existing_manifest: dict[str, Any] | None,
     store_owner: str,
@@ -1416,6 +1551,14 @@ def upsert_store_manifest(
     }
     existing_index = next((index for index, item in enumerate(apps) if item.get("id", "").strip() == app_id), -1)
     if existing_index >= 0:
+        # Pubblicare un'app non la scongela: lo decide chi cambia l'indice.
+        previous = apps[existing_index]
+        same_repository = all(previous[key].casefold() == new_entry[key].casefold() for key in ("repoOwner", "repoName"))
+        if same_repository:
+            # GitHub ignora le maiuscole: resta la grafia che c'è già, e un origin scritto in piccolo non scongela niente.
+            new_entry.update(repoOwner=previous["repoOwner"], repoName=previous["repoName"])
+        if is_frozen(previous["ref"]) and same_repository and previous["manifestPath"] == manifest_path:
+            new_entry["ref"] = previous["ref"]
         apps[existing_index] = new_entry
     elif app_id != "pampa-store":
         apps.append(new_entry)
@@ -1575,14 +1718,13 @@ def get_remote_file(
     }
 
 
-def version_exists(owner: str, repo: str, tag: str, token: str | None) -> bool:
+def find_release(owner: str, repo: str, tag: str, token: str | None) -> dict[str, Any] | None:
     url = f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{urllib.parse.quote(tag)}"
     try:
-        github_request("GET", url, token=token)
-        return True
+        return github_request("GET", url, token=token)
     except GitHubHttpError as error:
         if error.status == 404:
-            return False
+            return None
         raise
 
 
@@ -1681,15 +1823,19 @@ def github_request(
     else:
         request_payload = payload
 
-    request = urllib.request.Request(url, data=request_payload, method=method, headers=request_headers)
+    if request_payload is not None:
+        # A pezzi: il limite di tempo vale per ogni pezzo. Tutto insieme varrebbe per il file intero, e una linea lenta non finirebbe mai.
+        request_headers["Content-Length"] = str(len(request_payload))
+    body_stream = None if request_payload is None else io.BytesIO(request_payload)
+    request = urllib.request.Request(url, data=body_stream, method=method, headers=request_headers)
     try:
-        with urllib.request.urlopen(request) as response:
+        with urllib.request.urlopen(request, timeout=NETWORK_TIMEOUT_SECONDS) as response:
             body = response.read()
     except urllib.error.HTTPError as error:
         preview = truncate_text(error.read().decode("utf-8", errors="replace"), limit=400)
         raise GitHubHttpError(error.code, url, preview) from None
-    except urllib.error.URLError as error:
-        raise SkillError(f"Network error while calling GitHub: {error.reason}") from error
+    except (OSError, http.client.HTTPException) as error:
+        raise SkillError(f"Network error while calling GitHub: {getattr(error, 'reason', None) or error!r}") from error
 
     if not body:
         return {} if expect_json else b""
@@ -1724,6 +1870,8 @@ def run_command(
             command,
             cwd=str(cwd),
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             check=False,
         )

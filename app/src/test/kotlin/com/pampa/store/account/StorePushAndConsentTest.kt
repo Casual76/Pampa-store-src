@@ -6,9 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
+import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
-import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -28,10 +28,10 @@ import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
-import com.google.firebase.FirebaseApp
 import com.pampa.store.ComposeHostRule
 import com.pampa.store.StoreOpenActivity
 import com.pampa.store.data.StorePreferences
+import com.pampa.store.data.StoreUiState
 import com.pampa.store.ui.ChatHubPage
 import com.pampa.store.ui.HubPage
 import com.pampa.store.ui.PampaTheme
@@ -107,7 +107,7 @@ class StorePushAndConsentTest {
         assertTrue("prima dell'accesso Firebase non nasce", withCoordinates.push.enabled.isEmpty())
         assertEquals(ChatPushState.OFF, withCoordinates.host.push.state.value.state)
         assertTrue(withCoordinates.account.requests.none { it.path.contains("/push") })
-        assertTrue(FirebaseApp.getApps(app).isEmpty())
+        assertEquals(0, firebaseApps(app))
 
         val missing = phone(StoreFcmConfig("1:123:android:abc", "chiave", "progetto", " "))
         assertFalse(StoreFcmConfig("1:123:android:abc", "chiave", "progetto", " ").complete)
@@ -117,7 +117,7 @@ class StorePushAndConsentTest {
         assertEquals(ChatPushState.POLLING, missing.host.push.state.value.state)
         assertTrue(missing.poll.scheduled)
         assertTrue(missing.account.requests.none { it.path.contains("/push") })
-        assertTrue(FirebaseApp.getApps(app).isEmpty())
+        assertEquals(0, firebaseApps(app))
         assertFalse("le coordinate non finiscono nei registri", "chiave" in StoreFcmConfig("a", "chiave", "p", "s").toString())
     }
 
@@ -306,7 +306,7 @@ class StorePushAndConsentTest {
                 val hub = HubPage(host, session, state, compose.activity, null, rememberCoroutineScope(), { route = it }, {})
                 when {
                     route == Routes.AccountPeople -> PeoplePage(hub)
-                    route == Routes.AccountChat -> ChatHubPage(hub)
+                    route == Routes.AccountChat -> ChatHubPage(hub, StoreUiState())
                     route.startsWith("account/people/person/") -> PersonDetailPage(hub, Uri.decode(route.substringAfterLast('/')))
                 }
             }

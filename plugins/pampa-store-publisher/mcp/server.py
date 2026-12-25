@@ -32,6 +32,8 @@ sys.stdout = StdoutRedirector() # type: ignore
 import publisher
 import store_tools
 
+publisher.use_utf8(sys.stderr)
+
 SERVER_INFO = {"name": "pampa-store-publisher", "version": "0.4.0"}
 _buffer = b""
 

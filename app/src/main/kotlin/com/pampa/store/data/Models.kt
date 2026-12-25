@@ -1,5 +1,7 @@
 package com.pampa.store.data
 
+import android.os.Build
+import com.pampa.store.BuildConfig
 import com.pampa.store.util.isVersionNewer
 import com.pampa.store.wear.protocol.RepositoryRef
 import com.pampa.store.wear.protocol.STORE_INDEX_OWNER
@@ -173,6 +175,8 @@ data class StorePreferences(
     val glassPreference: Float? = null,
     /** La luce che segue l'inclinazione sul vetro Liquid (4.0). Spenta di serie: accenderla apre l'accelerometro. */
     val glassMotionLight: Boolean = false,
+    /** Su questo dispositivo l'account si vede anche se per tutti è ancora chiuso: qui qualcuno ci è già entrato. */
+    val accountUnlocked: Boolean = false,
 )
 
 data class InstallPrerequisites(
@@ -261,6 +265,14 @@ data class PendingReinstall(
     val version: VersionInfo,
 )
 
+/**
+ * La stessa regola per le pagine dello Store e per quello che dice alle altre app. La build di prova lo offre sempre, o non si potrebbe
+ * provare. Senza le librerie di Google una passkey si può creare solo da Android 14: prima, chi entrasse col codice di recupero lo
+ * spenderebbe e resterebbe fuori.
+ */
+internal fun accountOffered(open: Boolean, unlocked: Boolean) = BuildConfig.DEBUG ||
+    (open || unlocked) && (BuildConfig.GOOGLE_LIBRARIES || Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+
 data class StoreUiState(
     val apps: List<StoreApp> = emptyList(),
     val storeReleases: StoreReleaseChannels = StoreReleaseChannels(),
@@ -270,6 +282,10 @@ data class StoreUiState(
     val isRefreshing: Boolean = false,
     val isUsingCache: Boolean = false,
     val lastUpdatedAt: Long? = null,
+    /** Il catalogo è stato chiesto alla rete almeno una volta da quando lo Store è aperto, con o senza risposta. */
+    val catalogChecked: Boolean = false,
+    /** L'interruttore dell'account (`engine.flags.accountOpen` dell'indice). [com.pampa.store.engine.StoreEngine] parte da chiuso. */
+    val accountOpen: Boolean = true,
     val warning: String? = null,
     val error: String? = null,
     val searchQuery: String = "",
@@ -280,6 +296,17 @@ data class StoreUiState(
     val notificationsEnabled: Boolean = true,
     val pendingReinstall: PendingReinstall? = null,
 ) {
+    /**
+     * L'orologio si mostra solo quando nel catalogo c'è lo Store da portargli: prima, la strada finirebbe in un errore. La build di prova
+     * ha la sua fonte locale e lo mostra sempre. Senza Play services telefono e orologio non si parlano, e la voce non c'è.
+     */
+    val watchReady: Boolean
+        get() = BuildConfig.GOOGLE_LIBRARIES && (BuildConfig.DEBUG || storeReleases.wear?.run { stable != null || beta != null } == true)
+
+    /** Si offre di creare l'account o di entrarci. */
+    val accountOffered: Boolean
+        get() = accountOffered(accountOpen, preferences.accountUnlocked)
+
     val installedCount: Int get() = apps.count { it.installedVersion != null }
     val updateCount: Int get() = apps.count(StoreApp::hasUpdate)
     val betaCount: Int get() = apps.count { it.entry.beta != null }

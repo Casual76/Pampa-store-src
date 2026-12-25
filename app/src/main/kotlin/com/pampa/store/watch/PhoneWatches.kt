@@ -46,7 +46,10 @@ internal class PhoneWatches(private val context: Context, private val scope: Cor
                     val old = previous.firstOrNull { it.operationId == op.operationId }
                     if (op.deadline > 0 && op.deadline != old?.deadline) scheduleExpiry(op)
                     if (op.step != old?.step || op.phase != old?.phase) {
-                        runCatching { FluidNotify.get(context).post(watchNotification(context, next, op)) }
+                        runCatching {
+                            StoreNotifyChannels.offer(context, watch = true)
+                            FluidNotify.get(context).post(watchNotification(context, next, op))
+                        }
                     }
                 }
                 previous = next.operations

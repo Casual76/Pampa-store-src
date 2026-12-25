@@ -23,6 +23,9 @@ internal fun JsonObject.flag(name: String): Boolean = (get(name) as? JsonPrimiti
 internal fun JsonObject.number(name: String): Long? = (get(name) as? JsonPrimitive)?.longOrNull
 
 internal data class SecurityWait(val id: String, val executeAt: Long, val action: String? = null) {
+    val isNewCode: Boolean
+        get() = action?.let { it.startsWith("recovery.") && !it.startsWith("recovery.remove") && !it.startsWith("recovery.delete") } == true
+
     companion object {
         fun from(body: JsonObject?): SecurityWait? {
             body ?: return null
@@ -33,20 +36,47 @@ internal data class SecurityWait(val id: String, val executeAt: Long, val action
 }
 
 internal data class PasskeyChallenge(val id: String, val options: String) {
-    fun proof(result: FluidPasskeyResult, device: JsonObject? = null, name: String? = null) = buildJsonObject {
+    fun proof(result: FluidPasskeyResult, device: JsonObject? = null) = buildJsonObject {
         put("challengeId", id)
         put("credential", checkNotNull(dev.antigravity.fluidengine.account.AccountProtocol.parse(result.responseJson)))
         if (device != null) put("device", device)
-        if (name != null) put("name", name)
     }
 }
 
 internal class StoreAccountApi(
     private val client: AccountServerClient,
     private val session: AccountSession,
+    val forgetTokens: () -> Unit = {},
+    /** Per parlare di una sessione che non è quella di qui: un suo `session_revoked` non deve cancellare niente. */
+    private val apart: AccountServerClient = client,
 ) {
-    suspend fun publicPost(path: String, body: JsonObject = Empty): JsonObject = client.call("POST", path, body)
-    suspend fun get(path: String): JsonObject = client.call("GET", path, token = session.storeToken())
+    suspend fun publicPost(path: String, body: JsonObject = Empty, headers: Map<String, String> = emptyMap()): JsonObject =
+        client.call("POST", path, body, headers = headers)
+
+    /** Una domanda qualunque, per la sola intestazione `Date`: anche un rifiuto dice che ore sono sul server. */
+    suspend fun readServerTime() {
+        try {
+            client.call("GET", "/v1/account")
+        } catch (_: AccountServerException) {
+        }
+    }
+
+    /**
+     * Un secondo tentativo col token rinnovato, prima di credere che la sessione sia finita: quello in memoria può essere superato, e
+     * con l'orologio del telefono sbagliato il primo rinnovo è rifiutato ma porta l'ora del server.
+     */
+    suspend fun get(path: String): JsonObject = try {
+        client.call("GET", path, token = session.storeToken())
+    } catch (e: AccountServerException) {
+        if (e.code != "unauthorized") throw e
+        forgetTokens()
+        client.call("GET", path, token = session.storeToken())
+    }
+
+    /** Chiude sul server una sessione che qui non si usa, o non si usa più. */
+    suspend fun leave(token: String) {
+        apart.call("POST", "/v1/session/logout", Empty, token = token)
+    }
 
     suspend fun profileBeforeAdoption(response: JsonObject): JsonObject? =
         response.text("accessToken")?.let { client.call("GET", "/v1/account", token = it) }

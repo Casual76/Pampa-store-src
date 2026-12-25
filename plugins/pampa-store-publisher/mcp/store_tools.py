@@ -431,8 +431,14 @@ def resolve_repository_target(params: dict[str, Any]) -> dict[str, str]:
         "repoOwner": entry["repoOwner"],
         "repoName": entry["repoName"],
         "manifestPath": entry.get("manifestPath", publisher.DEFAULT_MANIFEST_PATH),
-        "ref": entry.get("ref", ""),
+        "ref": live_ref(entry),
     }
+
+
+def live_ref(entry: dict[str, Any]) -> str:
+    """Il ramo dell'app: una voce congelata vale solo per gli Store di prima."""
+    ref = str(entry.get("ref", ""))
+    return "" if publisher.is_frozen(ref) else ref
 
 
 def resolve_store_target(params: dict[str, Any]) -> dict[str, str]:
@@ -481,7 +487,7 @@ def load_app_manifest(entry: dict[str, Any], token: str | None) -> tuple[dict[st
         path=entry.get("manifestPath", publisher.DEFAULT_MANIFEST_PATH),
         token=token,
         allow_missing=False,
-        ref=entry.get("ref", ""),
+        ref=live_ref(entry),
     )
     if "app" not in manifest:
         manifest = {"app": manifest}

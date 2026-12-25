@@ -70,6 +70,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -107,7 +109,8 @@ class StoreEngine internal constructor(
 ) {
   private val notifications = StoreNotifications(context)
 
-  private val _uiState = MutableStateFlow(StoreUiState())
+  // Chiuso finché la copia salvata o la rete non dicono il contrario.
+  private val _uiState = MutableStateFlow(StoreUiState(accountOpen = false))
   val uiState: StateFlow<StoreUiState> = _uiState.asStateFlow()
 
   /**
@@ -119,6 +122,8 @@ class StoreEngine internal constructor(
    */
   private val _events = MutableSharedFlow<StoreEvent>(extraBufferCapacity = 8)
   val events: SharedFlow<StoreEvent> = _events.asSharedFlow()
+
+  private val accountSwitch = Mutex()
 
   // Un consumatore solo può attendere l'esito di PackageInstaller e passare alla voce successiva.
   private val queueSignals = SignalChannel<Unit>(SignalChannel.CONFLATED)
@@ -139,12 +144,29 @@ class StoreEngine internal constructor(
         checkStoreUpdate()
       }
     }
+    // Il controllo di fondo può aprire o chiudere l'account mentre lo Store è in memoria: le altre app lo sanno, e lo sa anche lui.
+    scope.launch { persistence.accountOpen.collect { readAccountSwitch() } }
     scope.launch { bootstrap() }
     scope.launch { observeParkedTransfers() }
     scope.launch { processInstallQueue() }
   }
 
+  /**
+   * L'interruttore dell'account, sempre dal disco e uno alla volta: chi arriva dopo legge il valore più nuovo, e nessuno rimette quello
+   * di prima. Si aspetta qui, e non solo il giro del flusso, perché [settled] risponde appena il catalogo è stato chiesto.
+   */
+  private suspend fun readAccountSwitch() = accountSwitch.withLock {
+    val open = persistence.accountOpen.first()
+    _uiState.update { it.copy(accountOpen = open) }
+  }
+
   private suspend fun bootstrap() {
+    // Prima della rete: chi arriva da un link non deve trovare un «no» solo perché il disco non aveva ancora risposto.
+    runCatching {
+      val saved = persistence.preferences.first()
+      _uiState.update { it.copy(preferences = saved) }
+      readAccountSwitch()
+    }
     val cached = withContext(Dispatchers.IO) { runCatching { persistence.readCachedCatalog() }.getOrNull() }
     if (cached != null && cached.apps.isNotEmpty()) {
       applyCatalog(cached, usingCache = true)
@@ -346,6 +368,17 @@ class StoreEngine internal constructor(
     scope.launch { refreshCatalogInternal(initial) }
   }
 
+  /**
+   * [asked] com'è davvero: subito se è già sì, altrimenti dopo aver chiesto il catalogo adesso, riuscito o no. Lo Store può essere in
+   * memoria da ore, e quello che sapeva allora può non valere più.
+   */
+  suspend fun settled(asked: (StoreUiState) -> Boolean): Boolean {
+    if (asked(_uiState.value)) return true
+    val again = if (_uiState.value.catalogChecked) scope.launch { refreshCatalogInternal(initial = false) } else null
+    withTimeoutOrNull(8_000L) { if (again != null) again.join() else _uiState.first { asked(it) || it.catalogChecked } }
+    return asked(_uiState.value)
+  }
+
   /** Per il bridge: un catalogo in mano prima di rispondere. Vero se c'e' (dalla rete o dalla cache). */
   suspend fun ensureCatalog(): Boolean {
     if (_uiState.value.apps.isNotEmpty()) return true
@@ -371,9 +404,10 @@ class StoreEngine internal constructor(
           warnings = result.warnings,
           savedAt = System.currentTimeMillis(),
         )
-        withContext(Dispatchers.IO) { persistence.writeCachedCatalog(cached) }
+        withContext(Dispatchers.IO) { persistence.writeCachedCatalog(cached, result.accountOpen) }
+        readAccountSwitch()
         applyCatalog(cached, usingCache = false)
-        (context.applicationContext as? PampaStoreApplication)?.watches?.refresh(auto = true)
+        if (BuildConfig.GOOGLE_LIBRARIES) (context.applicationContext as? PampaStoreApplication)?.watches?.refresh(auto = true)
       }
       .onFailure { error ->
         _uiState.update { state ->
@@ -384,7 +418,7 @@ class StoreEngine internal constructor(
           )
         }
       }
-    _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
+    _uiState.update { it.copy(isLoading = false, isRefreshing = false, catalogChecked = true) }
     return outcome.isSuccess
   }
 
@@ -999,6 +1033,12 @@ class StoreEngine internal constructor(
     _uiState.update { it.copy(storeUpdate = update) }
     return update
   }
+
+  /** Chi arriva da un'altra app cercando l'account, quando per tutti è ancora chiuso. */
+  fun announceAccountClosed() = announce(
+    id = "account-closed", title = context.getString(R.string.acct_not_open_title),
+    message = context.getString(R.string.acct_not_open_text), tone = StoreEventTone.Info,
+  )
 
   /** Il controllo dello Store chiesto a mano, che **risponde sempre**. */
   fun checkStoreUpdateNow() {

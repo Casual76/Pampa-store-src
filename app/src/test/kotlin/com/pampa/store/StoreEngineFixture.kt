@@ -45,9 +45,13 @@ internal class StoreEngineFixture(
     ),
     readTransfers: () -> List<FluidTransferRecord> = records::load,
     catalogJson: String = Json.encodeToString(StoreManifest(apps)),
+    /** Il catalogo com'è quando lo si chiede: può cambiare mentre lo Store è aperto. */
+    catalogNow: () -> String = { catalogJson },
     accountHost: (() -> StoreAccountHost)? = null,
+    /** Quanto ci mette la rete a rispondere col catalogo. */
+    beforeCatalog: suspend () -> Unit = {},
 ) : AutoCloseable {
-    private val catalog = CatalogClient(httpClient = HttpClient(MockEngine { respond(catalogJson) }))
+    private val catalog = CatalogClient(httpClient = HttpClient(MockEngine { beforeCatalog(); respond(catalogNow()) }))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val engine = StoreEngine(
         context = context,

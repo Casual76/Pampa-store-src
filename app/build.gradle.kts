@@ -2,6 +2,8 @@ import java.net.URI
 import java.net.URISyntaxException
 import java.util.Properties
 import org.gradle.api.GradleException
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 val localProperties = Properties().apply {
@@ -41,6 +43,9 @@ fun validateAccountBaseUrl(raw: String): String {
 val accountBaseUrl = releaseProperty("pampa.account.baseUrl", "PAMPA_ACCOUNT_BASE_URL")
     ?.let(::validateAccountBaseUrl)
     ?: "https://account.pampa-apps.com"
+// Le librerie di Google che non sono libere (Play services, googleid, Firebase): fuori da ogni build finché `engine-ui` porta codice GPL
+// di LibrePods, che il permesso della GPL-3.0 § 7 non copre. `-Ppampa.googleLibraries=true` le rimette, per lavorarci.
+val googleLibraries = providers.gradleProperty("pampa.googleLibraries").orNull.toBoolean()
 val googleWebClientId = releaseProperty("pampa.google.webClientId", "PAMPA_GOOGLE_WEB_CLIENT_ID").orEmpty()
 val fcmAppId = releaseProperty("pampa.fcm.appId", "PAMPA_FCM_APP_ID").orEmpty()
 val fcmApiKey = releaseProperty("pampa.fcm.apiKey", "PAMPA_FCM_API_KEY").orEmpty()
@@ -63,6 +68,8 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
+// Le passkey vere vogliono la firma dichiarata sul sito: per quella prova anche la variante di sviluppo usa la chiave di rilascio.
+val debugWithReleaseKey = providers.gradleProperty("pampa.debugWithReleaseKey").orNull == "true"
 val qaRelease = providers.gradleProperty("pampa.qaReleaseAsDebugId").orNull == "true"
 
 android {
@@ -73,16 +80,17 @@ android {
         applicationId = "com.pampa.store"
         minSdk = 26
         targetSdk = 36
-        versionCode = 35
-        versionName = "1.9.1"
+        versionCode = 36
+        versionName = "2.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "ACCOUNT_BASE_URL", accountBaseUrl.asBuildConfigString())
-        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", googleWebClientId.asBuildConfigString())
-        buildConfigField("String", "FCM_APP_ID", fcmAppId.asBuildConfigString())
-        buildConfigField("String", "FCM_API_KEY", fcmApiKey.asBuildConfigString())
-        buildConfigField("String", "FCM_PROJECT_ID", fcmProjectId.asBuildConfigString())
-        buildConfigField("String", "FCM_SENDER_ID", fcmSenderId.asBuildConfigString())
+        buildConfigField("boolean", "GOOGLE_LIBRARIES", googleLibraries.toString())
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", googleWebClientId.takeIf { googleLibraries }.orEmpty().asBuildConfigString())
+        buildConfigField("String", "FCM_APP_ID", fcmAppId.takeIf { googleLibraries }.orEmpty().asBuildConfigString())
+        buildConfigField("String", "FCM_API_KEY", fcmApiKey.takeIf { googleLibraries }.orEmpty().asBuildConfigString())
+        buildConfigField("String", "FCM_PROJECT_ID", fcmProjectId.takeIf { googleLibraries }.orEmpty().asBuildConfigString())
+        buildConfigField("String", "FCM_SENDER_ID", fcmSenderId.takeIf { googleLibraries }.orEmpty().asBuildConfigString())
     }
 
     signingConfigs {
@@ -102,6 +110,10 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (debugWithReleaseKey) {
+                if (!hasReleaseSigning) throw GradleException("pampa.debugWithReleaseKey vuole pampa.release.* in local.properties")
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         release {
             isMinifyEnabled = true
@@ -124,6 +136,7 @@ android {
     // La release pubblica non compila la fonte locale. Nella QA manca del tutto il download ADB.
     sourceSets.getByName("debug").java.srcDir("src/localWatch/kotlin")
     sourceSets.getByName("release").java.srcDir(if (qaRelease) "src/localWatch/kotlin" else "src/publishedWatch/kotlin")
+    sourceSets.getByName("main").java.srcDir(if (googleLibraries) "src/google/kotlin" else "src/noGoogle/kotlin")
     sourceSets.getByName("test").java.srcDir("src/watchTest/kotlin")
     sourceSets.getByName("androidTest").java.srcDir("src/watchTest/kotlin")
     if (qaRelease) {
@@ -177,9 +190,13 @@ configurations.configureEach {
 }
 
 dependencies {
+    if (googleLibraries) {
+        implementation("com.google.android.gms:play-services-wearable:20.0.1")
+        implementation(project(":engine-auth-google"))
+        implementation(project(":engine-push-fcm"))
+    }
     implementation(project(":wear-protocol"))
     testImplementation(testFixtures(project(":wear-protocol")))
-    implementation("com.google.android.gms:play-services-wearable:20.0.1")
     // Solo sul telefono. SPAKE2 2.2.1 ha i segmenti ELF a 16 KiB, bcprov è comune con engine-account.
     implementation("com.github.MuntashirAkon:libadb-android:3.0.0") {
         exclude(group = "com.github.MuntashirAkon.spake2-java", module = "android")
@@ -200,14 +217,12 @@ dependencies {
     implementation(project(":engine-vault"))
     implementation(project(":engine-security"))
     implementation(project(":engine-auth"))
-    implementation(project(":engine-auth-google"))
     implementation(project(":engine-sync"))
     implementation(project(":engine-account"))
     implementation(project(":engine-account-sync"))
     implementation(project(":engine-account-host"))
     implementation(project(":engine-account-ui"))
     implementation(project(":engine-people"))
-    implementation(project(":engine-push-fcm"))
     implementation(project(":engine-qr"))
     implementation(project(":engine-transfer"))
     implementation(project(":engine-notify"))
@@ -272,6 +287,34 @@ if (qaRelease) {
         inputs.file(wearApk)
         systemProperty("pampa.watchTestApk", wearApk.absolutePath)
     }
+}
+
+if (googleLibraries) {
+    androidComponents.onVariants { it.sources.manifests.addStaticManifestFile("src/google/AndroidManifest.xml") }
+} else {
+    // Una dipendenza nuova può riportarne una senza che nessuno se ne accorga: la release si ferma prima di compilare.
+    val nonFree = listOf(
+        "com.google.android.gms", "com.google.firebase", "com.google.mlkit", "com.google.ar", "com.google.android.libraries",
+        "com.google.android.datatransport", "com.google.android.play", "com.google.android.ump", "com.google.android.odml", "com.google.android.recaptcha",
+        "com.android.billingclient", "androidx.credentials:credentials-play-services-auth",
+    )
+    val checkFreeLibraries = tasks.register("checkFreeLibraries") {
+        val modules = configurations.named("releaseRuntimeClasspath").flatMap { it.incoming.resolutionResult.rootComponent }.map { root ->
+            val seen = linkedSetOf<ResolvedComponentResult>()
+            fun visit(component: ResolvedComponentResult) {
+                if (seen.add(component)) component.dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { visit(it.selected) }
+            }
+            visit(root)
+            seen.mapNotNull { it.moduleVersion?.toString() }.sorted()
+        }
+        inputs.property("modules", modules)
+        doLast {
+            val found = modules.get().filter { module -> nonFree.any { module.startsWith("$it:") || module.startsWith("$it.") } }
+            if (found.isNotEmpty()) throw GradleException("Librerie di Google non libere nella release: $found")
+            logger.lifecycle("Nessuna libreria di Google non libera fra ${modules.get().size} moduli della release.")
+        }
+    }
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkFreeLibraries) }
 }
 
 tasks.register("verifyReleaseSigning") {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        La build di prova può stare accanto allo Store vero, con la stessa icona. Il nome la distingue nella schermata Home, fra le app
+        recenti e nella finestra delle passkey: scambiandole, una prova finirebbe sull'account vero.
+    -->
+    <application
+        android:label="Store PROVA"
+        tools:replace="android:label" />
+</manifest>

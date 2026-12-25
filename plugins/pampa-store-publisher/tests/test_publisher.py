@@ -1,5 +1,11 @@
+import http.server
+import subprocess
 import sys
+import tempfile
+import threading
+import time
 import unittest
+import zipfile
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
@@ -8,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp"))
 
 import publisher
+import store_tools
 
 
 class StoreManifestTests(unittest.TestCase):
@@ -91,6 +98,27 @@ class StoreManifestTests(unittest.TestCase):
             {"repoOwner": "PampaDistribution", "repoName": "android-downloads"},
             updated["storeReleases"]["repository"],
         )
+
+    def test_publishing_an_app_keeps_its_entry_frozen_for_older_stores(self) -> None:
+        def entry_after(repo_name: str) -> dict:
+            updated = publisher.upsert_store_manifest(
+                existing_manifest=self.existing, store_owner="Casual76", store_repo="Pampa-store", app_id="keyvoice",
+                repo_owner="Casual76", repo_name=repo_name, manifest_path="manifest.json", ref="main",
+            )
+            return publisher.find_store_entry(updated, "keyvoice")
+
+        def ref_after(repo_name: str) -> str:
+            return entry_after(repo_name)["ref"]
+
+        commit = "c6162addeae721d0ef33843c34b13a686b52e21a"
+        self.assertEqual("main", ref_after("KeyVoice"))
+        self.existing["apps"][0]["ref"] = commit
+        self.assertEqual(commit, ref_after("KeyVoice"))
+        self.assertEqual("main", ref_after("KeyVoice2"))
+        # Un origin scritto in piccolo è lo stesso repository: resta ferma, e con la grafia dell'indice.
+        self.assertEqual((commit, "KeyVoice"), (entry_after("keyvoice")["ref"], entry_after("keyvoice")["repoName"]))
+        self.assertEqual("", store_tools.live_ref(self.existing["apps"][0]))
+        self.assertEqual("master", store_tools.live_ref({"ref": "master"}))
 
 
 class ReleaseRepositoryTests(unittest.TestCase):
@@ -191,6 +219,93 @@ class ReleaseRepositoryTests(unittest.TestCase):
         self.assertEqual("KeyVoice", store_manifest["apps"][0]["repoName"])
 
 
+class NetworkTests(unittest.TestCase):
+    """Un server vero, lento o che si pianta: il limite di tempo vale per ogni pezzo, non per tutto il file."""
+
+    def serve(self, handle):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *words) -> None:
+                pass
+
+            do_POST = do_GET = handle
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}/"
+
+    def test_a_slow_upload_that_keeps_moving_is_not_cut(self) -> None:
+        received = []
+
+        def slow(request) -> None:
+            left, total = int(request.headers["Content-Length"]), 0
+            while left:
+                chunk = request.rfile.read(min(left, 1 << 20))
+                left, total = left - len(chunk), total + len(chunk)
+                time.sleep(0.12)
+            received.append((total, request.headers["Content-Type"]))
+            request.send_response(200)
+            request.send_header("Content-Length", "2")
+            request.end_headers()
+            request.wfile.write(b"{}")
+
+        url, started = self.serve(slow), time.monotonic()
+        with patch.object(publisher, "NETWORK_TIMEOUT_SECONDS", 1):
+            self.assertEqual({}, publisher.github_request("POST", url, None, payload=b"x" * (24 << 20), headers={"Content-Type": "application/x"}))
+        self.assertGreater(time.monotonic() - started, 1.5)
+        self.assertEqual([(24 << 20, "application/x")], received)
+
+    def test_a_connection_that_stops_halfway_is_a_clear_error(self) -> None:
+        released = threading.Event()
+
+        def stuck(request) -> None:
+            request.send_response(200)
+            request.send_header("Content-Length", "100")
+            request.end_headers()
+            request.wfile.write(b"{")
+            released.wait(20)
+
+        url, started = self.serve(stuck), time.monotonic()
+        self.addCleanup(released.set)
+        with patch.object(publisher, "NETWORK_TIMEOUT_SECONDS", 0.4), self.assertRaisesRegex(publisher.SkillError, "Network error"):
+            publisher.github_request("GET", url, None)
+        self.assertLess(time.monotonic() - started, 5, "la connessione è ferma: decide il limite di tempo, non chi sta di là")
+
+
+class ApkSignatureTests(unittest.TestCase):
+    def check(self, name: str, *extra: str, kinds: tuple[int, ...] = ()) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            apk = Path(folder, name)
+            with zipfile.ZipFile(apk, "w") as archive:
+                for entry in ("AndroidManifest.xml", *extra):
+                    archive.writestr(entry, "x")
+            if kinds:
+                data = bytearray(apk.read_bytes())
+                at = data.rindex(b"PK\x05\x06") + 16
+                start = int.from_bytes(data[at:at + 4], "little")
+                pairs = b"".join((4 + 5).to_bytes(8, "little") + kind.to_bytes(4, "little") + b"firma" for kind in kinds)
+                size = (len(pairs) + 24).to_bytes(8, "little")
+                block = size + pairs + size + b"APK Sig Block 42"
+                data[start:start] = block
+                at += len(block)
+                data[at:at + 4] = (start + len(block)).to_bytes(4, "little")
+                apk.write_bytes(data)
+            publisher.validate_apk_is_signed(apk)
+
+    def test_v1_or_newer_signatures_pass_and_none_does_not(self) -> None:
+        self.check("v1.apk", "META-INF/MANIFEST.MF", "META-INF/CERT.RSA")
+        self.check("v2.apk", kinds=(0x504B4453, 0x7109871A))
+        self.check("v3.apk", kinds=(0xF05368C0,))
+        for name, kinds in (("nuda.apk", ()), ("solo-metadati.apk", (0x504B4453,))):
+            with self.subTest(name), self.assertRaisesRegex(publisher.SkillError, "not signed"):
+                self.check(name, kinds=kinds)
+
+    def test_remote_with_a_trailing_slash_is_read(self) -> None:
+        for remote in ("https://github.com/Casual76/Fluidify", "https://github.com/Casual76/Fluidify.git", "https://github.com/Casual76/Fluidify/", "ssh://git@github.com/Casual76/Fluidify.git/"):
+            self.assertEqual({"repoOwner": "Casual76", "repoName": "Fluidify"}, publisher.parse_github_remote(remote), remote)
+
+
 class ProvenanceAndPreflightTests(unittest.TestCase):
     def test_clean_pushed_source_passes_preflight(self) -> None:
         responses = [
@@ -213,6 +328,7 @@ class ProvenanceAndPreflightTests(unittest.TestCase):
             CompletedProcess([], 0, " M app/file.kt\n", ""),
             CompletedProcess([], 0, "origin/main\n", ""),
             CompletedProcess([], 1, "", ""),
+            CompletedProcess([], 0, "", ""),
         ]
         with patch.object(publisher, "run_command", side_effect=responses):
             preflight = publisher.inspect_source_preflight(Path("."))
@@ -222,6 +338,25 @@ class ProvenanceAndPreflightTests(unittest.TestCase):
         self.assertIn("source HEAD is not included in its upstream", preflight["issues"])
         with self.assertRaises(publisher.SkillError):
             publisher.require_source_publish_preflight(preflight)
+
+    def test_a_commit_on_origin_is_enough_even_without_an_upstream(self) -> None:
+        def git(folder: Path, *words: str) -> str:
+            return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", *words], check=True, capture_output=True, text=True).stdout.strip()
+
+        with tempfile.TemporaryDirectory() as name:
+            origin, folder = Path(name, "origin.git"), Path(name, "app")
+            subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+            subprocess.run(["git", "clone", "-q", str(origin), str(folder)], check=True, capture_output=True)
+            git(folder, "commit", "-q", "--allow-empty", "-m", "uno")
+            git(folder, "push", "-q", "origin", "HEAD:main")
+            git(folder, "commit", "-q", "--allow-empty", "-m", "due")
+            git(folder, "checkout", "-q", "--detach")
+            self.assertEqual(["source branch has no upstream"], publisher.inspect_source_preflight(folder)["issues"])
+            git(folder, "push", "-q", "origin", "HEAD:main")
+            preflight = publisher.inspect_source_preflight(folder)
+            self.assertEqual((True, "origin/main"), (preflight["ready"], preflight["upstream"]))
+            (folder / "nuovo.txt").write_text("x")
+            self.assertEqual(["source worktree is not clean"], publisher.inspect_source_preflight(folder)["issues"])
 
     def test_release_body_records_source_repository_and_sha(self) -> None:
         body = publisher.build_release_body(
@@ -288,7 +423,7 @@ class McpPublishSchemaTests(unittest.TestCase):
             "channel", "dryRun", "publish", "repoRoot", "module", "repoOwner", "repoName", "version",
             "appId", "appName", "packageName", "description", "developer", "category", "changelog",
             "changelogFile", "manifestPath", "storeOwner", "storeRepo", "storeManifestPath", "releaseOwner",
-            "releaseRepo", "apkPath", "wearApk", "buildTools", "task", "skipBuild", "force",
+            "releaseRepo", "apkPath", "expectedSha256", "wearApk", "buildTools", "task", "skipBuild", "force",
         })
 
     def test_errore_di_battitura_wear_non_pubblica_e_parametri_ignoti_segnalati(self):

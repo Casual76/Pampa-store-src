@@ -4,6 +4,7 @@ import android.Manifest
 import android.os.Build
 import dev.antigravity.fluidengine.security.rememberFluidLockSafeLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,11 +13,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +45,7 @@ import com.pampa.store.data.versionFor
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidCheckbox
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
+import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsuleDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsulePlacement
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroup
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroupItem
@@ -57,6 +61,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.fluidCapsuleInsets
 import dev.antigravity.fluidengine.ui.fluid.fluidExpandOrigin
 import dev.antigravity.fluidengine.ui.fluid.icons.Close
@@ -81,6 +86,9 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
 import dev.antigravity.fluidengine.ui.theme.FluidTone
+
+private const val HeroKey = "updates-hero"
+private const val CommandsKey = "updates-commands"
 
 /**
  * Le app che si possono scegliere per l'aggiornamento, con quelle scelte.
@@ -159,9 +167,18 @@ fun UpdatesScreen(
     val refreshLabel = stringResource(R.string.action_check_updates)
     val transfersLabel = stringResource(R.string.action_transfers)
     val accountLabel = stringResource(R.string.tab_account)
+    val accountOffered = LocalAccountOffered.current
+
+    // In cima «Aggiorna tutto» sta già nel riquadro e nei comandi della corsa: la capsula, uguale, li copriva.
+    // Arriva quando loro sono usciti dallo schermo, e serve in mezzo alla lista.
+    val listState = rememberLazyListState()
+    val capsuleNeeded by remember(listState) {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.run { isNotEmpty() && none { it.key == HeroKey || it.key == CommandsKey } } }
+    }
 
     FluidScreen(
         title = stringResource(R.string.tab_updates),
+        listState = listState,
         subtitle = updatesSubtitle(total, queue),
         titleFacets = listOf(
             pluralStringResource(R.plurals.facet_waiting, total, total),
@@ -184,11 +201,12 @@ fun UpdatesScreen(
                 onClick = onOpenTransfers,
                 badge = activeTransfers.takeIf { it > 0 },
             )
-            button(StoreToolbarIds.Account, FluidIcons.Person, accountLabel, onClick = onOpenAccount)
+            if (accountOffered) button(StoreToolbarIds.Account, FluidIcons.Person, accountLabel, onClick = onOpenAccount)
         },
         overlay = { backdrop ->
             if (total > 0) {
                 UpdateAllCapsule(
+                    visible = capsuleNeeded,
                     allSelected = selection.isAll,
                     anySelected = !selection.isNone,
                     onRecheck = onRefresh,
@@ -208,7 +226,7 @@ fun UpdatesScreen(
             return@FluidScreen
         }
 
-        item {
+        item(key = HeroKey) {
             FluidHero(
                 tone = if (total > 0) FluidHeroTone.Alert else FluidHeroTone.Tertiary,
                 urgent = total > 0,
@@ -241,8 +259,9 @@ fun UpdatesScreen(
         // I comandi della corsa in un vetro solo, senza ritardi: le scelte, i falliti, la coda e la
         // pagina dei trasferimenti con pausa, velocità e tempo che manca.
         if (total > 0 || queue.isNotEmpty()) {
-            item {
+            item(key = CommandsKey) {
                 UpdateCommands(
+                    total = total,
                     selectedCount = selection.selected.size,
                     allSelected = selection.isAll,
                     hasFailures = hasFailures,
@@ -340,7 +359,7 @@ fun UpdatesScreen(
                                 Icon(FluidIcons.SystemUpdateAlt, contentDescription = null)
                             }
                         },
-                        badge = { FluidStatusBadge(stringResource(R.string.status_update), tone = FluidTone.Primary) },
+                        labels = { FluidStatusBadge(stringResource(R.string.status_update), tone = FluidTone.Primary) },
                         onClick = onInstallStoreUpdate,
                     )
                 }
@@ -425,6 +444,7 @@ private fun SelectionCheckbox(id: String, name: String, checked: Boolean, onChec
  */
 @Composable
 private fun UpdateCommands(
+    total: Int,
     selectedCount: Int,
     allSelected: Boolean,
     hasFailures: Boolean,
@@ -436,13 +456,10 @@ private fun UpdateCommands(
 ) {
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         FluidGlassButtonGroups(modifier = Modifier.testTag("updates-commands")) {
-            FluidGlassButtonGroup {
+            // A corsa finita non resta niente da aggiornare. E il testo è corto: i due gruppi stanno in fila anche su 360 dp.
+            if (total > 0) FluidGlassButtonGroup {
                 FluidGlassButtonGroupItem(
-                    text = if (allSelected) {
-                        stringResource(R.string.action_update_all)
-                    } else {
-                        pluralStringResource(R.plurals.action_update_selected, selectedCount, selectedCount)
-                    },
+                    text = if (allSelected) stringResource(R.string.action_update_all) else stringResource(R.string.action_update_count, selectedCount),
                     onClick = onUpdateSelection,
                     enabled = selectedCount > 0,
                     leading = { Icon(FluidIcons.Download, contentDescription = null) },
@@ -503,7 +520,8 @@ private fun UpdatableRow(
                 AppIcon(app.entry.iconUrl, app.entry.packageName, app.entry.name)
             }
         },
-        badge = {
+        // Sotto il titolo quando non c'è posto: a destra, con casella e icona, lasciava al nome una colonna di sillabe.
+        labels = {
             FluidStatusBadge(downloadLabel(app.downloadState), tone = downloadTone(app.downloadState))
         },
         onClick = onExpand,
@@ -665,6 +683,7 @@ private fun UpdateDetailPane(app: StoreApp, onUpdate: () -> Unit, onOpenDetail: 
  */
 @Composable
 private fun UpdateAllCapsule(
+    visible: Boolean,
     allSelected: Boolean,
     anySelected: Boolean,
     onRecheck: () -> Unit,
@@ -682,35 +701,38 @@ private fun UpdateAllCapsule(
     val recheck = stringResource(R.string.action_check_now)
     // Sopra la pillola delle schede, alla distanza che l'engine le dà: la pillola è una sola su ogni
     // schermo, anche sul tablet.
-    Box(modifier = modifier.fluidCapsuleInsets(FluidFloatingCapsulePlacement.AboveTabBar)) {
-        FluidMorphMenuButton(
-            state = morphMenu,
-            actions = {
-                listOf(
-                    FluidContextAction(label = retry, icon = FluidIcons.Replay, enabled = hasFailures, onClick = onRetryFailed),
-                    FluidContextAction(
-                        label = clear,
-                        icon = FluidIcons.DeleteSweep,
-                        enabled = hasPending,
-                        destructive = true,
-                        onClick = onClearQueue,
-                    ),
-                    FluidContextAction(label = recheck, icon = FluidIcons.Refresh, onClick = onRecheck),
-                )
-            },
-            onClick = { if (anySelected) onUpdateSelection() },
-            text = stringResource(
-                when {
-                    !anySelected -> R.string.action_queue_options
-                    allSelected -> R.string.action_update_all
-                    else -> R.string.action_update_selected_short
+    val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
+    AnimatedVisibility(visible, modifier, FluidFloatingCapsuleDefaults.enter(reducedMotion), FluidFloatingCapsuleDefaults.exit(reducedMotion)) {
+        Box(Modifier.fluidCapsuleInsets(FluidFloatingCapsulePlacement.AboveTabBar)) {
+            FluidMorphMenuButton(
+                state = morphMenu,
+                actions = {
+                    listOf(
+                        FluidContextAction(label = retry, icon = FluidIcons.Replay, enabled = hasFailures, onClick = onRetryFailed),
+                        FluidContextAction(
+                            label = clear,
+                            icon = FluidIcons.DeleteSweep,
+                            enabled = hasPending,
+                            destructive = true,
+                            onClick = onClearQueue,
+                        ),
+                        FluidContextAction(label = recheck, icon = FluidIcons.Refresh, onClick = onRecheck),
+                    )
                 },
-            ),
-            icon = if (anySelected) FluidIcons.Download else FluidIcons.MoreVert,
-            opensOnTap = !anySelected,
-            backdrop = backdrop,
-            modifier = Modifier.testTag("update-all"),
-        )
+                onClick = { if (anySelected) onUpdateSelection() },
+                text = stringResource(
+                    when {
+                        !anySelected -> R.string.action_queue_options
+                        allSelected -> R.string.action_update_all
+                        else -> R.string.action_update_selected_short
+                    },
+                ),
+                icon = if (anySelected) FluidIcons.Download else FluidIcons.MoreVert,
+                opensOnTap = !anySelected,
+                backdrop = backdrop,
+                modifier = Modifier.testTag("update-all"),
+            )
+        }
     }
 }
 

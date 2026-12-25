@@ -6,7 +6,7 @@ ospita in un unico posto **Pampa Account**, la **custodia E2E delle chiavi**, **
 **Backup cifrato**, **Persone & rubrica** e il gestore **Chat & campanello** per le app sorelle.
 
 È scritto in Kotlin e Jetpack Compose sopra il [Fluid Engine](https://github.com/Casual76/fluid-engine) **4.0**
-(design system Liquid Glass, submodule `engine/`, versione in [`engine.properties`](engine.properties)).
+(design system Fluid Glass 4.0, submodule `engine/`, versione in [`engine.properties`](engine.properties)).
 
 ## Funzionalità principali
 
@@ -45,7 +45,9 @@ La firma di release si legge da `local.properties` (non tracciato in git) o dall
 opzionali non segrete per l'endpoint Account (`pampa.account.baseUrl`, predefinito `https://account.pampa-apps.com`,
 validato HTTPS a build-time), Google Sign-In (`pampa.google.webClientId`) e FCM (`pampa.fcm.*`) si leggono solo da
 `local.properties` o variabili d'ambiente: se assenti, l'accesso Google resta spento e il campanello usa il polling
-periodico senza inizializzare Firebase. Il publisher CLI Android-only è in `plugins/pampa-store-publisher`.
+periodico senza inizializzare Firebase. Le librerie di Google non libere **non entrano in nessuna build** finché non le si chiede con
+`-Ppampa.googleLibraries=true` (codice in `app/src/google`): serve per l'accesso Google, per il campanello FCM, per l'orologio e per le
+passkey su Android 9–13. `checkFreeLibraries` ferma la release se ne rientra una. Il publisher CLI Android-only è in `plugins/pampa-store-publisher`.
 
 > **Nota Windows:** la vecchia versione Windows è obsoleta e non più supportata; Pampa Store distribuisce ed evolve
 > esclusivamente l'app Android (`:app`).
@@ -54,7 +56,7 @@ periodico senza inizializzare Firebase. Il publisher CLI Android-only è in `plu
 
 I dettagli della verifica estetica, di accessibilità (IT 200%, RTL, `reducedMotion`, contrasto WCAG ≥ 4,5:1 su tutti
 gli accenti Chiaro/Scuro/AMOLED) e del collaudo reale su **Samsung Galaxy Tab S9** (1600×2560 @ 120 Hz, GPU
-Liquid Glass `p50=5 ms / p95=8 ms`, 0 crash / 0 ANR, video walkthrough e screenshot verificati) sono documentati in
+Fluid Glass `p50=5 ms / p95=8 ms`, 0 crash / 0 ANR, video walkthrough e screenshot verificati) sono documentati in
 [`design-qa.md`](design-qa.md).
 
 ## Licenza
@@ -64,7 +66,7 @@ Pampa Store è software libero: si distribuisce sotto la **GNU General Public Li
 repository, con il submodule `engine` alla versione indicata in `engine.properties`. Si possono leggere,
 modificare e ridistribuire alle condizioni della GPL-3.0, con la stessa licenza.
 
-**Permesso aggiuntivo GPL-3.0 § 7 per le librerie Google opzionali.** Per consentire di combinare e distribuire il
+**Permesso aggiuntivo GPL-3.0 § 7 per le librerie Google opzionali.** La versione pubblicata non le contiene. Per consentire di combinare e distribuire il
 codice di Pampa Store e del Fluid Engine scritto da Alessio Pampaloni con i moduli opzionali `engine-auth-google`
 (Google Play services, Google Identity, Credential Manager per Play services) ed `engine-push-fcm` (Firebase Cloud
 Messaging), si applica il permesso aggiuntivo ai sensi della sezione 7 della GPL-3.0 riportato in
@@ -80,7 +82,7 @@ con la stessa licenza. È la regola di tutte le app Pampa che usano l'engine. Fi
 repository non dichiarava nessuna licenza; da questa versione vale la GPL-3.0.
 
 Le opere di altri che l'APK porta con sé (il vetro di Kyant, Apache-2.0; i caratteri Inter, SIL OFL 1.1;
-LibrePods; CameraX; ZXing; Bouncy Castle; OkHttp/Okio; SLF4J; Ktor; Coil; Google Play services e FCM) sono elencate
+LibrePods; CameraX; ZXing; Bouncy Castle; OkHttp/Okio; SLF4J; Ktor; Coil) sono elencate
 nella scheda **Account** dell'app, in fondo, con gli avvisi che le loro licenze chiedono; i testi sono in
 [`LICENSES/`](LICENSES) ed [`engine/LICENSES/`](engine/LICENSES).
 

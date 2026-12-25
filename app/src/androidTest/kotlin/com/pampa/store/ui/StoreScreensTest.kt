@@ -1,5 +1,8 @@
 package com.pampa.store.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -155,32 +158,19 @@ class StoreScreensTest {
     }
 
     @Test
-    fun accountExposesThemeAndUnknownSourcesControls() {
+    fun accountInvitesAndTheStoreSettingsExposeUnknownSources() {
+        var settings by mutableStateOf(false)
         composeRule.setContent {
             PampaTheme(StorePreferences()) {
-                AccountScreen(
-                    state = fixtureState().copy(
-                        prerequisites = InstallPrerequisites(false, "Autorizzazione necessaria per installare APK."),
-                    ),
-                    onRefresh = {},
-                    onAppearanceChange = {},
-                    onGlassPreferenceChange = {},
-                    onGlassMotionLightChange = {},
-                    onDefaultChannel = {},
-                    onStoreChannel = {},
-                    onAutoCheck = {},
-                    onCheckStoreUpdate = {},
-                    onInstallStoreUpdate = {},
-                    onOpenInstallSettings = {},
-                    onOpenNotificationSettings = {},
+                val state = fixtureState().copy(
+                    prerequisites = InstallPrerequisites(false, "Autorizzazione necessaria per installare APK."),
                 )
+                if (settings) StoreSettingsPage(state, {}, {}, {}, {}, {}, {}, {}, {}) else AccountScreen(state, {}, {})
             }
         }
-        // L'Hub Account in testa, poi la sezione Aspetto dell'engine e l'installazione.
-        composeRule.onNodeWithTag("account-hero").assertIsDisplayed()
-        composeRule.onNodeWithText("Aspetto").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Nero assoluto").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Origini consentite").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("account-entry").assertIsDisplayed()
+        composeRule.runOnIdle { settings = true }
+        composeRule.onNodeWithText("Permesso di installare app").performScrollTo().assertIsDisplayed()
     }
 
     private fun fixtureState() = StoreUiState(

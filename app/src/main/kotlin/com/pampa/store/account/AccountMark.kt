@@ -1,0 +1,21 @@
+package com.pampa.store.account
+
+import java.io.File
+
+/** Una cosa sola da ricordare fra un'apertura e l'altra dello Store, legata all'account di cui parla. */
+internal class AccountMark(private val file: File, private val accountId: () -> String?) {
+    @Synchronized
+    fun keep(value: String?) {
+        val account = accountId()
+        runCatching {
+            if (value == null || account == null) file.delete() else {
+                file.parentFile?.mkdirs()
+                file.writeText("$account|$value")
+            }
+        }
+    }
+
+    @Synchronized
+    fun read(): String? = runCatching { file.readText().trim().split('|', limit = 2) }.getOrNull()
+        ?.takeIf { it.size == 2 && it[0] == accountId() }?.get(1)
+}

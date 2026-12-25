@@ -5,11 +5,13 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.pampa.store.MainActivity
 import com.pampa.store.R
 import com.pampa.store.StoreDeepLinks
 import com.pampa.store.data.PendingUpdate
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.notify.FluidNotifyChannel
+import dev.antigravity.fluidengine.notify.FluidNotifyConfig
 import dev.antigravity.fluidengine.notify.FluidNotifyImportance
 import dev.antigravity.fluidengine.notify.FluidNotifyMessage
 
@@ -33,6 +35,34 @@ internal object StoreNotifyChannels {
         summary = { if (it == 1) "1 aggiornamento pronto" else "$it aggiornamenti pronti" },
         category = NotificationCompat.CATEGORY_RECOMMENDATION,
     )
+
+    /** I canali di cose che lo Store può non offrire ancora. */
+    private val account = setOf(PEOPLE, "account", CHAT_RESERVE, CHAT_RESERVE_SILENT)
+
+    /**
+     * All'avvio: gli aggiornamenti, e di account e orologio solo i canali che ci sono già. Il resto lo aggiunge [offer] quando c'è,
+     * o nelle impostazioni si vedrebbero interruttori di cose che non esistono. Un canale creato resta: se ne ricorda Android.
+     */
+    fun install(context: Context) {
+        val there = NotificationManagerCompat.from(context).notificationChannelsCompat.mapTo(HashSet()) { it.id }
+        install(context, all(context).filter { it.id == StoreNotifications.ChannelId || it.id in there })
+    }
+
+    /** Aggiunge i canali dell'account o dell'orologio. Non ne toglie. */
+    @Synchronized
+    fun offer(context: Context, account: Boolean = false, watch: Boolean = false) {
+        val app = context.applicationContext
+        val known = FluidNotify.get(app).channels.mapTo(HashSet()) { it.id }
+        val missing = all(app).filter { it.id !in known && (account && it.id in this.account || watch && it.id == WATCH) }
+        if (missing.isNotEmpty()) install(app, all(app).filter { it.id in known || it in missing })
+    }
+
+    private fun install(context: Context, channels: List<FluidNotifyChannel>) {
+        FluidNotify.install(
+            context,
+            FluidNotifyConfig(channels = channels, smallIcon = R.drawable.ic_stat_update, launchActivity = MainActivity::class.java),
+        )
+    }
 
     fun all(context: Context): List<FluidNotifyChannel> = listOf(
         FluidNotifyChannel(

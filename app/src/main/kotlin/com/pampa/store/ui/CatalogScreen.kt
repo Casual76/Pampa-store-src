@@ -72,6 +72,7 @@ fun CatalogScreen(
     }
     val refreshLabel = stringResource(R.string.action_refresh_catalog)
     val accountLabel = stringResource(R.string.tab_account)
+    val accountOffered = LocalAccountOffered.current
 
     FluidScreen(
         title = stringResource(R.string.tab_catalog),
@@ -88,7 +89,7 @@ fun CatalogScreen(
         ),
         toolbar = {
             button(StoreToolbarIds.Refresh, FluidIcons.Refresh, refreshLabel, onClick = onRefresh)
-            button(StoreToolbarIds.Account, FluidIcons.Person, accountLabel, onClick = onOpenAccount)
+            if (accountOffered) button(StoreToolbarIds.Account, FluidIcons.Person, accountLabel, onClick = onOpenAccount)
         },
     ) {
         // Il campo di vetro della pagina, con la goccia «×» che lo svuota: sta nella lista (e non nella

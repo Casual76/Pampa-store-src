@@ -1,6 +1,7 @@
 package com.pampa.store.account
 
 import android.content.Context
+import com.pampa.store.BuildConfig
 import com.pampa.store.PampaStoreApplication
 import dev.antigravity.fluidengine.account.crypto.PampaBase64
 import dev.antigravity.fluidengine.account.host.AppPolicy
@@ -31,9 +32,16 @@ internal const val FirstDevice = "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 internal const val SecondDevice = "dev_bbbbbbbbbbbbbbbbbbbbbbbbbb"
 internal const val TestAccount = "acc_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-class AccountTestApplication : PampaStoreApplication() {
+open class AccountTestApplication : PampaStoreApplication() {
     internal lateinit var testHost: StoreAccountHost
     internal override val accountHost get() = testHost
+}
+
+/** Quante volte è nato Firebase. Nella build che si pubblica la sua classe non c'è nemmeno. */
+internal fun firebaseApps(context: Context): Int {
+    val type = runCatching { Class.forName("com.google.firebase.FirebaseApp") }.getOrNull()
+    check((type != null) == BuildConfig.GOOGLE_LIBRARIES) { "Firebase e GOOGLE_LIBRARIES non vanno d'accordo" }
+    return (type?.getMethod("getApps", Context::class.java)?.invoke(null, context) as List<*>?)?.size ?: 0
 }
 
 internal fun loginPayload(
@@ -79,7 +87,14 @@ internal class TestPhone(
     )
 }
 
-internal class TestCredentials(private val prf: Boolean = true) : AccountCredentials {
+/** Senza [prf] il gestore dice «no» alla creazione. Con [prfAtCreation] falso lì non ne parla nemmeno, e dà il valore al primo accesso. */
+internal class TestCredentials(
+    private val prf: Boolean = true,
+    private val prfAtCreation: Boolean = true,
+    private val id: String = "dGVzdA",
+    /** Il gestore ne ha già una di questo account: come `InvalidStateError`, non ne crea un'altra. */
+    private val exists: Boolean = false,
+) : AccountCredentials {
     val first = PampaBase64.encode(ByteArray(32) { 0x3e })
     var googleCalls = 0
     var creations = 0
@@ -87,9 +102,14 @@ internal class TestCredentials(private val prf: Boolean = true) : AccountCredent
 
     override suspend fun passkey(options: String, create: Boolean): dev.antigravity.fluidengine.auth.FluidPasskeyResult {
         check(Json.parseToJsonElement(options) is JsonObject)
+        if (create && exists) throw CredentialStopped("Ce n'è già una", exists = true)
         val data = PampaBase64.encode(ByteArray(37).also { it[32] = 0x1d })
-        val extension = if (prf) ""","clientExtensionResults":{"prf":{"enabled":true,"results":{"first":"$first"}}}""" else ""
-        val wire = """{"id":"dGVzdA","rawId":"dGVzdA","type":"public-key","response":{"clientDataJSON":"e30","authenticatorData":"$data","signature":"dGVzdA"}$extension}"""
+        val extension = when {
+            !prf -> if (create) ""","clientExtensionResults":{"prf":{"enabled":false}}""" else ""
+            create && !prfAtCreation -> ""
+            else -> ""","clientExtensionResults":{"prf":{"enabled":true,"results":{"first":"$first"}}}"""
+        }
+        val wire = """{"id":"$id","rawId":"$id","type":"public-key","response":{"clientDataJSON":"e30","authenticatorData":"$data","signature":"dGVzdA"}$extension}"""
         return if (create) {
             creations++
             FluidWebAuthnJson.readCreation(wire)
@@ -114,6 +134,31 @@ internal class HubTestServer : AccountHttp {
     var dropAfter: String? = null
     var strongRoute: String? = null
     var waitRoute: String? = null
+    var waitUntil = 86_400_000L
+    /** Come sul server: il codice di recupero vale una volta, e chi ci è entrato non ha altre conferme da dare e fa uscire gli altri solo dopo 24 ore. */
+    private val spentCodes = mutableSetOf<String>()
+    /** Codice, chiave e nome del dispositivo entrato: la stessa coppia può ripetere finché [repeatOpen] e la sessione è di recupero. */
+    private var redeemed: Triple<String, String, String>? = null
+    /** Quanto l'orologio del server è avanti su quello del telefono. */
+    var clockAheadMillis = 0L
+    /** Le risposte al profilo senza `Date`: l'ora si scopre solo da quelle a `redeem`. */
+    var hidesTheTime = false
+    /** Le passkey registrate, nella forma di `GET /v1/methods`. Alla creazione dell'account il nome non c'è. */
+    val passkeys = mutableListOf<JsonObject>()
+    /** La riga di questo dispositivo non c'è più, come dopo il ripristino da una copia: non è una revoca. */
+    var forgotten = false
+    var nextAccount = TestAccount
+    /** Con la chiave del dispositivo il rinnovo si controlla davvero, ora compresa. */
+    var refreshKey: JsonObject? = null
+    /** Il server nuovo: il codice vale finché non si aggiunge una passkey. Entrare con una che c'è già non lo consuma. */
+    var codeOutlivesSignIn = false
+    /** Un token che il server non accetta più, anche se per il telefono vale ancora. */
+    var staleToken: String? = null
+    var repeatOpen = true
+    var failOnce: Pair<String, Int>? = null
+    private var recoverySession = false
+    /** In eliminazione fino a quando: intanto il server apre solo il profilo, l'uscita e l'annullamento. */
+    var deletingUntil: Long? = null
     var lastRecoveryAuth: String? = null
     var recoveryAuthorized = false
     var revoked = false
@@ -124,7 +169,11 @@ internal class HubTestServer : AccountHttp {
     val volumes = sortedMapOf<Long, ByteArray>()
     val pushTokens = LinkedHashMap<String, String?>()
     val issuedAppTokens = LinkedHashMap<String, Pair<String, Set<String>>>()
+    /** Risposte decise dalla prova: vincono su quelle del server finto. */
     var extraRoutes: Map<String, JsonObject> = emptyMap()
+    var offline = false
+    /** Chiamata prima di rispondere, fuori dal blocco del server: serve a fermare una richiesta a metà. */
+    @Volatile var before: suspend (String) -> Unit = {}
     private val idempotentResults = LinkedHashMap<String, JsonObject>()
     private val syncCollections = LinkedHashMap<String, LinkedHashMap<String, JsonObject>>()
     private val epochRows = mutableListOf<JsonObject>()
@@ -137,22 +186,40 @@ internal class HubTestServer : AccountHttp {
     val doors = LinkedHashMap<String, JsonObject>()
     private val offers = LinkedHashMap<String, JsonObject>()
 
-    override suspend fun execute(baseUrl: String, request: ServerRequest): ServerResponse = synchronized(this) {
+    override suspend fun execute(baseUrl: String, request: ServerRequest): ServerResponse {
+        before("${request.method} ${request.path.substringBefore('?')}")
+        return answer(baseUrl, request)
+    }
+
+    private fun now() = System.currentTimeMillis() + clockAheadMillis
+
+    private fun answer(baseUrl: String, request: ServerRequest): ServerResponse = synchronized(this) {
+        showTime = !hidesTheTime || request.path != "/v1/account"
         requests += request
+        if (offline) throw IOException("Synthetic offline")
         val path = request.path.substringBefore('?')
         val operation = "${request.method} $path"
         val body = request.body?.decodeToString()?.let {
             if (request.contentType == "application/octet-stream") null else Json.parseToJsonElement(it) as JsonObject
         } ?: StoreAccountApi.Empty
+        if (secretIn(body)) return@synchronized error(400, "bad_request", "secret_in_request")
+        // I nomi come li controlla il server: da 1 a 40, niente a capo. Un campo col nome sbagliato non viene letto.
+        val named = when {
+            operation.startsWith("PATCH /v1/passkeys/") -> listOf(body.text("nickname"))
+            operation.startsWith("PATCH /v1/devices/") -> listOf(body.text("name"))
+            path == "/v1/passkeys/register/options" || operation == "PATCH /v1/account" -> listOf(body.text("displayName"))
+            else -> listOfNotNull(body.obj("device")?.let { it.text("name").orEmpty() })
+        }
+        if (named.any { it == null || it.trim().length !in 1..40 || it.any(Char::isISOControl) }) return@synchronized error(400, "bad_request")
         if (operation == strongRoute) {
             strongRoute = null
             return@synchronized error(403, "reauth_required")
         }
         if (operation == waitRoute) {
-            val action = if (path == "/v1/recovery") "recovery.remove" else "recovery.replace"
+            val action = if (operation == "DELETE /v1/recovery") "recovery.remove" else if (path.startsWith("/v1/devices")) "devices.sign_out_others" else "recovery.replace"
             return@synchronized response(202, buildJsonObject {
                 put("pendingId", "pnd_test")
-                put("executeAt", 86_400_000L)
+                put("executeAt", waitUntil)
                 put("action", action)
             })
         }
@@ -162,14 +229,80 @@ internal class HubTestServer : AccountHttp {
         if (revoked && (path == "/v1/session/refresh" || path == "/v1/account")) {
             return@synchronized error(401, "session_revoked", "remote")
         }
+        if (staleToken?.let { request.headers["authorization"]?.endsWith(it) } == true) return@synchronized error(401, "unauthorized")
+        if (path == "/v1/session/refresh" && refreshKey?.let {
+                !deviceProofHolds(request.headers[AccountHeaders.DEVICE_PROOF], baseUrl.trimEnd('/') + path, it, body.text("refreshToken").orEmpty(), now())
+            } == true
+        ) return@synchronized error(401, "unauthorized")
+        // Chi rientra riceve un numero nuovo ([nextDevice]) e da lì in poi è riconosciuto.
+        if (forgotten && (path == "/v1/session/refresh" || request.headers["authorization"]?.endsWith(nextDevice) == false)) {
+            return@synchronized error(401, "unauthorized")
+        }
+        if (path == "/v1/account" && "authorization" !in request.headers) return@synchronized error(401, "unauthorized")
+        if (path == "/v1/account/restore" && deletingUntil?.let { it <= now() } == true) return@synchronized error(409, "conflict", "delete_started")
+        if (deletingUntil != null && !path.startsWith("/v1/reauth/") && !path.startsWith("/v1/session/") && path != "/v1/account" &&
+            path != "/v1/account/restore" && path != "/v1/recovery/redeem"
+        ) return@synchronized error(403, "forbidden")
+        if (recoverySession && path.startsWith("/v1/reauth/")) return@synchronized error(403, "forbidden")
+        if (recoverySession && operation == "POST /v1/devices/sign-out-others") return@synchronized response(202, buildJsonObject {
+            put("pendingId", "pnd_others")
+            put("executeAt", System.currentTimeMillis() + 86_400_000L)
+            put("action", "devices.sign_out_others")
+        })
+        failOnce?.takeIf { it.first == operation }?.let {
+            failOnce = null
+            return@synchronized error(it.second, "unavailable")
+        }
+        if (path == "/v1/recovery/redeem") {
+            val auth = body.text("auth").orEmpty()
+            val key = body.obj("device")?.get("deviceKey").toString()
+            val again = recoverySession && repeatOpen && redeemed?.let { it.first == auth && it.second == key } == true &&
+                deviceProofHolds(request.headers[AccountHeaders.DEVICE_PROOF], baseUrl.trimEnd('/') + path, body.obj("device")?.obj("deviceKey"), auth, now())
+            if (!again) {
+                if (!spentCodes.add(auth) && !codeOutlivesSignIn) return@synchronized error(401, "unauthorized")
+                redeemed = Triple(auth, key, nextDevice)
+                recoverySession = true
+                if (!codeOutlivesSignIn) recoveryAuthorized = false
+            }
+        }
+        if (path == "/v1/passkeys/add/verify" || path == "/v1/passkeys/login/verify" || operation == "POST /v1/google/link") recoverySession = false
+        if (path == "/v1/passkeys/add/verify" && codeOutlivesSignIn) recoveryAuthorized = false
+        if (path == "/v1/passkeys/add/verify" || path == "/v1/passkeys/register/verify") passkeys += buildJsonObject {
+            put("id", checkNotNull(body.obj("credential")?.text("id")))
+            put("nickname", JsonNull)
+            put("provider", JsonNull)
+            put("synced", true)
+            put("createdAt", now())
+            put("lastUsedDay", JsonNull)
+        }
         val value = when {
+            operation in extraRoutes -> extraRoutes.getValue(operation)
             path.endsWith("/options") -> value("""{"challengeId":"chl_test","options":{"challenge":"dGVzdA"}}""")
+            operation == "GET /v1/methods" -> buildJsonObject {
+                put("recovery", recoveryAuthorized)
+                put("passkeys", JsonArray(passkeys.map { JsonObject(it + ("prfDoor" to JsonPrimitive("prf:${it.text("id")}" in doors))) }))
+            }
+            operation.startsWith("PATCH /v1/passkeys/") -> StoreAccountApi.Empty.also {
+                val id = path.substringAfterLast('/')
+                passkeys.replaceAll { if (it.text("id") == id) JsonObject(it + ("nickname" to JsonPrimitive(checkNotNull(body.text("nickname"))))) else it }
+            }
             path == "/v1/passkeys/register/verify" || path == "/v1/passkeys/login/verify" ->
-                JsonObject(loginPayload(nextDevice) - "displayName")
+                JsonObject(loginPayload(nextDevice, accountId = nextAccount) - "displayName")
+            operation == "POST /v1/devices/sign-out-others" -> StoreAccountApi.Empty.also {
+                extraRoutes["GET /v1/devices"]?.let { list ->
+                    extraRoutes = extraRoutes + ("GET /v1/devices" to buildJsonObject { put("devices", JsonArray(list.rows("devices").filter { it.flag("current") })) })
+                }
+            }
             path == "/v1/google/login" -> JsonObject(loginPayload(nextDevice) - "displayName").also { google = true }
             path == "/v1/google/nonce" -> value("""{"nonce":"fake-nonce","nonceId":"chl_google"}""")
             operation == "POST /v1/google/link" -> StoreAccountApi.Empty.also { google = true }
-            path == "/v1/recovery/redeem" -> JsonObject(loginPayload(nextDevice, kind = "recovery") - "displayName")
+            path == "/v1/recovery/redeem" -> JsonObject(
+                loginPayload(redeemed?.third ?: nextDevice, kind = "recovery") - "displayName" + buildJsonObject {
+                    put("status", if (deletingUntil == null) "active" else "deleting")
+                    deletingUntil?.let { put("deleteAfter", it) }
+                },
+            )
+            operation == "POST /v1/account/restore" -> StoreAccountApi.Empty.also { deletingUntil = null }
             operation == "PATCH /v1/account" -> {
                 body.text("displayName")?.let { displayName = it }
                 buildJsonObject {
@@ -181,7 +314,8 @@ internal class HubTestServer : AccountHttp {
             }
             path == "/v1/account" -> buildJsonObject {
                 put("displayName", displayName)
-                put("status", "active")
+                put("status", if (deletingUntil == null) "active" else "deleting")
+                deletingUntil?.let { put("deleteAfter", it) }
                 put("methods", buildJsonObject { put("recovery", recoveryAuthorized); put("google", google) })
                 put("e2e", buildJsonObject { put("enabled", epoch > 0) })
             }
@@ -309,7 +443,7 @@ internal class HubTestServer : AccountHttp {
             path.startsWith("/v1/keys/transfers/") -> {
                 val id = path.split('/')[4]
                 when {
-                    path.endsWith("/info") -> value("""{"deviceName":"New phone"}""")
+                    path.endsWith("/info") -> value("""{"transferId":"$id","state":"waiting","device":{"id":"$SecondDevice","name":"New phone","createdAt":1},"expiresAt":2}""")
                     path.endsWith("/seal") -> StoreAccountApi.Empty.also {
                         offers[id] = JsonObject(body + ("state" to JsonPrimitive("sealed")))
                     }
@@ -397,7 +531,6 @@ internal class HubTestServer : AccountHttp {
             operation.startsWith("GET /v1/backups/") -> {
                 return@synchronized ServerResponse(200, volumes.getValue(path.substringAfterLast('/').toLong()), null)
             }
-            operation in extraRoutes -> extraRoutes.getValue(operation)
             else -> StoreAccountApi.Empty
         }
         if (dropAfter == operation) {
@@ -407,7 +540,8 @@ internal class HubTestServer : AccountHttp {
         response(200, value)
     }
 
-    private fun response(status: Int, json: JsonObject) = ServerResponse(status, json.toString().encodeToByteArray(), null)
+    private var showTime = true
+    private fun response(status: Int, json: JsonObject) = ServerResponse(status, json.toString().encodeToByteArray(), if (showTime) now() else null)
     private fun error(status: Int, code: String, reason: String? = null) = response(status, buildJsonObject {
         put("error", code)
         if (reason != null) put("reason", reason)
@@ -415,7 +549,37 @@ internal class HubTestServer : AccountHttp {
 
     private fun value(raw: String) = Json.parseToJsonElement(raw) as JsonObject
 
+    /** Quello che non deve mai partire dal telefono: il server lo rifiuta a qualunque profondità. */
+    private fun secretIn(element: kotlinx.serialization.json.JsonElement?): Boolean = when (element) {
+        is JsonObject -> element.keys.any { it in setOf("code", "recoveryCode", "seed", "doorSeed", "prfOutput") } ||
+            element.obj("prf")?.containsKey("results") == true || element.values.any(::secretIn)
+        is JsonArray -> element.any(::secretIn)
+        is JsonPrimitive -> element.isString && element.content.replace("-", "").replace(" ", "").matches(Regex("[A-Z2-7]{26}"))
+        else -> false
+    }
+
     private companion object {
         val PUSH_TOKEN_PATTERN = Regex("^[A-Za-z0-9:_.\\-]+$")
     }
+}
+
+/** La prova del dispositivo come la controlla il server: firma della chiave dichiarata, indirizzo, ora (± 5 minuti) e codice. */
+internal fun deviceProofHolds(proof: String?, url: String, key: JsonObject?, bound: String, now: Long): Boolean {
+    val parts = proof?.split('.')?.takeIf { it.size == 3 } ?: return false
+    fun number(name: String) = java.math.BigInteger(1, PampaBase64.decode(checkNotNull(key?.text(name))))
+    val curve = java.security.AlgorithmParameters.getInstance("EC").run {
+        init(java.security.spec.ECGenParameterSpec("secp256r1"))
+        getParameterSpec(java.security.spec.ECParameterSpec::class.java)
+    }
+    val public = java.security.KeyFactory.getInstance("EC")
+        .generatePublic(java.security.spec.ECPublicKeySpec(java.security.spec.ECPoint(number("x"), number("y")), curve))
+    val signed = java.security.Signature.getInstance("SHA256withECDSAinP1363Format").run {
+        initVerify(public)
+        update("${parts[0]}.${parts[1]}".encodeToByteArray())
+        verify(PampaBase64.decode(parts[2]))
+    }
+    val claims = Json.parseToJsonElement(PampaBase64.decode(parts[1]).decodeToString()) as JsonObject
+    val hash = PampaBase64.encode(java.security.MessageDigest.getInstance("SHA-256").digest(bound.encodeToByteArray()))
+    return signed && claims.text("htm") == "POST" && claims.text("htu") == url && claims.text("rth") == hash &&
+        kotlin.math.abs(checkNotNull(claims.number("iat")) * 1000 - now) <= 300_000
 }

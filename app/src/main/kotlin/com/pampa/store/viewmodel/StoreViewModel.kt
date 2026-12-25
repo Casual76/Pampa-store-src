@@ -10,16 +10,18 @@ import com.pampa.store.data.StorePreferences
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.VersionInfo
 import com.pampa.store.engine.StoreEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Il guscio della UI intorno a [StoreEngine]: stesso stato, stesse azioni, nessuna logica. La
  * logica sta nell'engine perche' la usa anche il provider del bridge (PampAI/Aria), nello stesso
  * processo e sullo stesso stato — e perche' un download non deve morire con la schermata.
  */
-class StoreViewModel(application: Application) : AndroidViewModel(application) {
-  private val engine = StoreEngine.get(application)
+class StoreViewModel internal constructor(application: Application, private val engine: StoreEngine) : AndroidViewModel(application) {
+  constructor(application: Application) : this(application, StoreEngine.get(application))
 
   val uiState: StateFlow<StoreUiState> = engine.uiState
   val events: SharedFlow<StoreEvent> = engine.events
@@ -31,6 +33,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
   fun forceTransfer(id: String) = engine.forceTransfer(id)
 
   fun refreshCatalog(initial: Boolean = false) = engine.refreshCatalog(initial)
+  /** Torna sul filo principale, perché dopo si naviga. */
+  internal suspend fun settled(asked: (StoreUiState) -> Boolean): Boolean = withContext(Dispatchers.Main.immediate) { engine.settled(asked) }
   fun refreshInstalledApps() = engine.refreshInstalledApps()
   fun refreshPrerequisites() = engine.refreshPrerequisites()
   fun refreshNotificationPermission() = engine.refreshNotificationPermission()
@@ -42,6 +46,8 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
   fun updatePreferences(transform: (StorePreferences) -> StorePreferences) = engine.updatePreferences(transform)
   fun setDefaultChannel(channel: Channel) = engine.updatePreferences { it.copy(defaultChannel = channel.name) }
   fun setStoreUpdateChannel(channel: Channel) = engine.updatePreferences { it.copy(storeUpdateChannel = channel.name) }
+  fun unlockAccount() = engine.updatePreferences { it.copy(accountUnlocked = true) }
+  fun announceAccountClosed() = engine.announceAccountClosed()
   fun setAutoCheckStoreUpdates(enabled: Boolean) = engine.updatePreferences { it.copy(autoCheckStoreUpdates = enabled) }
   fun setGlassPreference(value: Float) = engine.updatePreferences { it.copy(glassPreference = value) }
   fun setGlassMotionLight(enabled: Boolean) = engine.updatePreferences { it.copy(glassMotionLight = enabled) }

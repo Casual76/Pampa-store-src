@@ -72,6 +72,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -104,6 +105,9 @@ class StorePhase1IntegrationTest {
         val transfers = app.fluidTransfers.also { appTransfers = it }
         assertSame(transfers, FluidTransfers.from(app))
         assertTrue(transfers.notifications is LiveTransferNotifications)
+        // Quelli dell'account nascono quando lo Store lo offre.
+        assertNull(manager.getNotificationChannel("people"))
+        com.pampa.store.platform.StoreNotifyChannels.offer(app, account = true)
         val channels = manager.notificationChannels.associateBy { it.id }
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channels.getValue("updates").importance)
         assertEquals(app.getString(R.string.notify_channel_updates_name), channels.getValue("updates").name)

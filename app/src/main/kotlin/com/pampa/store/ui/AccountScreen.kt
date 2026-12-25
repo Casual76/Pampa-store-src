@@ -1,387 +1,389 @@
 package com.pampa.store.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pampa.store.BuildConfig
 import com.pampa.store.R
+import com.pampa.store.account.AccountOverview
+import com.pampa.store.account.AccountStanding
+import com.pampa.store.account.ConnectedApp
+import com.pampa.store.account.SignInMethods
+import com.pampa.store.account.StoreAccountHost
+import com.pampa.store.account.StoreAccountState
+import com.pampa.store.account.methods
+import com.pampa.store.account.number
+import com.pampa.store.account.standing
+import com.pampa.store.data.AppThemeMode
 import com.pampa.store.data.Channel
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.enumOrDefault
 import dev.antigravity.fluidengine.account.AccountState
-import dev.antigravity.fluidengine.account.ui.PampaAccountAvatar
-import dev.antigravity.fluidengine.foundation.EngineSettings
-import dev.antigravity.fluidengine.qr.FluidQrLicenses
-import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
-import dev.antigravity.fluidengine.ui.fluid.icons.History
-import dev.antigravity.fluidengine.ui.fluid.icons.Link
-import dev.antigravity.fluidengine.ui.fluid.icons.LocationOn
-import dev.antigravity.fluidengine.ui.fluid.icons.Palette
-import dev.antigravity.fluidengine.ui.fluid.icons.PhoneAndroid
+import dev.antigravity.fluidengine.account.host.server.SessionKind
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
-import dev.antigravity.fluidengine.ui.fluid.FluidEngineLicenses
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonSize
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidColumnSection
+import dev.antigravity.fluidengine.ui.fluid.FluidColumnsDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassPreference
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
-import dev.antigravity.fluidengine.ui.fluid.FluidHero
-import dev.antigravity.fluidengine.ui.fluid.FluidHeroMetric
 import dev.antigravity.fluidengine.ui.fluid.FluidHeroTone
+import dev.antigravity.fluidengine.ui.fluid.FluidMasonry
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
-import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
-import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
-import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
-import dev.antigravity.fluidengine.ui.fluid.fluidAppearanceSection
-import dev.antigravity.fluidengine.ui.fluid.fluidLicensesSection
-import dev.antigravity.fluidengine.ui.fluid.icons.CheckCircle
-import dev.antigravity.fluidengine.ui.fluid.icons.CloudDownload
-import dev.antigravity.fluidengine.ui.fluid.icons.Download
+import dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults
+import dev.antigravity.fluidengine.ui.fluid.FluidSkeletonRow
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
-import dev.antigravity.fluidengine.ui.fluid.icons.Info
-import dev.antigravity.fluidengine.ui.fluid.icons.Notifications
-import dev.antigravity.fluidengine.ui.fluid.icons.NotificationsActive
-import dev.antigravity.fluidengine.ui.fluid.icons.Person
-import dev.antigravity.fluidengine.ui.fluid.icons.PriorityHigh
 import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
-import dev.antigravity.fluidengine.ui.fluid.icons.Security
-import dev.antigravity.fluidengine.ui.fluid.icons.Schedule
-import dev.antigravity.fluidengine.ui.fluid.icons.Settings
-import dev.antigravity.fluidengine.ui.fluid.icons.Sync
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidScreenMetrics
+import dev.antigravity.fluidengine.ui.theme.FluidCard
+import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
-import dev.antigravity.fluidengine.ui.theme.FluidListGroup
-import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidStatusBadge
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 
+/** Il riepilogo dell'account per questa pagina: lo tiene il controller, così tornando qui non lampeggia. */
 @Composable
-fun AccountScreen(
+internal fun rememberAccountOverview(host: StoreAccountHost?, signedIn: Boolean): AccountOverview {
+    host ?: return AccountOverview()
+    val overview by host.controller.overview.collectAsStateWithLifecycle()
+    LaunchedEffect(host, signedIn) { if (signedIn) host.controller.refreshOverview() }
+    return overview
+}
+
+/**
+ * La scheda Account: chi sei, la cosa da fare adesso se ce n'è una, poi un gruppo per argomento. Ogni riga dice che cosa c'è
+ * dentro con i dati veri, o a parole finché non sono arrivati. Da fuori la stessa pagina ha un invito solo e le cose che
+ * funzionano anche senza account.
+ */
+@Composable
+internal fun AccountScreen(
     state: StoreUiState,
     onRefresh: () -> Unit,
-    /** La sezione «Aspetto» riscrive le impostazioni dell'engine intere: chi le riceve le traduce in preferenze. */
-    onAppearanceChange: (EngineSettings) -> Unit,
-    onGlassPreferenceChange: (Float) -> Unit,
-    onGlassMotionLightChange: (Boolean) -> Unit,
-    onDefaultChannel: (Channel) -> Unit,
-    onStoreChannel: (Channel) -> Unit,
-    onAutoCheck: (Boolean) -> Unit,
-    onCheckStoreUpdate: () -> Unit,
-    onInstallStoreUpdate: () -> Unit,
-    onOpenInstallSettings: () -> Unit,
-    onOpenNotificationSettings: () -> Unit,
-    onOpenTransfers: () -> Unit = {},
-    onOpenNotificationCenter: () -> Unit = {},
-    onOpenNotificationHealth: () -> Unit = {},
+    open: (String) -> Unit,
     account: AccountState = AccountState.SignedOut,
-    onOpenAccountPage: ((String) -> Unit)? = null,
-    accountMessage: String? = null,
+    hub: StoreAccountState = StoreAccountState(),
+    overview: AccountOverview = AccountOverview(),
     people: PeopleSummary? = null,
-    onWatchSetup: (() -> Unit)? = null,
+    /** Falso finché il portachiavi dell'account non è pronto: la pagina aspetta invece di dire «non sei entrato». */
+    ready: Boolean = true,
 ) {
-    val preferences = state.preferences
-    val selectableAccents = preferences.selectableAccents()
-    val defaultChannel = enumOrDefault(preferences.defaultChannel, Channel.STABLE)
-    val storeChannel = enumOrDefault(preferences.storeUpdateChannel, Channel.STABLE)
-    val channelLabels = Channel.entries.associateWith { channelLabel(it) }
-    val activeTransfers = state.updateQueue.activeCount()
     val profile = (account as? AccountState.SignedIn)?.profile
-    val refreshLabel = stringResource(R.string.action_refresh_catalog)
-
-    FluidScreen(
-        title = stringResource(R.string.tab_account),
-        subtitle = stringResource(R.string.account_subtitle),
-        isRefreshing = state.isRefreshing,
-        onRefresh = onRefresh,
-        ambient = FluidAmbient(tone = FluidHeroTone.Secondary),
-        toolbar = {
-            button(StoreToolbarIds.Refresh, FluidIcons.Refresh, refreshLabel, onClick = onRefresh)
-        },
-    ) {
-        item {
-            FluidHero(
-                tone = FluidHeroTone.Secondary,
-                eyebrow = stringResource(R.string.account_hero_eyebrow),
-                value = profile?.displayName?.ifBlank { stringResource(R.string.account_hero_eyebrow) }
-                    ?: stringResource(R.string.account_hero_value),
-                title = stringResource(if (profile == null) R.string.account_hero_title else R.string.hub_signed_in),
-                description = stringResource(if (profile == null) R.string.hub_signed_out_detail else R.string.hub_signed_in_detail),
-                icon = FluidIcons.Person,
-                metrics = listOf(
-                    FluidHeroMetric(
-                        stringResource(R.string.account_metric_status),
-                        stringResource(if (profile == null) R.string.account_status_signed_out else R.string.hub_signed_in),
-                    ),
-                    FluidHeroMetric(
-                        stringResource(R.string.metric_installed),
-                        state.installedCount.toString(),
-                    ),
-                ),
-                actionLabel = stringResource(if (profile == null) R.string.hub_signin else R.string.hub_profile),
-                onAction = { onOpenAccountPage?.invoke(if (profile == null) Routes.AccountSignIn else Routes.AccountProfile) },
-                modifier = Modifier.testTag("account-hero"),
-            )
-        }
-
-        if (accountMessage != null) item { FluidSectionFootnote(accountMessage) }
-        if (onOpenAccountPage != null) item {
-            FluidListGroup(glass = true) {
-                if (profile != null) {
-                    FluidListRow(
-                        title = stringResource(R.string.hub_profile),
-                        subtitle = "",
-                        leading = { PampaAccountAvatar(account) },
-                        onClick = { onOpenAccountPage(Routes.AccountProfile) },
+    val metrics = rememberFluidScreenMetrics()
+    val offered = LocalAccountOffered.current
+    val standing = hub.standing(if (profile?.recoverySession == true) SessionKind.RECOVERY else SessionKind.FULL)
+    val body: @Composable ColumnScope.() -> Unit = {
+        if (!ready) {
+            FluidCard(glass = true) { FluidSkeletonRow() }
+        } else if (profile == null) {
+            if (hub.hasRemoteExit) {
+                FluidInlineMessage(stringResource(R.string.hub_remote_exit), tone = FluidTone.Warning, glass = true)
+            }
+            if (offered) EntryCard(open)
+        } else {
+            // Senza rete gli altri avvisi non si possono sistemare: si dice solo quello.
+            if (hub.unreachable && standing != AccountStanding.Tampered) {
+                AccountOfflineCard(stringResource(R.string.acct_offline_text), hub.busy || hub.refreshing, onRefresh)
+            } else {
+                // Un'attesa ha la sua scheda, che dice quale: qui la voce generica non serve.
+                standingWords(standing)?.takeIf { standing != AccountStanding.Protected && standing != AccountStanding.Waiting }?.let { words ->
+                    AccountStatusCard(
+                        words.glyph, stringResource(words.title),
+                        standingText(standing, words, hub), hue = words.hue,
+                        modifier = Modifier.testTag("account-notice"),
+                        actions = if (hub.deletionStarted && standing == AccountStanding.Deleting) emptyList() else listOf(AccountAction(stringResource(words.action)) { open(words.route) }),
                     )
-                    FluidListDivider()
-                    HubRow(R.string.hub_devices, icon = FluidIcons.PhoneAndroid) { onOpenAccountPage(Routes.AccountDevices) }
-                    FluidListDivider()
-                    HubRow(R.string.hub_backup, icon = FluidIcons.CloudUpload) { onOpenAccountPage(Routes.AccountBackup) }
-                    FluidListDivider()
-                    HubRow(R.string.hub_activity, icon = FluidIcons.History) { onOpenAccountPage(Routes.AccountActivity) }
-                    FluidListDivider()
-                    HubRow(R.string.hub_apps, icon = FluidIcons.Link) { onOpenAccountPage(Routes.AccountApps) }
-                    FluidListDivider()
                 }
-                HubRow(R.string.hub_security, icon = FluidIcons.Security) { onOpenAccountPage(Routes.AccountSecurity) }
-                FluidListDivider()
-                HubRow(R.string.hub_places, icon = FluidIcons.LocationOn) { onOpenAccountPage(Routes.AccountPlaces) }
-                FluidListDivider()
-                HubRow(R.string.hub_appearance, icon = FluidIcons.Palette) { onOpenAccountPage(Routes.AccountAppearance) }
-            }
-        }
-
-        // Persone e chat (Fase 4): voci vive, con lo stato della rubrica, del sì di Pampa Mail e del campanello.
-        // Nessuna identità e nessuna chiave in questa scheda: solo conteggi e stati.
-        item { FluidSectionHeader(stringResource(R.string.account_people_header), detail = stringResource(R.string.account_people_detail)) }
-        item {
-            FluidListGroup(glass = true, modifier = Modifier.testTag("account-people")) {
-                PeopleAccountRows(people, onOpenAccountPage)
-            }
-        }
-
-        item { FluidSectionHeader(stringResource(R.string.account_transfers_header), detail = stringResource(R.string.account_transfers_detail)) }
-        item {
-            FluidListGroup(glass = true, modifier = Modifier.testTag("account-transfers")) {
-                FluidListRow(
-                    title = stringResource(R.string.action_transfers),
-                    subtitle = if (activeTransfers > 0) {
-                        pluralStringResource(R.plurals.badge_transfers, activeTransfers, activeTransfers)
-                    } else {
-                        stringResource(R.string.account_transfers_idle)
-                    },
-                    tone = FluidTone.Primary,
-                    leading = { Icon(FluidIcons.CloudDownload, contentDescription = null) },
-                    badge = if (activeTransfers > 0) {
-                        { FluidGlassBadge(count = activeTransfers) }
-                    } else {
-                        null
-                    },
-                    onClick = onOpenTransfers,
-                )
-                FluidListDivider()
-                FluidListRow(
-                    title = stringResource(R.string.account_notifications_title),
-                    subtitle = stringResource(R.string.account_notifications_subtitle),
-                    tone = FluidTone.Info,
-                    leading = { Icon(FluidIcons.Notifications, contentDescription = null) },
-                    onClick = onOpenNotificationCenter,
-                )
-                FluidListDivider()
-                FluidListRow(
-                    title = stringResource(R.string.account_notifications_health_title),
-                    subtitle = stringResource(R.string.account_notifications_health_subtitle),
-                    tone = FluidTone.Warning,
-                    leading = { Icon(FluidIcons.PriorityHigh, contentDescription = null) },
-                    onClick = onOpenNotificationHealth,
-                )
-                FluidListDivider()
-                FluidListRow(
-                    title = stringResource(R.string.account_android_notifications_title),
-                    subtitle = stringResource(
-                        if (state.notificationsEnabled) {
-                            R.string.account_android_notifications_on
-                        } else {
-                            R.string.account_android_notifications_off
-                        },
-                    ),
-                    meta = stringResource(R.string.account_check_every_six_hours),
-                    tone = if (state.notificationsEnabled) FluidTone.Success else FluidTone.Warning,
-                    leading = { Icon(FluidIcons.NotificationsActive, contentDescription = null) },
-                    badge = {
-                        FluidStatusBadge(
-                            stringResource(if (state.notificationsEnabled) R.string.status_active else R.string.status_configure),
-                            tone = if (state.notificationsEnabled) FluidTone.Success else FluidTone.Warning,
-                        )
-                    },
-                    // Il permesso si concede una volta sola: dopo un rifiuto Android non mostra piu'
-                    // il dialogo, e l'unica strada che resta sono le impostazioni di sistema.
-                    onClick = onOpenNotificationSettings,
-                )
-            }
-        }
-
-        // Tema, accento, aptica, cursore del vetro e luce in movimento: la sezione è dell'engine (la
-        // stessa di ogni app Pampa). Nebula 76 è il marchio: il selettore offre gli altri.
-        fluidAppearanceSection(
-            settings = preferences.toEngineSettings(),
-            onSettingsChange = onAppearanceChange,
-            brand = PampaBrand,
-            presets = selectableAccents,
-            glass = true,
-            glassPreference = preferences.glassPreference.sanitizedGlassPreference() ?: FluidGlassPreference.Default,
-            onGlassPreferenceChange = onGlassPreferenceChange,
-            glassMotionLight = preferences.glassMotionLight,
-            onGlassMotionLightChange = onGlassMotionLightChange,
-        )
-
-        item { FluidSectionHeader(title = stringResource(R.string.account_install_header), detail = stringResource(R.string.account_install_detail)) }
-        item {
-            FluidListGroup(glass = true, modifier = Modifier.testTag("account-install")) {
-                FluidListRow(
-                    title = stringResource(R.string.account_default_channel),
-                    subtitle = stringResource(R.string.account_default_channel_detail),
-                    tone = FluidTone.Info,
-                    leading = { Icon(FluidIcons.Download, contentDescription = null) },
-                    disclosure = false,
-                )
-                ChannelTabs(defaultChannel, onDefaultChannel, channelLabels, "account-default-channel")
-                FluidListDivider()
-                FluidListRow(
-                    title = stringResource(R.string.account_unknown_sources),
-                    subtitle = stringResource(
-                        if (state.prerequisites.canInstallPackages) {
-                            R.string.account_unknown_sources_on
-                        } else {
-                            R.string.account_unknown_sources_off
-                        },
-                    ),
-                    tone = if (state.prerequisites.canInstallPackages) FluidTone.Success else FluidTone.Warning,
-                    leading = { Icon(FluidIcons.Security, contentDescription = null) },
-                    badge = {
-                        FluidStatusBadge(
-                            stringResource(if (state.prerequisites.canInstallPackages) R.string.status_active else R.string.status_configure),
-                            tone = if (state.prerequisites.canInstallPackages) FluidTone.Success else FluidTone.Warning,
-                        )
-                    },
-                    onClick = onOpenInstallSettings,
-                )
-                if (onWatchSetup != null) {
-                    FluidListDivider()
-                    HubRow(R.string.wrist_title, icon = FluidIcons.Schedule, onClick = onWatchSetup)
+                // Può non essere tua: si vede anche quando c'è altro da sistemare.
+                for (wait in hub.waits) {
+                    val label = stringResource(if (profile.recoverySession) R.string.acct_open_security else R.string.acct_wait_see)
+                    WaitCard(wait, !profile.recoverySession, AccountAction(label, FluidButtonStyle.Tinted) { open(Routes.AccountSecurity) })
                 }
             }
         }
-
-        item { FluidSectionHeader(title = stringResource(R.string.account_store_header), detail = stringResource(R.string.account_store_detail)) }
-        item {
-            val storeUpdate = state.storeUpdate
-            FluidListGroup(glass = true, modifier = Modifier.testTag("account-store")) {
-                // Il controllo a mano vive qui: è la sezione in cui si viene a cercarlo, ed è l'unico
-                // punto in cui la risposta — anche quando è "niente di nuovo" — viene detta.
-                FluidListRow(
-                    title = if (storeUpdate != null) {
-                        stringResource(R.string.account_store_update_to, storeUpdate.version.version)
-                    } else {
-                        stringResource(R.string.action_check_updates)
-                    },
-                    subtitle = when {
-                        storeUpdate != null -> stringResource(R.string.account_store_update_tap)
-                        state.isRefreshing -> stringResource(R.string.account_store_checking)
-                        !preferences.autoCheckStoreUpdates -> stringResource(R.string.account_store_manual)
-                        else -> stringResource(R.string.account_store_up_to_date, channelLabels.getValue(storeChannel))
-                    },
-                    tone = if (storeUpdate != null) FluidTone.Primary else FluidTone.Neutral,
-                    leading = {
-                        Icon(if (storeUpdate != null) FluidIcons.Download else FluidIcons.Refresh, contentDescription = null)
-                    },
-                    badge = {
-                        FluidStatusBadge(
-                            stringResource(if (storeUpdate != null) R.string.status_update else R.string.status_check),
-                            tone = if (storeUpdate != null) FluidTone.Primary else FluidTone.Info,
-                        )
-                    },
-                    onClick = if (storeUpdate != null) onInstallStoreUpdate else onCheckStoreUpdate,
-                )
-                FluidListDivider()
-                FluidToggleRow(
-                    title = stringResource(R.string.account_auto_check),
-                    subtitle = stringResource(R.string.account_auto_check_detail),
-                    checked = preferences.autoCheckStoreUpdates,
-                    onCheckedChange = onAutoCheck,
-                    tone = FluidTone.Primary,
-                    leading = { Icon(FluidIcons.Sync, contentDescription = null) },
-                )
-                FluidListDivider()
-                FluidListRow(
-                    title = stringResource(R.string.account_store_channel),
-                    subtitle = channelLabels.getValue(storeChannel),
-                    tone = FluidTone.Neutral,
-                    leading = { Icon(FluidIcons.Settings, contentDescription = null) },
-                    disclosure = false,
-                )
-                ChannelTabs(storeChannel, onStoreChannel, channelLabels, "account-store-channel")
-                FluidListDivider()
-                FluidListRow(
-                    title = stringResource(R.string.account_installed_version),
-                    subtitle = BuildConfig.VERSION_NAME,
-                    tone = FluidTone.Neutral,
-                    leading = { Icon(FluidIcons.Info, contentDescription = null) },
-                    disclosure = false,
-                )
-                FluidListDivider()
-                FluidListRow(
-                    title = stringResource(R.string.account_catalog),
-                    subtitle = listOf(
-                        pluralStringResource(R.plurals.facet_apps, state.apps.size, state.apps.size),
-                        pluralStringResource(R.plurals.facet_installed, state.installedCount, state.installedCount),
-                        pluralStringResource(R.plurals.facet_updatable, state.updateCount, state.updateCount),
-                    ).joinToString(" • "),
-                    meta = stringResource(if (state.isUsingCache) R.string.account_catalog_cache else R.string.account_catalog_online),
-                    tone = if (state.isUsingCache) FluidTone.Warning else FluidTone.Success,
-                    leading = { Icon(FluidIcons.CheckCircle, contentDescription = null) },
-                    disclosure = false,
-                )
+        val columns = metrics.columns(maxColumns = 2)
+        val cards = buildList {
+            // In eliminazione, e col codice di recupero, il server chiude quasi tutto: resta quello che si può usare adesso. Cinque righe
+            // con scritto «prima aggiungi una passkey» lo direbbero cinque volte, e la scheda in alto lo dice già.
+            // A sessione finita non si apre niente: la scheda in alto dice come rientrare, o che non c'è più niente a cui tornare.
+            val closed = hub.deleting || hub.sessionEnded
+            if (ready && profile != null && profile.recoverySession && !closed) {
+                add(FluidColumnSection("security") { SecuritySection(hub, overview, true, open) })
+                add(FluidColumnSection("device") { LocalSection(open) })
+            } else if (ready && profile != null && !closed) {
+                add(FluidColumnSection("data") { DataSection(state, overview, open) })
+                add(FluidColumnSection("security") { SecuritySection(hub, overview, false, open) })
+                add(FluidColumnSection("people") {
+                    AccountSection(stringResource(R.string.acct_people_header), Modifier.testTag("account-people")) {
+                        PeopleAccountRows(people, hub, open)
+                    }
+                })
+            } else if (ready) {
+                add(FluidColumnSection("device") { LocalSection(open) })
+            }
+            add(FluidColumnSection("store") { StoreSection(state, open) })
+        }
+        if (columns <= 1) {
+            cards.forEach { it.content() }
+        } else {
+            FluidMasonry(
+                columns = columns,
+                horizontalSpacing = FluidColumnsDefaults.Spacing,
+                verticalSpacing = FluidScreenDefaults.ItemSpacing,
+            ) {
+                cards.forEach { it.content() }
             }
         }
+    }
+    AccountInk {
+        if (ready && profile != null) {
+            val since = hub.profile?.number("createdAt")
+            val accountLabel = stringResource(R.string.account_hero_eyebrow)
+            val name = profile.displayName
+            val words = standingWords(standing)
+            StoreAccountHeader(
+                identity = profile.id,
+                name = name,
+                supporting = if (since != null) stringResource(R.string.acct_since, accountLongDay(since))
+                    else accountLabel.takeUnless { name.isBlank() || name == it },
+                badge = { words?.let { FluidStatusBadge(stringResource(it.badge), tone = it.tone) } },
+                metrics = metrics,
+                refreshing = state.isRefreshing,
+                onRefresh = onRefresh,
+                onProfile = { open(Routes.AccountProfile) },
+                body = body,
+            )
+        } else {
+            val refreshLabel = stringResource(R.string.acct_refresh)
+            FluidScreen(
+                title = stringResource(if (offered) R.string.tab_account else R.string.tab_settings),
+                isRefreshing = state.isRefreshing,
+                onRefresh = onRefresh,
+                metrics = metrics,
+                contentMaxWidth = LocalStoreLayout.current.contentMaxWidth,
+                ambient = FluidAmbient(tone = FluidHeroTone.Secondary),
+                toolbar = { button(StoreToolbarIds.Refresh, FluidIcons.Refresh, refreshLabel, onClick = onRefresh) },
+            ) {
+                item(key = "body") {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(FluidScreenDefaults.ItemSpacing),
+                        content = body,
+                    )
+                }
+            }
+        }
+    }
+}
 
-        item { FluidSectionFootnote(stringResource(R.string.account_android_only)) }
+/** Sul fondo colorato della scheda il grigio dei testi secondari scende sotto 4,5:1, in chiaro: qui è un po' più scuro. */
+@Composable
+private fun AccountInk(content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
+    MaterialTheme(
+        colorScheme = if (light) colors.copy(onSurfaceVariant = lerp(colors.onSurfaceVariant, colors.onSurface, 0.2f)) else colors,
+        content = content,
+    )
+}
 
-        // Le opere di terzi che l'APK porta dentro: l'engine (vetro, font, LibrePods), il QR (ZXing) e
-        // quelle dello Store, col permesso della GPL-3.0 § 7 per i moduli opzionali di Google. Le
-        // licenze chiedono che l'avviso viaggi con la distribuzione.
-        fluidLicensesSection(
-            licences = FluidEngineLicenses + FluidQrLicenses + StoreThirdPartyLicenses,
-            glass = true,
+/** L'invito: un'azione sola piena, il valore in una frase, il resto a lato. */
+@Composable
+private fun EntryCard(open: (String) -> Unit) = FluidCard(Modifier.testTag("account-entry"), glass = true) {
+    Column(
+        // Il secondo tasto è solo testo e porta già la sua aria: sotto ne basta poca.
+        Modifier.fillMaxWidth().padding(start = 8.dp, top = 14.dp, end = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AccountConstellation(Modifier.padding(bottom = 10.dp))
+        Text(
+            stringResource(R.string.acct_entry_title),
+            Modifier.semantics { heading() },
+            style = MaterialTheme.typography.headlineMedium.copy(lineBreak = LineBreak.Heading),
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
         )
-        item {
-            FluidSectionFootnote(
-                stringResource(R.string.licenses_gpl_section7),
-                modifier = Modifier.testTag("account-gpl-section7"),
+        Text(
+            stringResource(R.string.acct_entry_text),
+            Modifier.widthIn(max = 420.dp),
+            style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Paragraph),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Box(Modifier.widthIn(max = 420.dp).padding(top = 10.dp)) {
+            AccountActions(
+                listOf(
+                    AccountAction(stringResource(R.string.acct_entry_create)) { open(Routes.AccountRegister) },
+                    AccountAction(stringResource(R.string.acct_entry_have), FluidButtonStyle.Plain) { open(Routes.AccountSignIn) },
+                ),
+                FluidButtonSize.Large,
             )
         }
     }
-
 }
 
-/** Il canale come schede di vetro, centrate sotto la riga che lo spiega. */
+/** Le cose che l'account tiene insieme, intorno a chi le possiede. Solo figura: le parole sono sotto. */
 @Composable
-private fun ChannelTabs(
-    selected: Channel,
-    onSelect: (Channel) -> Unit,
-    labels: Map<Channel, String>,
-    tag: String,
-) {
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        FluidGlassTabs(
-            options = Channel.entries,
-            selected = selected,
-            onSelect = onSelect,
-            label = { labels.getValue(it) },
-            modifier = Modifier.testTag(tag),
-        )
+internal fun AccountConstellation(modifier: Modifier = Modifier) =
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        AccountIcon(AccountGlyph.Places, size = 36.dp)
+        AccountIcon(AccountGlyph.Backup, size = 48.dp)
+        AccountIcon(AccountGlyph.Profile, size = 76.dp)
+        AccountIcon(AccountGlyph.Devices, size = 48.dp)
+        AccountIcon(AccountGlyph.People, size = 36.dp)
     }
+
+@Composable
+private fun DataSection(state: StoreUiState, overview: AccountOverview, open: (String) -> Unit) =
+    AccountSection(stringResource(R.string.acct_data_header), Modifier.testTag("account-data")) {
+        val apps = overview.apps?.filter(ConnectedApp::connected)
+        AccountRow(
+            AccountGlyph.Apps, stringResource(R.string.hub_apps), connectedAppsLabel(apps),
+            // Su un telefono stretto tre icone manderebbero a capo il titolo: i nomi sono già nella riga.
+            trailing = if (apps.isNullOrEmpty() || largeText() || LocalConfiguration.current.screenWidthDp < 400) null else ({ AppCluster(state, apps) }),
+        ) { open(Routes.AccountApps) }
+        FluidListDivider()
+        AccountRow(
+            AccountGlyph.Backup, stringResource(R.string.acct_sync_title),
+            overview.backups.let { backups ->
+                when {
+                    backups == null -> stringResource(R.string.acct_sync_about)
+                    backups.isEmpty() -> stringResource(R.string.acct_sync_no_backup)
+                    else -> stringResource(R.string.acct_sync_last, backups.first().name, accountMoment(backups.first().createdAt))
+                }
+            },
+            // Lo spazio della sincronizzazione, a parte dai backup: il server li conta così.
+            meta = overview.sync?.let { stringResource(R.string.acct_sync_space, spaceLabel(it.bytes, it.cap)) },
+        ) { open(Routes.AccountBackup) }
+        FluidListDivider()
+        PlacesRow(open)
+    }
+
+@Composable
+private fun PlacesRow(open: (String) -> Unit) =
+    AccountRow(AccountGlyph.Places, stringResource(R.string.hub_places), stringResource(R.string.acct_places_about)) { open(Routes.AccountPlaces) }
+
+/** Le prime tre app: si riconoscono prima di leggerle. */
+@Composable
+private fun AppCluster(state: StoreUiState, apps: List<ConnectedApp>) =
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (app in apps.take(3)) AccountAppIcon(app.packageName, app.name, state.iconUrl(app.packageName), size = 24.dp)
+    }
+
+internal fun StoreUiState.iconUrl(packageName: String): String =
+    apps.firstOrNull { it.entry.packageName == packageName }?.entry?.iconUrl.orEmpty()
+
+@Composable
+private fun connectedAppsLabel(apps: List<ConnectedApp>?): String = when {
+    apps == null -> stringResource(R.string.acct_apps_about)
+    apps.isEmpty() -> stringResource(R.string.acct_apps_none)
+    apps.size == 1 -> apps[0].name
+    apps.size == 2 -> stringResource(R.string.acct_two, apps[0].name, apps[1].name)
+    else -> pluralStringResource(R.plurals.acct_apps_more, apps.size - 2, apps[0].name, apps[1].name, apps.size - 2)
 }
+
+@Composable
+private fun SecuritySection(hub: StoreAccountState, overview: AccountOverview, recovering: Boolean, open: (String) -> Unit) =
+    AccountSection(stringResource(R.string.hub_security), Modifier.testTag("account-security")) {
+        AccountRow(
+            AccountGlyph.Security, stringResource(R.string.acct_access_title),
+            if (hub.profile == null) stringResource(R.string.acct_access_about) else methodsLabel(hub.methods),
+        ) { open(Routes.AccountSecurity) }
+        FluidListDivider()
+        val devices = overview.devices
+        AccountRow(
+            AccountGlyph.Devices, stringResource(R.string.hub_devices),
+            when {
+                devices.isNullOrEmpty() -> stringResource(R.string.acct_devices_about)
+                devices.size == 1 -> stringResource(R.string.acct_devices_one)
+                else -> pluralStringResource(R.plurals.acct_devices_more, devices.size - 1, devices.size - 1)
+            },
+        ) { open(Routes.AccountDevices) }
+        if (!recovering) {
+            FluidListDivider()
+            AccountRow(AccountGlyph.Activity, stringResource(R.string.acct_activity_title), stringResource(R.string.acct_activity_about)) {
+                open(Routes.AccountActivity)
+            }
+        }
+    }
+
+/** «2 passkey, Google, codice di recupero»: solo i modi che ci sono davvero. */
+@Composable
+internal fun methodsLabel(methods: SignInMethods): String {
+    val parts = buildList {
+        methods.passkeys?.takeIf { it > 0 }?.let { add(pluralStringResource(R.plurals.acct_passkeys, it, it)) }
+        if (methods.google) add(stringResource(R.string.hub_google))
+        if (methods.recovery) add(stringResource(R.string.acct_recovery_inline))
+    }
+    return if (parts.isEmpty()) stringResource(R.string.acct_access_about) else parts.joinToString(", ")
+}
+
+/** Quello che si può sistemare anche senza account. */
+@Composable
+private fun LocalSection(open: (String) -> Unit) =
+    AccountSection(stringResource(R.string.acct_local_header), Modifier.testTag("account-local")) {
+        PlacesRow(open)
+        FluidListDivider()
+        AccountRow(AccountGlyph.AppLock, stringResource(R.string.acct_lock_title), stringResource(R.string.acct_lock_about)) { open(Routes.AccountSecurity) }
+    }
+
+@Composable
+private fun StoreSection(state: StoreUiState, open: (String) -> Unit) =
+    AccountSection(stringResource(R.string.app_name), Modifier.testTag("account-store")) {
+        AccountRow(AccountGlyph.Appearance, stringResource(R.string.acct_appearance_title),
+            // Com'è adesso, non che cosa c'è dentro: si legge senza aprire.
+            stringResource(
+                when (enumOrDefault(state.preferences.themeMode, AppThemeMode.SYSTEM)) {
+                    AppThemeMode.SYSTEM -> R.string.acct_theme_system
+                    AppThemeMode.LIGHT -> R.string.acct_theme_light
+                    AppThemeMode.DARK -> R.string.acct_theme_dark
+                },
+            ),
+        ) {
+            open(Routes.AccountAppearance)
+        }
+        FluidListDivider()
+        val active = state.updateQueue.activeCount()
+        AccountRow(
+            AccountGlyph.Downloads, stringResource(R.string.acct_downloads_title),
+            if (active > 0) pluralStringResource(R.plurals.badge_transfers, active, active)
+            else stringResource(if (state.notificationsEnabled) R.string.acct_notifications_on else R.string.acct_downloads_about),
+            chip = if (state.notificationsEnabled) null else AccountChip(stringResource(R.string.acct_notifications_off), FluidTone.Warning),
+            trailing = if (active > 0) ({ FluidGlassBadge(count = active) }) else null,
+        ) { open(Routes.StoreDownloads) }
+        FluidListDivider()
+        val update = state.storeUpdate
+        AccountRow(
+            AccountGlyph.Store, stringResource(R.string.acct_settings_title),
+            if (update != null) stringResource(R.string.acct_settings_update, update.version.version)
+            else stringResource(
+                R.string.acct_settings_about, BuildConfig.VERSION_NAME,
+                channelLabel(enumOrDefault(state.preferences.storeUpdateChannel, Channel.STABLE)),
+            ),
+            chip = if (state.prerequisites.canInstallPackages) null else AccountChip(stringResource(R.string.status_configure), FluidTone.Warning),
+        ) { open(Routes.StoreSettings) }
+    }

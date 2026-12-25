@@ -110,7 +110,7 @@ internal fun QrScannerScreen(
     onBack: () -> Unit,
     onCode: (String) -> Unit,
     enabled: Boolean = true,
-    message: String? = null,
+    message: HubNote? = null,
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current

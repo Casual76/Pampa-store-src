@@ -1,5 +1,6 @@
 package com.pampa.store.ui
 
+import androidx.test.core.app.ApplicationProvider
 import android.content.res.Configuration
 import android.os.Looper
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
@@ -53,6 +54,7 @@ import com.pampa.store.account.AccountTestApplication
 import com.pampa.store.account.Friend
 import com.pampa.store.account.MailPackage
 import com.pampa.store.account.PeoplePhone
+import com.pampa.store.account.TestCredentials
 import com.pampa.store.data.AccentPresetId
 import com.pampa.store.data.AppEntry
 import com.pampa.store.data.AppThemeMode
@@ -63,17 +65,18 @@ import com.pampa.store.data.StoreEventTone
 import com.pampa.store.data.StorePreferences
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.VersionInfo
+import com.pampa.store.platform.StoreNotifyChannels
 import dev.antigravity.fluidengine.account.host.HostSession
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferControls
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferOverview
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.people.testing.FakePeopleServer
 import dev.antigravity.fluidengine.qr.ProvideFluidQr
+import dev.antigravity.fluidengine.ui.R as FluidR
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicyProvider
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHealthPage
 import dev.antigravity.fluidengine.ui.fluid.FluidNotifyPageTags
-import com.pampa.store.platform.StoreNotifyChannels
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.transfer.FluidTransfersPage
 import dev.antigravity.fluidengine.ui.glass.backdrop.FluidGlassDiagnostics
@@ -105,7 +108,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import dev.antigravity.fluidengine.ui.R as FluidR
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -127,6 +129,8 @@ class StoreAccessibilityMatrixTest {
     fun setUp() {
         FluidGlassDiagnostics.forceShaderVerdictsForTesting(accept = false)
         compose.mainClock.autoAdvance = false
+        // La pagina degli avvisi si prova intera, con le righe che lo Store aggiunge quando le offre.
+        StoreNotifyChannels.offer(ApplicationProvider.getApplicationContext(), account = true, watch = true)
     }
 
     @After
@@ -326,26 +330,26 @@ class StoreAccessibilityMatrixTest {
                                         }
                                         composable(Routes.Account) {
                                             TabPage(shell) {
+                                                val signedIn = session is HostSession.SignedIn
                                                 AccountScreen(
                                                     state = state,
                                                     onRefresh = {},
-                                                    onAppearanceChange = {},
-                                                    onGlassPreferenceChange = {},
-                                                    onGlassMotionLightChange = {},
-                                                    onDefaultChannel = {},
-                                                    onStoreChannel = {},
-                                                    onAutoCheck = {},
-                                                    onCheckStoreUpdate = {},
-                                                    onInstallStoreUpdate = {},
-                                                    onOpenInstallSettings = {},
-                                                    onOpenNotificationSettings = {},
-                                                    onOpenTransfers = { navController.navigate(Routes.Transfers) },
-                                                    onOpenNotificationCenter = { navController.navigate(Routes.Notifications) },
-                                                    onOpenNotificationHealth = { navController.navigate(Routes.NotificationHealth) },
+                                                    open = { navController.navigate(it) },
                                                     account = session.asAccountState(accountState),
-                                                    people = rememberPeopleSummary(phone.host, session is HostSession.SignedIn),
-                                                    onOpenAccountPage = { navController.navigate(it) },
+                                                    hub = accountState,
+                                                    overview = rememberAccountOverview(phone.host, signedIn),
+                                                    people = rememberPeopleSummary(phone.host, signedIn),
                                                 )
+                                            }
+                                        }
+                                        composable(Routes.StoreSettings) {
+                                            PushedPage(shell) {
+                                                StoreSettingsPage(state, { navController.popBackStack() }, { navController.navigate(it) }, {}, {}, {}, {}, {}, {})
+                                            }
+                                        }
+                                        composable(Routes.StoreDownloads) {
+                                            PushedPage(shell) {
+                                                StoreDownloadsPage(state, { navController.popBackStack() }, { navController.navigate(it) }, {})
                                             }
                                         }
                                         composable(detailRoute) {
@@ -478,22 +482,34 @@ class StoreAccessibilityMatrixTest {
         tapTab(R.string.tab_account)
         checkVisibleControls()
         if (fullHubSweep) {
-            val gplNode = reachable(hasTestTag("account-gpl-section7"), allowTallerThanViewport = true).fetchSemanticsNode()
-            assertNoTextTruncation("account-gpl-section7", gplNode, checkHeight = true)
-            // Risale in cima per entrare in SignIn
-            repeat(30) { scrollBy(-rootBounds().height) }
+            show(Routes.StoreDownloads)
+            checkPushedPage()
+            reachable(action(R.string.action_transfers))
+            show(Routes.StoreSettings)
+            checkPushedPage()
+            val gplNode = reachable(hasTestTag("account-gpl"), allowTallerThanViewport = true).fetchSemanticsNode()
+            assertNoTextTruncation("account-gpl", gplNode, checkHeight = true)
+            compose.runOnIdle { navigator.popBackStack(Routes.Account, inclusive = false) }
+            settle(frames = 48)
         }
 
         // 6. AccountSignIn (da disconnesso, attraverso AccountHubPage + PushedPage veri).
-        reachable(action(R.string.hub_signin)).performClick()
+        reachable(action(R.string.acct_entry_have)).performClick()
         settle(frames = 48)
         checkPushedPage()
         reachable(action(R.string.hub_signin_passkey))
         reachable(action(R.string.hub_signin_recovery))
+        show(Routes.AccountRegister)
+        checkPushedPage()
+        reachable(hasText(string(R.string.hub_create_passkey)))
 
         // Accediamo e attiviamo Persone per collaudare tutte le pagine dell'Hub da connesso.
         runBlocking {
             phone.signIn()
+            // Con i dati cifrati aperti qui: è lo stato in cui le pagine mostrano tutto quello che hanno.
+            val controller = phone.host.controller
+            assertNotNull(controller.perform { controller.startEncryption(TestCredentials()) })
+            assertNotNull(controller.perform { controller.recoveryCodeSeen() })
             val people = phone.host.people
             assertTrue(people.activate("Maria Verdi"))
             friend.client.publish()
@@ -557,7 +573,7 @@ class StoreAccessibilityMatrixTest {
 
             show(Routes.AccountPeopleAdd)
             checkPushedPage()
-            compose.onNode(hasSetTextAction() and hasText(string(R.string.people_code_field))).assertIsEnabled()
+            compose.onNode(hasSetTextAction() and hasContentDescription(string(R.string.people_code_field))).assertIsEnabled()
             compose.onNode(action(R.string.hub_cancel)).performClick()
             settle()
             reachable(action(R.string.people_scan))
@@ -566,17 +582,17 @@ class StoreAccessibilityMatrixTest {
         show(Routes.AccountSecurity)
         checkPushedPage()
         reachable(action(R.string.hub_methods))
-        reachable(action(R.string.hub_transfer))
+        reachable(action(R.string.acct_transfer_title))
 
         show(Routes.AccountRecoveryCode)
         checkPushedPage(secure = true)
-        reachable(action(R.string.hub_start_encryption).or(action(R.string.hub_create_recovery)))
+        reachable(action(R.string.hub_create_recovery).or(action(R.string.acct_code_replace)))
 
         show(Routes.AccountQrTransfer)
         checkPushedPage(secure = true)
-        val showQr = reachable(action(R.string.hub_show_qr)).fetchSemanticsNode().boundsInRoot
-        val scanQr = reachable(hasText(string(R.string.hub_scan_qr))).fetchSemanticsNode().boundsInRoot
-        assertFalse("Transfer actions overlap", showQr.overlaps(scanQr))
+        // Chi i dati li legge già può solo darli: un'azione sola, quella giusta.
+        reachable(action(R.string.hub_scan_qr))
+        assertTrue(compose.onAllNodes(action(R.string.hub_show_qr)).fetchSemanticsNodes().isEmpty())
 
         show(Routes.AccountPeople)
         checkPushedPage()
@@ -818,9 +834,9 @@ class StoreAccessibilityMatrixTest {
         "GET /v1/methods" to buildJsonObject {
             put("recovery", false)
             put("passkeys", JsonArray(listOf(buildJsonObject {
-                put("id", "pk-1")
-                put("credentialId", "cred-1")
-                put("name", "Passkey Tab S9")
+                put("id", "cred-1")
+                put("nickname", "Passkey Tab S9")
+                put("provider", "samsung")
                 put("createdAt", 1_700_000_000_000L)
             })))
         },
@@ -830,13 +846,18 @@ class StoreAccessibilityMatrixTest {
                 put("name", "Galaxy Tab S9")
                 put("current", true)
                 put("lastSeenDay", 20_400L)
+            }, buildJsonObject {
+                put("id", "dev-2")
+                put("name", "Pixel di casa")
+                put("lastSeenDay", 20_390L)
             })))
         },
         "GET /v1/security-events" to buildJsonObject {
             put("events", JsonArray(listOf(buildJsonObject {
-                put("type", "passkey.login")
-                put("createdAt", 1_700_000_000_000L)
-                put("deviceName", "Galaxy Tab S9")
+                put("id", "evt-1")
+                put("kind", "sign_in")
+                put("at", 1_700_000_000_000L)
+                put("deviceId", "dev-2")
             })))
         },
         "GET /v1/apps" to buildJsonObject {

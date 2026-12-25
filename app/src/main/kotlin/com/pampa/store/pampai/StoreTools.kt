@@ -114,19 +114,19 @@ internal fun buildStoreAppCard(
   }).validated()
 }
 
-private const val NO_CATALOG = "il catalogo non e' disponibile (niente rete e nessuna copia): apri il Pampa Store e riprova"
+private const val NO_CATALOG = "il catalogo non è disponibile (niente rete e nessuna copia): apri il Pampa Store e riprova"
 
 class CatalogoTool : AiTool<StoreToolContext> {
   override val name = "catalogo"
   override val group: AiToolGroup = StoreToolGroup.STORE
-  override val description = "Le app del Pampa Store: nome, id, categoria, se e' installata, se ha un aggiornamento. Con un filtro per nome o categoria."
+  override val description = "Le app del Pampa Store: nome, id, categoria, se è installata, se ha un aggiornamento. Con un filtro per nome o categoria."
   override val parameters = Schema.obj(mapOf("filtro" to Schema.str("parole nel nome o nella categoria (facoltativo)")))
 
   override suspend fun run(args: JsonObject, ctx: StoreToolContext): ToolOutput {
     if (!ctx.engine.ensureCatalog()) return ToolOutput.error(NO_CATALOG)
     val filter = args.str("filtro")?.let(::normalize)
     val apps = ctx.engine.uiState.value.apps.filter { filter == null || normalize(it.entry.name).contains(filter) || normalize(it.entry.category).contains(filter) || normalize(it.entry.id).contains(filter) }
-    if (apps.isEmpty()) return ToolText.output { line("app", if (filter != null) "nessuna che corrisponda a \"$filter\"" else "il catalogo e' vuoto") }
+    if (apps.isEmpty()) return ToolText.output { line("app", if (filter != null) "nessuna che corrisponda a \"$filter\"" else "il catalogo è vuoto") }
     return ToolText.output(3_000) {
       line("app nel catalogo", apps.size)
       apps.take(40).forEach { line(it.line()) }
@@ -138,7 +138,7 @@ class CatalogoTool : AiTool<StoreToolContext> {
 class AppTool : AiTool<StoreToolContext> {
   override val name = "app"
   override val group: AiToolGroup = StoreToolGroup.STORE
-  override val description = "Il dettaglio di un'app del catalogo: descrizione, versioni stabile e beta con data, novita' dell'ultima versione, cronologia, stato dell'installazione."
+  override val description = "Il dettaglio di un'app del catalogo: descrizione, versioni stabile e beta con data, novità dell'ultima versione, cronologia, stato dell'installazione."
   override val parameters = Schema.obj(mapOf("app" to Schema.str("nome, id o pacchetto dell'app")), required = listOf("app"))
 
   override suspend fun run(args: JsonObject, ctx: StoreToolContext): ToolOutput {
@@ -175,7 +175,7 @@ class AppTool : AiTool<StoreToolContext> {
       line("stato", app.line().substringAfter(" · ").substringAfter(" · "))
       e.stable?.let { line("stabile", "${it.version} (${it.releaseDate})") }
       e.beta?.let { line("beta", "${it.version} (${it.releaseDate})") }
-      (e.stable ?: e.beta)?.changelog?.takeIf { it.isNotBlank() }?.let { line("novita'", it.take(600)) }
+      (e.stable ?: e.beta)?.changelog?.takeIf { it.isNotBlank() }?.let { line("novità", it.take(600)) }
       if (e.history.isNotEmpty()) line("cronologia", e.history.take(4).joinToString("; ") { "${it.version} (${it.releaseDate})" })
       if (state != DownloadState.Idle) line("installazione", state.words())
     }.copy(result = ToolResultDetails(ToolOutcome.COMPLETED, card = buildStoreAppCard(app, state, version, channel)))
@@ -193,12 +193,12 @@ class AggiornamentiTool : AiTool<StoreToolContext> {
     val state = ctx.engine.uiState.value
     val updates = state.updatableApps
     val store = state.storeUpdate
-    if (updates.isEmpty() && store == null) return ToolText.output { line("aggiornamenti", "nessuno: e' tutto aggiornato (${state.installedCount} app installate)") }
+    if (updates.isEmpty() && store == null) return ToolText.output { line("aggiornamenti", "nessuno: è tutto aggiornato (${state.installedCount} app installate)") }
     return ToolText.output {
       line("aggiornamenti disponibili", updates.size + (if (store != null) 1 else 0))
       updates.forEach { line("${it.entry.name}: ${it.installedVersion} → ${it.availableVersion}" + (it.entry.versionFor(it.installedChannel ?: Channel.STABLE)?.changelog?.takeIf { c -> c.isNotBlank() }?.let { c -> " · ${c.take(160)}" } ?: "")) }
       store?.let { line("Pampa Store: ${BuildConfig.VERSION_NAME} → ${it.version.version}") }
-      if (!state.prerequisites.canInstallPackages) line("nota", "l'installazione da Pampa Store non e' autorizzata: l'utente la abilita dalle impostazioni (lo Store lo chiede)")
+      if (!state.prerequisites.canInstallPackages) line("nota", "l'installazione da Pampa Store non è autorizzata: l'utente la abilita dalle impostazioni (lo Store lo chiede)")
     }
   }
 }
@@ -207,7 +207,7 @@ class InstallaTool internal constructor(private val outcomeTimeoutMillis: Long) 
   constructor() : this(170_000L)
   override val name = "installa"
   override val group: AiToolGroup = StoreToolGroup.STORE
-  override val description = "Installa o aggiorna un'app del catalogo (scarica, verifica e chiede ad Android di installare). Chiede conferma; puo' durare."
+  override val description = "Installa o aggiorna un'app del catalogo (scarica, verifica e chiede ad Android di installare). Chiede conferma; può durare."
   override val parameters = Schema.obj(mapOf("app" to Schema.str("nome o id dell'app"), "canale" to Schema.str("stabile o beta (default: quello attuale)", enum = listOf("stabile", "beta"))), required = listOf("app"))
   override val needsConfirmation = true
   override val longRunning = true
@@ -235,7 +235,7 @@ class InstallaTool internal constructor(private val outcomeTimeoutMillis: Long) 
     val name = app.entry.name
     if (app.installedVersion == version.version) {
       val card = buildStoreAppCard(app, DownloadState.Installed(version.version), version.version, channel)
-      return ToolText.output { line("fatto", "$name e' gia' alla ${version.version}") }
+      return ToolText.output { line("fatto", "$name è già alla ${version.version}") }
         .copy(result = ToolResultDetails(ToolOutcome.COMPLETED, card = card))
     }
     ctx.engine.installApp(app.entry.id, channel)
@@ -284,7 +284,7 @@ private val RetryableInstallErrors = setOf("download_failed", "download_cancelle
 class AggiornaTuttoTool : AiTool<StoreToolContext> {
   override val name = "aggiorna_tutto"
   override val group: AiToolGroup = StoreToolGroup.STORE
-  override val description = "Aggiorna tutte le app che hanno un aggiornamento (lo Store per ultimo). Chiede conferma; puo' durare."
+  override val description = "Aggiorna tutte le app che hanno un aggiornamento (lo Store per ultimo). Chiede conferma; può durare."
   override val parameters = Schema.obj(emptyMap())
   override val needsConfirmation = true
   override val longRunning = true
@@ -323,7 +323,7 @@ class ApriAppTool : AiTool<StoreToolContext> {
   override suspend fun run(args: JsonObject, ctx: StoreToolContext): ToolOutput {
     if (!ctx.engine.ensureCatalog()) return ToolOutput.error(NO_CATALOG)
     val app = args.str("app")?.let { ctx.engine.findApp(it) } ?: return ToolOutput.error("app non trovata nel catalogo")
-    if (app.installedVersion == null) return ToolOutput.error("${app.entry.name} non e' installata: si puo' installare con installa")
+    if (app.installedVersion == null) return ToolOutput.error("${app.entry.name} non è installata: si può installare con installa")
     return if (ctx.engine.openApp(app.entry.packageName)) ToolText.output { line("fatto", "aperta ${app.entry.name}") } else ToolOutput.error("${app.entry.name} non si apre da qui")
   }
 }
@@ -342,7 +342,7 @@ class CanaleTool : AiTool<StoreToolContext> {
     return ToolText.output {
       line("canale predefinito", (requested ?: enumOrDefault(prefs.defaultChannel, Channel.STABLE)).label.lowercase() + (if (requested != null) " (impostato)" else ""))
       line("canale dello Store", enumOrDefault(prefs.storeUpdateChannel, Channel.STABLE).label.lowercase())
-      line("nota", "il canale di un'app gia' installata si cambia installandola dall'altro canale (installa con canale=beta)")
+      line("nota", "il canale di un'app già installata si cambia installandola dall'altro canale (installa con canale=beta)")
     }
   }
 }
@@ -350,7 +350,7 @@ class CanaleTool : AiTool<StoreToolContext> {
 class CodaTool : AiTool<StoreToolContext> {
   override val name = "coda"
   override val group: AiToolGroup = StoreToolGroup.STORE
-  override val description = "La coda delle installazioni: cosa sta scaricando, cosa aspetta, cosa e' fallito."
+  override val description = "La coda delle installazioni: cosa sta scaricando, cosa aspetta, cosa è fallito."
   override val parameters = Schema.obj(emptyMap())
 
   override suspend fun run(args: JsonObject, ctx: StoreToolContext): ToolOutput {

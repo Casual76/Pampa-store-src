@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.Configuration
 import com.pampa.store.account.PeoplePollWorker
 import com.pampa.store.account.StoreAccountHost
+import com.pampa.store.account.StorePushHost
 import com.pampa.store.platform.StoreNotifyChannels
 import com.pampa.store.watch.adb.LibAdbSession
 import com.pampa.store.watch.adb.WatchAdbFailure
@@ -20,11 +21,9 @@ import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.host.backup.AccountHostOwner
 import dev.antigravity.fluidengine.account.host.backup.StoreBackupJob
 import dev.antigravity.fluidengine.notify.FluidNotify
-import dev.antigravity.fluidengine.notify.FluidNotifyConfig
 import dev.antigravity.fluidengine.people.PeopleClient
 import dev.antigravity.fluidengine.people.PeopleWorkHost
 import dev.antigravity.fluidengine.people.groups.PeopleGroups
-import dev.antigravity.fluidengine.push.PampaPushHost
 import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.antigravity.fluidengine.transfer.FluidTransferHost
 import dev.antigravity.fluidengine.transfer.FluidTransfers
@@ -54,7 +53,7 @@ open class PampaStoreApplication :
     FluidTransferHost,
     AccountHostOwner,
     PeopleWorkHost,
-    PampaPushHost {
+    StorePushHost {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val watches by lazy { com.pampa.store.watch.PhoneWatches(this, appScope) }
@@ -118,7 +117,7 @@ open class PampaStoreApplication :
     /** Il motore dei gruppi, solo con i gruppi accesi (mai in produzione, M-26). */
     override fun peopleGroups(): PeopleGroups? = accountHost.people.peopleGroups()
 
-    // ── PampaPushHost: il campanello FCM, data-only e vuoto ─────────────────────────────────────────────────────────
+    // ── StorePushHost: il campanello FCM, data-only e vuoto ─────────────────────────────────────────────────────────
 
     override suspend fun onBell(data: Map<String, String>) {
         val host = accountHost
@@ -245,14 +244,7 @@ open class PampaStoreApplication :
             // Azioni protette del PackageManager: consegnate solo dal sistema.
             ContextCompat.RECEIVER_EXPORTED,
         )
-        FluidNotify.install(
-            this,
-            FluidNotifyConfig(
-                channels = StoreNotifyChannels.all(this),
-                smallIcon = R.drawable.ic_stat_update,
-                launchActivity = MainActivity::class.java,
-            ),
-        )
+        StoreNotifyChannels.install(this)
     }
 
     override val fluidTransfers: FluidTransfers by lazy {

@@ -1,5 +1,6 @@
 package com.pampa.store.account
 
+import com.pampa.store.R
 import dev.antigravity.fluidengine.account.crypto.PampaBase64
 import dev.antigravity.fluidengine.account.crypto.PampaCrypto
 import dev.antigravity.fluidengine.account.crypto.PampaLabels
@@ -52,15 +53,31 @@ internal class StorePeopleSync(
 
     private data class RemoteRecord(val recordId: String, val version: Long, val deleted: Boolean, val field: String?)
 
+    /** Che cosa ha trovato [findPersona]. */
+    enum class PersonaCopy { Restored, None, Locked }
+
     /** Ripristina (o fonde) la copia cifrata della persona dal server; `true` se sul server c'era una copia valida. */
     suspend fun pullPersona(accountId: String, persona: PersonaStore): Boolean = mutex.withLock {
-        val keys = sharedKeys(PampaLabels.SHARED_PERSONA) ?: return@withLock false
+        if (sharedKeys(PampaLabels.SHARED_PERSONA) == null) return@withLock false
         val token = syncToken() ?: return@withLock false
-        val remote = fetchRecord(COLLECTION_PERSONA, RECORD_PERSONA, token) ?: return@withLock false
-        if (remote.deleted || remote.field == null) return@withLock false
+        restorePersona(accountId, persona, token) == PersonaCopy.Restored
+    }
+
+    /**
+     * Come [pullPersona], ma per chi sta per creare una persona nuova: una copia che c'è e non si può aprire si dice
+     * ([PersonaCopy.Locked]), e un guasto è un'eccezione. «Non lo so» non deve mai sembrare «non c'è».
+     */
+    suspend fun findPersona(accountId: String, persona: PersonaStore): PersonaCopy = mutex.withLock {
+        restorePersona(accountId, persona, syncToken() ?: throw StoreAccountInput(R.string.hub_operation_failed))
+    }
+
+    private suspend fun restorePersona(accountId: String, persona: PersonaStore, token: String): PersonaCopy {
+        val remote = fetchRecord(COLLECTION_PERSONA, RECORD_PERSONA, token) ?: return PersonaCopy.None
+        if (remote.deleted || remote.field == null) return PersonaCopy.None
+        val keys = sharedKeys(PampaLabels.SHARED_PERSONA) ?: return PersonaCopy.Locked
         persona.importSealed(accountId, remote.field, remote.version) { epoch -> keys.keys[epoch] }
         writeVersion(COLLECTION_PERSONA, remote.version)
-        true
+        return PersonaCopy.Restored
     }
 
     /** Carica la copia cifrata della persona su `/v1/sync/persona`, gestendo un eventuale conflitto tramite merge. */

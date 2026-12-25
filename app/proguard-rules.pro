@@ -6,7 +6,7 @@
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
-# Manifest components (including both Store IPC providers and PampaFcmService) use AGP's generated rules.
+# Manifest components (including both Store IPC providers) use AGP's generated rules.
 # FluidTransferWorker is kept via WorkManager's consumer -keepnames rule for ListenableWorker subclasses.
 # CameraX and kotlinx.serialization ship consumer rules. ZXing and StoreBackupJob are called directly.
 # engine-account supplies the ServiceLoader rules and lets R8 shrink Bouncy Castle's lightweight API.

@@ -1,21 +1,31 @@
 package com.pampa.store.data
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.antigravity.fluidengine.account.AccountProtocol
+import dev.antigravity.fluidengine.account.host.AccountChangedBroadcaster
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-private val Context.storeDataStore by preferencesDataStore(name = "pampa_store")
+// Un file rovinato riparte da vuoto: altrimenti lo Store non si apre più e non risponde alle altre app.
+internal val Context.storeDataStore by preferencesDataStore(
+    name = "pampa_store",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /** Dati del download da riprendere se WorkManager riavvia il processo. */
 @Serializable
@@ -48,10 +58,36 @@ class StorePersistence(private val context: Context) {
         hapticsEnabled = values[Keys.hapticsEnabled] ?: true,
         glassPreference = values[Keys.glassPreference]?.takeIf(Float::isFinite),
         glassMotionLight = values[Keys.glassMotionLight] ?: false,
+        accountUnlocked = values[Keys.accountUnlocked] ?: false,
     )
 
-    suspend fun updatePreferences(transform: (StorePreferences) -> StorePreferences) {
+    /** L'interruttore dell'account com'era nell'ultimo indice letto, da chiunque: lo Store aperto o il controllo di fondo. Mai letto: chiuso. */
+    val accountOpen: Flow<Boolean> = context.storeDataStore.data.map { it[Keys.accountOpen] == true }.distinctUntilChanged()
+
+    /** Lo Store offre l'account? È anche la risposta alle altre app, che invitano a entrare solo se è vero. */
+    suspend fun accountOffered(): Boolean = offered(context.storeDataStore.data.first())
+
+    private fun offered(values: Preferences) = accountOffered(
+        open = values[Keys.accountOpen] == true,
+        unlocked = values[Keys.accountUnlocked] == true,
+    )
+
+    /**
+     * Le scritture che possono aprire o chiudere l'account. Se succede, le app già aperte lo sanno subito. L'avviso parte da qui e non
+     * dallo schermo, perché il catalogo lo legge anche il controllo di fondo, a Store chiuso.
+     */
+    private suspend fun editAccountSwitch(change: (MutablePreferences) -> Unit) {
+        var changed = false
         context.storeDataStore.edit { values ->
+            val before = offered(values)
+            change(values)
+            changed = offered(values) != before
+        }
+        if (changed) runCatching { AccountChangedBroadcaster(context).send(listOf(AccountProtocol.What.STATE)) }
+    }
+
+    suspend fun updatePreferences(transform: (StorePreferences) -> StorePreferences) {
+        editAccountSwitch { values ->
             val updated = transform(readPreferences(values))
             values[Keys.themeMode] = updated.themeMode
             values[Keys.accentSource] = updated.accentSource
@@ -66,6 +102,7 @@ class StorePersistence(private val context: Context) {
             val glass = updated.glassPreference?.takeIf(Float::isFinite)
             if (glass == null) values.remove(Keys.glassPreference) else values[Keys.glassPreference] = glass
             values[Keys.glassMotionLight] = updated.glassMotionLight
+            values[Keys.accountUnlocked] = updated.accountUnlocked
         }
     }
 
@@ -75,10 +112,11 @@ class StorePersistence(private val context: Context) {
         return runCatching { json.decodeFromString<CachedCatalog>(encoded).checkWatchPackages() }.getOrNull()
     }
 
-    suspend fun writeCachedCatalog(catalog: CachedCatalog) {
-        context.storeDataStore.edit { values ->
+    suspend fun writeCachedCatalog(catalog: CachedCatalog, accountOpen: Boolean) {
+        editAccountSwitch { values ->
             values[Keys.catalogJson] = json.encodeToString(catalog)
             values[Keys.catalogSavedAt] = catalog.savedAt
+            values[Keys.accountOpen] = accountOpen
         }
     }
 
@@ -141,6 +179,8 @@ class StorePersistence(private val context: Context) {
         val autoCheckStoreUpdates = booleanPreferencesKey("auto_check_store_updates")
         val pureBlack = booleanPreferencesKey("pure_black")
         val hapticsEnabled = booleanPreferencesKey("haptics_enabled")
+        val accountOpen = booleanPreferencesKey("account_open")
+        val accountUnlocked = booleanPreferencesKey("account_unlocked")
         val glassPreference = floatPreferencesKey("glass_preference")
         val glassMotionLight = booleanPreferencesKey("glass_motion_light")
         val catalogJson = stringPreferencesKey("catalog_json")

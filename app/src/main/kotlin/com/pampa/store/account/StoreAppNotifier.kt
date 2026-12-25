@@ -64,6 +64,8 @@ internal class StoreAppNotifier(
             reserveMode == ChatReserveMode.SILENT -> StoreNotifyChannels.CHAT_RESERVE_SILENT
             else -> StoreNotifyChannels.CHAT_RESERVE
         }
+        // Il processo può essere stato svegliato da questo avviso: nessuna schermata ha ancora aggiunto i canali.
+        runCatching { StoreNotifyChannels.offer(context, account = true) }
         val notify = runCatching { FluidNotify.get(context) }.getOrNull() ?: return
         runCatching {
             notify.post(

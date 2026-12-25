@@ -36,6 +36,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.pampa.store.R
 import com.pampa.store.StoreDestination
+import com.pampa.store.needsAccount
+import com.pampa.store.opensWatch
+import com.pampa.store.platform.StoreNotifyChannels
 import com.pampa.store.PampaStoreApplication
 import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
@@ -47,6 +50,7 @@ import com.pampa.store.account.StoreAccountState
 import dev.antigravity.fluidengine.account.host.HostSession
 import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.antigravity.fluidengine.security.FluidAppLockHost
+import dev.antigravity.fluidengine.security.FluidAppLockState
 import com.pampa.store.data.StoreEvent
 import com.pampa.store.data.StoreEventTone
 import com.pampa.store.data.StoreUiState
@@ -86,6 +90,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Download
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Home
 import dev.antigravity.fluidengine.ui.fluid.icons.Person
+import dev.antigravity.fluidengine.ui.fluid.icons.Settings
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidChromeController
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidFloatingTabBarScrollConnection
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
@@ -122,7 +127,11 @@ internal object Routes {
     const val Transfers = "transfers"
     const val Notifications = "notifications"
     const val NotificationHealth = "notifications/health"
+    /** Quello che stava in fondo alla scheda Account: scaricamenti e avvisi, e le impostazioni dello Store. */
+    const val StoreDownloads = "store/downloads"
+    const val StoreSettings = "store/settings"
     const val AccountSignIn = "account/signin"
+    const val AccountRegister = "account/register"
     const val AccountGoogle = "account/google"
     const val AccountProfile = "account/profile"
     const val AccountSecurity = "account/security"
@@ -136,6 +145,7 @@ internal object Routes {
     const val AccountApps = "account/apps"
     const val AccountRecoveryCode = "account/recovery"
     const val AccountQrTransfer = "account/transfer"
+    const val AccountLost = "account/lost"
     /** Fase 4 · «Persone e rubrica», aggiunta rapida F7, il dettaglio di un contatto e «Chat e permessi». */
     const val AccountPeople = "account/people"
     const val AccountPeopleAdd = "account/people.add"
@@ -143,9 +153,9 @@ internal object Routes {
     const val AccountPersonDetail = "account/people/person/{code}"
 
     val accountPages = listOf(
-        AccountSignIn, AccountGoogle, AccountProfile, AccountSecurity, AccountMethods, AccountDevices,
+        AccountSignIn, AccountRegister, AccountGoogle, AccountProfile, AccountSecurity, AccountMethods, AccountDevices,
         AccountPlaces, AccountPlaceAccess, AccountAppearance, AccountBackup, AccountActivity, AccountApps,
-        AccountRecoveryCode, AccountQrTransfer, AccountPeople, AccountPeopleAdd, AccountChat,
+        AccountRecoveryCode, AccountQrTransfer, AccountLost, AccountPeople, AccountPeopleAdd, AccountChat,
     )
     fun detail(appId: String) = "detail/${Uri.encode(appId)}"
     fun personDetail(code: String) = "account/people/person/${Uri.encode(code)}"
@@ -162,13 +172,15 @@ internal fun storeTabItems(pendingUpdates: Int): List<FluidTabItem> {
     val home = stringResource(R.string.tab_home)
     val catalog = stringResource(R.string.tab_catalog)
     val updates = stringResource(R.string.tab_updates)
-    val account = stringResource(R.string.tab_account)
+    // Senza account da offrire, la scheda è solo il posto delle impostazioni.
+    val offered = LocalAccountOffered.current
+    val account = stringResource(if (offered) R.string.tab_account else R.string.tab_settings)
     val badgeDescription = if (pendingUpdates > 0) {
         pluralStringResource(R.plurals.badge_updates_ready, pendingUpdates, pendingUpdates)
     } else {
         null
     }
-    return remember(home, catalog, updates, account, pendingUpdates, badgeDescription) {
+    return remember(home, catalog, updates, account, offered, pendingUpdates, badgeDescription) {
         listOf(
             FluidTabItem(Routes.Home, home, FluidIcons.Home, filledIcon = FluidIcons.Filled.Home),
             FluidTabItem(Routes.Catalog, catalog, FluidIcons.Apps, filledIcon = FluidIcons.Filled.Apps),
@@ -183,7 +195,8 @@ internal fun storeTabItems(pendingUpdates: Int): List<FluidTabItem> {
                 },
                 filledIcon = FluidIcons.Filled.Download,
             ),
-            FluidTabItem(Routes.Account, account, FluidIcons.Person, filledIcon = FluidIcons.Filled.Person),
+            if (offered) FluidTabItem(Routes.Account, account, FluidIcons.Person, filledIcon = FluidIcons.Filled.Person)
+            else FluidTabItem(Routes.Account, account, FluidIcons.Settings, filledIcon = FluidIcons.Filled.Settings),
         )
     }
 }
@@ -258,6 +271,12 @@ internal fun PampaStoreApp(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val session = accountHost?.session?.state?.collectAsStateWithLifecycle()?.value ?: HostSession.SignedOut
     val accountState = accountHost?.controller?.state?.collectAsStateWithLifecycle()?.value ?: StoreAccountState()
+    val signedIn = session is HostSession.SignedIn
+    val accountOffered = state.accountOffered || signedIn
+    // Chi ha già l'account lo usa anche se per tutti è chiuso, e lo ritrova anche dopo essere uscito.
+    LaunchedEffect(signedIn, state.preferences.accountUnlocked) {
+        if (signedIn && !state.preferences.accountUnlocked) viewModel.unlockAccount()
+    }
     val content: @Composable () -> Unit = {
         val transferItems by viewModel.transfers.items.collectAsStateWithLifecycle()
         val context = LocalContext.current
@@ -272,14 +291,33 @@ internal fun PampaStoreApp(
                     val openTransfers: () -> Unit = { navController.push(Routes.Transfers) }
                     val openAccount: () -> Unit = { navController.selectTab(Routes.Account) }
 
+                    LaunchedEffect(accountOffered, state.watchReady) {
+                        StoreNotifyChannels.offer(context, account = accountOffered, watch = state.watchReady)
+                    }
+
                     LaunchedEffect(pendingRoute, accountHost) {
                         val target = pendingRoute ?: return@LaunchedEffect
                         if ((target is StoreDestination.AccountSection || target is StoreDestination.PeopleContact) && accountHost == null) {
                             return@LaunchedEffect
                         }
+                        // Le pagine nascono con la prima misura: chi arriva prima di loro le aspetta.
+                        navController.currentBackStackEntryFlow.first()
+                        if (target.needsAccount && accountHost?.signedIn() == null) {
+                            // La copia salvata può essere di prima dell'apertura: il no si dice solo dopo aver chiesto alla rete.
+                            navController.selectTab(Routes.Account)
+                            if (!viewModel.settled { it.accountOffered }) {
+                                // Dura pochi secondi: con lo Store bloccato dal codice passerebbe senza che nessuno lo veda.
+                                appLock?.state?.first { it == FluidAppLockState.Unlocked }
+                                viewModel.announceAccountClosed()
+                                onRouteConsumed()
+                                return@LaunchedEffect
+                            }
+                        }
+                        // Senza uno Store per orologio nel catalogo quelle pagine non hanno niente da portargli.
+                        val watch = target.opensWatch && viewModel.settled { it.watchReady }
                         when (target) {
-                            StoreDestination.WatchSetup -> navController.push(Routes.WatchSetup)
-                            is StoreDestination.UnknownWatch -> navController.push(Routes.watch("unknown"))
+                            StoreDestination.WatchSetup -> if (watch) navController.push(Routes.WatchSetup)
+                            is StoreDestination.UnknownWatch -> if (watch) navController.push(Routes.watch("unknown"))
                             is StoreDestination.Tab -> navController.selectTab(target.route)
                             is StoreDestination.AccountSection -> {
                                 navController.selectTab(Routes.Account)
@@ -295,7 +333,7 @@ internal fun PampaStoreApp(
                                 }
                             }
                             is StoreDestination.App -> {
-                                if (target.watchPackageName != null) {
+                                if (watch) {
                                     navController.push(viewModel.uiState.watchRoute(target))
                                 } else {
                                     val appId = viewModel.uiState.awaitCatalogAppId(target.packageName)
@@ -384,56 +422,74 @@ internal fun PampaStoreApp(
                             }
                             composable(Routes.Account) {
                                 TabPage(shell) {
+                                    accountHost?.let { ObserveDeletionDeadline(it, accountState) }
                                     AccountScreen(
                                         state = state,
-                                        onRefresh = viewModel::refreshCatalog,
-                                        onAppearanceChange = { next ->
-                                            viewModel.updatePreferences { it.withEngineSettings(next) }
+                                        onRefresh = {
+                                            viewModel.refreshCatalog()
+                                            accountHost?.controller?.reload()
                                         },
-                                        onGlassPreferenceChange = viewModel::setGlassPreference,
-                                        onGlassMotionLightChange = viewModel::setGlassMotionLight,
+                                        open = navController::push,
+                                        account = session.asAccountState(accountState),
+                                        hub = accountState,
+                                        overview = rememberAccountOverview(accountHost, signedIn),
+                                        people = rememberPeopleSummary(accountHost, signedIn),
+                                        ready = accountHost != null,
+                                    )
+                                }
+                            }
+                            composable(Routes.StoreDownloads) {
+                                PushedPage(shell) {
+                                    StoreDownloadsPage(
+                                        state, back = { navController.popBackStack() }, open = navController::push,
+                                        onOpenNotificationSettings = viewModel::openNotificationSettings,
+                                    )
+                                }
+                            }
+                            composable(Routes.StoreSettings) {
+                                PushedPage(shell) {
+                                    StoreSettingsPage(
+                                        state, back = { navController.popBackStack() }, open = navController::push,
                                         onDefaultChannel = viewModel::setDefaultChannel,
                                         onStoreChannel = viewModel::setStoreUpdateChannel,
                                         onAutoCheck = viewModel::setAutoCheckStoreUpdates,
                                         onCheckStoreUpdate = viewModel::checkStoreUpdateNow,
                                         onInstallStoreUpdate = viewModel::installStoreUpdate,
                                         onOpenInstallSettings = viewModel::openInstallSettings,
-                                        onOpenNotificationSettings = viewModel::openNotificationSettings,
-                                        onOpenTransfers = openTransfers,
-                                        onOpenNotificationCenter = { navController.push(Routes.Notifications) },
-                                        onWatchSetup = { navController.push(Routes.WatchSetup) },
-                                        onOpenNotificationHealth = { navController.push(Routes.NotificationHealth) },
-                                        account = session.asAccountState(accountState),
-                                        people = rememberPeopleSummary(accountHost, session is HostSession.SignedIn),
-                                        accountMessage = when {
-                                            accountState.tampered -> stringResource(R.string.hub_custody_tampered)
-                                            accountState.needsDoor -> stringResource(R.string.hub_custody_behind)
-                                            accountHost != null && session == HostSession.SignedOut && accountState.hasRemoteExit ->
-                                                stringResource(R.string.hub_remote_exit)
-                                            else -> null
-                                        },
-                                        onOpenAccountPage = if (accountHost == null) null else navController::push,
+                                        onUnlockAccount = viewModel::unlockAccount,
                                     )
                                 }
                             }
-                            if (accountHost != null) for (accountRoute in Routes.accountPages) {
+                            // Le pagine ci sono sempre, anche mentre il portachiavi dell'account si prepara: se comparissero dopo, Android
+                            // non potrebbe rimettere quella aperta quando fa ripartire lo Store, e chi è altrove tornerebbe a Home.
+                            for (accountRoute in Routes.accountPages) {
                                 composable(accountRoute) {
                                     PushedPage(shell) {
-                                        AccountHubPage(
-                                            accountRoute, accountHost, state, viewModel, appLock,
-                                            open = navController::push,
-                                            back = { navController.popBackStack() },
-                                        )
+                                        when {
+                                            accountHost != null -> AccountHubPage(
+                                                accountRoute, accountHost, state, viewModel, appLock,
+                                                open = navController::push,
+                                                back = { navController.popBackStack() },
+                                            )
+                                            // L'aspetto intanto funziona da solo, senza sincronizzare.
+                                            accountRoute == Routes.AccountAppearance -> AppearancePage(
+                                                state, back = { navController.popBackStack() }, message = null, onRefresh = null,
+                                                onAppearanceChange = { next -> viewModel.updatePreferences { it.withEngineSettings(next) } },
+                                                onGlassPreferenceChange = viewModel::setGlassPreference,
+                                                onGlassMotionLightChange = viewModel::setGlassMotionLight,
+                                            )
+                                            else -> AccountPreparingPage { navController.popBackStack() }
+                                        }
                                     }
                                 }
                             }
-                            if (accountHost != null) composable(
+                            composable(
                                 route = Routes.AccountPersonDetail,
                                 arguments = listOf(navArgument("code") { type = NavType.StringType }),
                             ) { entry ->
                                 val code = entry.arguments?.getString("code").orEmpty()
                                 PushedPage(shell) {
-                                    AccountHubPage(
+                                    if (accountHost == null) AccountPreparingPage { navController.popBackStack() } else AccountHubPage(
                                         Routes.AccountPersonDetail, accountHost, state, viewModel, appLock,
                                         open = navController::push,
                                         back = { navController.popBackStack() },
@@ -450,8 +506,8 @@ internal fun PampaStoreApp(
                                 val appId = entry.arguments?.getString("appId").orEmpty()
                                 PushedPage(shell) {
                                     val detail = state.apps.firstOrNull { it.entry.id == appId }
-                                    val versions by produceState<Map<Channel, String>>(emptyMap(), detail?.entry) {
-                                        value = detail?.let { detailWatchVersions(context.applicationContext, it.entry) }.orEmpty()
+                                    val versions by produceState<Map<Channel, String>>(emptyMap(), detail?.entry, state.watchReady) {
+                                        value = detail?.takeIf { state.watchReady }?.let { detailWatchVersions(context.applicationContext, it.entry) }.orEmpty()
                                     }
                                     DetailScreen(
                                         app = detail,
@@ -546,8 +602,10 @@ internal fun PampaStoreApp(
             }
         }
     }
-    PampaTheme(preferences = state.preferences) {
-        if (appLock == null) content() else FluidAppLockHost(lock = appLock, content = content)
+    CompositionLocalProvider(LocalAccountOffered provides accountOffered) {
+        PampaTheme(preferences = state.preferences) {
+            if (appLock == null) content() else FluidAppLockHost(lock = appLock, content = content)
+        }
     }
 }
 
@@ -623,7 +681,6 @@ internal fun PampaNavigationSuite(
     val activities = rememberFluidActivityHostState()
     val sweep = rememberFluidSweepController()
     val tabBarScroll = rememberFluidFloatingTabBarScrollConnection()
-    val tabItems = storeTabItems(pendingUpdates)
 
     // Prima che navigation abbia una rotta si è su Home; una pagina spinta non ha una scheda.
     val tabRoute = if (currentRoute == null) Routes.Home else topLevelRouteFor(currentRoute)
@@ -633,6 +690,10 @@ internal fun PampaNavigationSuite(
     // com'era invece di saltare su una scheda che non c'è.
     val lastTab = remember { LastTab() }
     if (tabRoute != null) lastTab.route = tabRoute
+
+    // E-259: sulla scheda scelta l'engine tinge la cifra del colore del suo fondo, e non si legge. Lì la pagina il numero lo dice già.
+    // Quando l'engine lo corregge basta passare `pendingUpdates`.
+    val tabItems = storeTabItems(if (lastTab.route == Routes.Updates) 0 else pendingUpdates)
 
     // Gli avvisi del ViewModel diventano banner in vetro in cima. La coda del banner e' dell'engine
     // (deduplica per id e li presenta uno alla volta), quindi qui basta consegnare.

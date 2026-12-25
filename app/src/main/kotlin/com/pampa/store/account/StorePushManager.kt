@@ -5,7 +5,6 @@ import com.pampa.store.BuildConfig
 import dev.antigravity.fluidengine.account.chat.ChatPushState
 import dev.antigravity.fluidengine.account.host.HostSession
 import dev.antigravity.fluidengine.people.chat.ChatPush
-import dev.antigravity.fluidengine.push.PampaPush
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,17 +43,6 @@ internal interface StorePushBackend {
     fun enable(config: StoreFcmConfig)
     suspend fun token(): String?
     suspend fun disable()
-}
-
-/** Il campanello vero: `engine-push-fcm`. Firebase nasce solo qui, dopo l'accesso (R9). */
-internal class FirebasePushBackend(private val context: Context) : StorePushBackend {
-    override fun enable(config: StoreFcmConfig) {
-        PampaPush.enable(context, PampaPush.options(config.appId, config.apiKey, config.projectId, config.senderId))
-    }
-
-    override suspend fun token(): String? = PampaPush.token(context)
-
-    override suspend fun disable() = PampaPush.disable(context)
 }
 
 /** Il controllo di ripiego ogni 15 minuti ([PeoplePollWorker]). */

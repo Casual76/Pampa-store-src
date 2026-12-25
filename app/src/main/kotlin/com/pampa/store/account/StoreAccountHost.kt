@@ -31,6 +31,7 @@ import dev.antigravity.fluidengine.account.host.server.AccountHttp
 import dev.antigravity.fluidengine.account.host.server.AccountServerClient
 import dev.antigravity.fluidengine.account.host.server.AndroidKeystoreDeviceKey
 import dev.antigravity.fluidengine.account.host.server.DeviceKey
+import dev.antigravity.fluidengine.account.host.server.DeviceProof
 import dev.antigravity.fluidengine.account.host.server.SessionStore
 import dev.antigravity.fluidengine.account.host.server.TokenCache
 import dev.antigravity.fluidengine.account.host.server.UrlConnectionHttp
@@ -50,8 +51,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -74,7 +77,7 @@ internal class StoreAccountHost private constructor(
     custodyVault: CustodyVault,
     placesVault: CustodyVault,
     chatGrantsVault: CustodyVault,
-    deviceKey: DeviceKey,
+    private val deviceKey: DeviceKey,
     val policy: AppPolicy,
     private val notify: (List<String>) -> Unit,
     private val notifySyncData: (String) -> Boolean,
@@ -98,6 +101,18 @@ internal class StoreAccountHost private constructor(
     private val forgottenDoorsFile = File(root, "forgotten-doors.json")
     private val pendingWorkKeysFile = File(root, "pending-work-keys")
     private val workKeysStampFile = File(root, "work-keys-stamp")
+    /** La data in cui il server cancella l'account: la dice solo quando si conferma, quindi la si tiene. */
+    val deletionMark = AccountMark(File(root, "delete-after")) { signedIn()?.accountId }
+    /** Dei dispositivi usciranno più tardi: quando, e il numero della richiesta. */
+    val leaveMark = AccountMark(File(root, "devices-leaving")) { signedIn()?.accountId }
+    /** Dei dispositivi sono usciti: il numero della chiave che avevano. Se è ancora quella, è da cambiare. */
+    val keyMark = AccountMark(File(root, "key-change")) { signedIn()?.accountId }
+    /** L'ultima conferma con la passkey: `dispositivo|momento`, sull'orologio che riparte all'accensione. */
+    val proofMark = AccountMark(File(root, "last-proof")) { signedIn()?.accountId }
+    val usedCode = UsedRecoveryCode(File(root, "recovery-used"), custodyVault, { signedIn()?.accountId }, { signedIn()?.deviceId })
+    val redeemMark = RedeemAttemptMark(File(root, "redeem-attempt"), custodyVault)
+    val ageGate = AgeGate(File(root, "age-gate"))
+    val deviceName = DeviceName(File(root, "device-name"), proposedDeviceName(context))
     @Volatile private var cachedHasRecovery = false
 
     val keyring = CustodyKeyring(custodyVault, File(root, "custody"))
@@ -142,6 +157,7 @@ internal class StoreAccountHost private constructor(
         currentRootEpoch = { runCatching { keyring.loadCustody()?.rootOfChain() ?: 0 }.getOrDefault(0) },
         onRevoked = { reason -> session.onRevoked(reason) },
         verifySession = { controller.checkRevocationOrRefresh() },
+        deviceName = { deviceName.current.value },
     )
 
     // Il pacchetto Android della build identifica il dispositivo. Le chiavi, l'AAD e il token
@@ -159,11 +175,14 @@ internal class StoreAccountHost private constructor(
         stateDir = File(root, "backup"),
         storePackage = AppPolicy.STORE,
     )
-    val api = StoreAccountApi(client, session)
+    val api = StoreAccountApi(client, session, tokens::clear, apart = AccountServerClient(baseUrl, BuildConfig.VERSION_NAME, http))
     val controller = StoreAccountController(this, BuildConfig.GOOGLE_WEB_CLIENT_ID)
     val protocol = AccountProtocolHandler(
         session, custody, policy, placesStore, appearanceStore, backupDirectory, BuildConfig.VERSION_NAME,
         hasRecovery = { cachedHasRecovery }, people = people.providerMethods, chat = people.protocolChatMethods,
+        // Mai `null`: per le altre app un campo che manca vuol dire aperto. Un disco che non risponde fa fallire la domanda, e
+        // l'app resta a quello che sapeva; un «chiuso» le toglierebbe l'invito, e nessun avviso glielo ridarebbe.
+        accountOpen = { runBlocking { withTimeoutOrNull(5_000) { persistence.accountOffered() } } ?: throw IOException("preferenze lente") },
     )
 
     private val migration = Mutex()
@@ -180,6 +199,8 @@ internal class StoreAccountHost private constructor(
             hasRemoteExit = session.lastRemoteExit != 0L,
             hasRecovery = cachedHasRecovery,
             hasPendingCode = runCatching { custody.pendingRecoveryCode() != null }.getOrDefault(false),
+            dataWaiting = usedCode.waitingFor(signedIn()?.accountId) && !keyring.hasCustody,
+            persistedLeavingAt = persistedLeavingAt(),
         )
         if (signedIn() != null) {
             scheduleBackup(true)
@@ -210,6 +231,16 @@ internal class StoreAccountHost private constructor(
         }
         response
     }
+
+    /** Identificatore stabile della chiave pubblica del dispositivo corrente (mai la privata). */
+    fun deviceKeyId(): String = deviceKey.publicJwk.toString()
+
+    /** Istante della disconnessione degli altri dispositivi salvato sul disco prima del profilo. */
+    fun persistedLeavingAt(): Long? = leaveMark.read()?.substringBefore('|')?.toLongOrNull()
+
+    /** Dice al server che la richiesta parte da questo dispositivo. Vale cinque minuti, per un indirizzo solo e con l'ora del server. */
+    fun deviceProof(path: String, bound: String): String =
+        DeviceProof.create(deviceKey, "POST", baseUrl.trimEnd('/') + path, bound, client.serverNow())
 
     fun signedIn(): HostSession.SignedIn? = session.state.value as? HostSession.SignedIn
 
@@ -556,6 +587,8 @@ internal class StoreAccountHost private constructor(
                 hasCustody = keyring.hasCustody,
                 hasRemoteExit = session.lastRemoteExit != 0L,
                 hasRecovery = persisted,
+                dataWaiting = usedCode.waitingFor(current.accountId) && !keyring.hasCustody,
+                persistedLeavingAt = persistedLeavingAt(),
             )
             scheduleBackup(true)
         }

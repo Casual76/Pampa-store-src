@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import com.pampa.store.BuildConfig
 import com.pampa.store.R
 import com.pampa.store.StoreEngineFixture
 import com.pampa.store.data.Channel
@@ -223,8 +224,7 @@ class StoreF109SyncAndKeysTest {
             // Madre chiusa: refreshWorkKeys() risponde false e salva il flag di attesa su disco.
             phone.custody.locked = true
             app.sendBroadcast(Intent(Intent.ACTION_PACKAGE_ADDED, Uri.parse("package:${AppPolicy.ARCHIVE}")))
-            delay(150)
-            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("Il flag di attesa va su disco", awaitUntil { java.io.File(phone.root, "pending-work-keys").exists() })
             assertFalse("A telefono bloccato non deve partire What.KEYS", phone.notifications.flatten().contains(AccountProtocol.What.KEYS))
 
             // Riavvio del processo con la madre ancora chiusa: il flag deve sopravvivere su disco.
@@ -302,7 +302,7 @@ class StoreF109SyncAndKeysTest {
             notifications.any { AccountProtocol.What.KEYS in it },
         )
 
-        // Riavvio con la STESSA tabella AppPolicy ma versionCode dello Store incrementato (35 -> 36).
+        // Riavvio con la STESSA tabella AppPolicy ma versionCode dello Store incrementato.
         notifications.clear()
         val sealsBeforeBump = custody.sealedCount[KeyClass.DELIVERY] ?: 0
         StoreAccountHost.forTesting(
@@ -316,12 +316,12 @@ class StoreF109SyncAndKeysTest {
             notify = { notifications += it },
             scope = this,
             chatGrantsVault = chatGrants,
-            storeVersionCode = 36,
+            storeVersionCode = BuildConfig.VERSION_CODE + 1,
         )
         assertTrue("Il cambio di versionCode deve richiamare refreshWorkKeys()", (custody.sealedCount[KeyClass.DELIVERY] ?: 0) > sealsBeforeBump)
         assertTrue("Il cambio di versionCode deve inviare What.KEYS", notifications.any { AccountProtocol.What.KEYS in it })
 
-        // Riavvio identico (stessa policy e stesso versionCode 36): nessun refresh o broadcast superfluo.
+        // Riavvio identico (stessa policy e stesso versionCode): nessun refresh o broadcast superfluo.
         notifications.clear()
         val sealsSameVersion = custody.sealedCount[KeyClass.DELIVERY] ?: 0
         StoreAccountHost.forTesting(
@@ -335,7 +335,7 @@ class StoreF109SyncAndKeysTest {
             notify = { notifications += it },
             scope = this,
             chatGrantsVault = chatGrants,
-            storeVersionCode = 36,
+            storeVersionCode = BuildConfig.VERSION_CODE + 1,
         )
         assertEquals(sealsSameVersion, custody.sealedCount[KeyClass.DELIVERY] ?: 0)
         assertFalse(notifications.flatten().contains(AccountProtocol.What.KEYS))
@@ -430,7 +430,7 @@ class StoreF109SyncAndKeysTest {
             val server = HubTestServer()
             val phone = phone(server)
             val creds = TestCredentials(prf = false)
-            phone.host.controller.register("Alice", true, creds)
+            phone.host.controller.register("Alice", 2000, creds)
             assertTrue("register senza PRF deve avviare subito la cifratura", phone.host.keyring.hasCustody)
             val pending = checkNotNull(phone.host.custody.pendingRecoveryCode())
             assertEquals(pending, phone.host.controller.state.value.activeRecoveryCode)
@@ -505,7 +505,7 @@ class StoreF109SyncAndKeysTest {
         val server = HubTestServer()
         val old = phone(server)
         val creds = TestCredentials(prf = true)
-        old.host.controller.register("Alice", true, creds)
+        old.host.controller.register("Alice", 2000, creds)
         assertTrue(old.notifications.any { AccountProtocol.What.KEYS in it })
 
         // Secondo dispositivo entra col QR (nuova custodia locale + porta dispositivo) -> What.KEYS.
@@ -714,7 +714,7 @@ class StoreF109SyncAndKeysTest {
             val server = HubTestServer().apply { dropAfter = "POST /v1/recovery" }
             val phone = phone(server)
             val outcome = phone.host.controller.perform {
-                phone.host.controller.register("Alice", true, TestCredentials(prf = false))
+                phone.host.controller.register("Alice", 2000, TestCredentials(prf = false))
             }
             assertNotNull("register non deve fallire in perform() se cade l'avvio automatico E2E", outcome)
             assertNotNull(phone.host.signedIn())
@@ -842,7 +842,7 @@ class StoreF109SyncAndKeysTest {
         // Madre bloccata mentre DELIVERY è aperta: adopt() riesce, auto-E2E prende CustodyLockedException.
         phone.custody.locked = true
         val outcome = phone.host.controller.perform {
-            phone.host.controller.register("Alice", true, TestCredentials(prf = false))
+            phone.host.controller.register("Alice", 2000, TestCredentials(prf = false))
         }
         assertNotNull("register senza PRF con MOTHER bloccata non deve fallire in perform()", outcome)
         assertNotNull(phone.host.signedIn())
@@ -939,7 +939,7 @@ class StoreF109SyncAndKeysTest {
         assertEquals("N4: una custodia già aggiornata deve restituire UpToDate", WorkKeysRefreshOutcome.UpToDate, repeatedOutcome)
     }
 
-    private companion object {
+    internal companion object {
         const val ARCHIVE_UID = 29_101
         const val KEYBOARD_UID = 29_102
     }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Si unisce a quello di `main` solo con `-Ppampa.googleLibraries=true`. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <service
+            android:name=".watch.PhoneWatchListener"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/pampa-store/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CAPABILITY_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:path="/pampa_store_wear" />
+            </intent-filter>
+        </service>
+
+        <!--
+            FirebaseInitProvider, firebase_messaging_auto_init_enabled, analytics e notification delegation
+            sono disattivati nel manifest di engine-push-fcm (verificati da StoreSecurityHardeningTest).
+        -->
+    </application>
+</manifest>

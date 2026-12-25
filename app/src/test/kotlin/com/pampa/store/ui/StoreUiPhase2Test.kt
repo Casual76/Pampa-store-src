@@ -1,5 +1,7 @@
 package com.pampa.store.ui
 
+import androidx.test.core.app.ApplicationProvider
+import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
@@ -17,6 +19,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsOff
@@ -35,7 +38,9 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.pampa.store.BuildConfig
 import com.pampa.store.ComposeHostRule
+import com.pampa.store.R
 import com.pampa.store.StoreDeepLinks
 import com.pampa.store.StoreDestination
 import com.pampa.store.data.AppEntry
@@ -49,11 +54,17 @@ import com.pampa.store.data.QueueEntry
 import com.pampa.store.data.STORE_APP_ID
 import com.pampa.store.data.StoreApp
 import com.pampa.store.data.StorePreferences
+import com.pampa.store.data.StoreReleaseChannels
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.VersionInfo
+import com.pampa.store.data.accountOpen
+import com.pampa.store.data.resolveStoreApps
 import com.pampa.store.data.sortedFor
 import com.pampa.store.data.watchFixture
+import com.pampa.store.needsAccount
 import com.pampa.store.watch.watchVersions
+import com.pampa.store.wear.protocol.WearInfo
+import com.pampa.store.wear.protocol.WearRelease
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferControls
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferOverview
@@ -149,6 +160,19 @@ class StoreUiPhase2Test {
         compose.setContent { Harness(wide = true) { Suite(pendingUpdates = 0) } }
         advance(600)
         assertTabsAreABottomPill()
+    }
+
+    /** E-259: finché l'engine tinge la cifra come il suo fondo, sulla scheda aperta il numero non c'è. */
+    @Test
+    fun theUpdatesTabShowsItsNumberOnlyFromTheOthers() {
+        var route by mutableStateOf(Routes.Home)
+        compose.setContent { Harness { Suite(pendingUpdates = 3, route = route) } }
+        val number = hasStateDescription("3 aggiornamenti pronti")
+        for ((next, shown) in listOf(Routes.Home to true, Routes.Updates to false, Routes.Catalog to true)) {
+            compose.runOnIdle { route = next }
+            advance(600)
+            assertEquals(next, shown, compose.onAllNodes(number, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        }
     }
 
     @Test
@@ -577,7 +601,7 @@ class StoreUiPhase2Test {
     }
 
     @Test
-    fun updatesHeroAndCapsuleRespectCheckboxSelection() {
+    fun updatesHeroRespectsCheckboxSelection() {
         val calls = mutableListOf<String>()
         compose.setContent {
             Harness {
@@ -608,11 +632,11 @@ class StoreUiPhase2Test {
         tap(heroCta)
         assertEquals(listOf("selected:galleria"), calls)
 
-        // Deseleziona tutto: la capsula passa a «Opzioni coda» invece di restare un tasto muto.
+        // Deseleziona tutto: nessun tasto resta lì a non fare niente. La capsula, in mezzo alla lista, ha la sua prova in NarrowPhoneTest.
         scrollIntoView(hasTestTag("update-check-galleria"))
         tap(hasTestTag("update-check-galleria"))
         advance(300)
-        assertTrue(count(hasText("Opzioni coda")) > 0)
+        assertEquals(0, count(heroCta))
     }
 
     @Test
@@ -634,43 +658,176 @@ class StoreUiPhase2Test {
     // ---------------------------------------------------------------------------------------------
 
     @Test
-    fun accountHasTheHubSectionsAppearanceWithGlassAndTheLicences() {
-        val motionLight = mutableListOf<Boolean>()
-        compose.setContent {
-            Harness {
-                AccountScreen(
-                    state = fixtureState(),
-                    onRefresh = {},
-                    onAppearanceChange = {},
-                    onGlassPreferenceChange = {},
-                    onGlassMotionLightChange = { motionLight += it },
-                    onDefaultChannel = {},
-                    onStoreChannel = {},
-                    onAutoCheck = {},
-                    onCheckStoreUpdate = {},
-                    onInstallStoreUpdate = {},
-                    onOpenInstallSettings = {},
-                    onOpenNotificationSettings = {},
-                )
-            }
-        }
+    fun theAccountTabInvitesOnceAndLeadsToTheStoreSettings() {
+        val opened = mutableListOf<String>()
+        compose.setContent { Harness { AccountScreen(fixtureState(), onRefresh = {}, open = { opened += it }) } }
         advance(600)
-        assertTrue(count(hasTestTag("account-hero")) > 0)
-        assertTrue(count(hasText("Non connesso")) > 0)
+        assertTrue(count(hasTestTag("account-entry")) > 0)
+        tap(hasClickAction() and hasAnyDescendant(hasText("Crea il tuo account")))
+        scrollIntoView(hasText("I tuoi luoghi"))
+        scrollIntoView(hasText("Aspetto"))
+        tap(hasClickAction() and hasAnyDescendant(hasText("Aspetto")))
+        scrollIntoView(hasText("Impostazioni dello Store"))
+        tap(hasClickAction() and hasAnyDescendant(hasText("Impostazioni dello Store")))
+        assertEquals(listOf(Routes.AccountRegister, Routes.AccountAppearance, Routes.StoreSettings), opened)
+    }
 
-        scrollIntoView(hasText("Persone e rubrica"))
+    @Test
+    fun theAccountTabWaitsForTheKeyringInsteadOfSayingSignedOut() {
+        compose.setContent { Harness { AccountScreen(fixtureState(), onRefresh = {}, open = {}, ready = false) } }
+        advance(600)
+        assertEquals(0, count(hasTestTag("account-entry")))
+        scrollIntoView(hasText("Impostazioni dello Store"))
+    }
+
+    @Test
+    fun theAppearancePageHasTheGlassAndTheMovingLight() {
+        val motionLight = mutableListOf<Boolean>()
+        compose.setContent { Harness { AppearancePage(fixtureState(), {}, null, null, {}, {}, { motionLight += it }) } }
+        advance(600)
         scrollIntoView(hasText("Aspetto del vetro"))
         scrollIntoView(hasText("Luce in movimento"))
         tap(isToggle and hasAnyDescendant(hasText("Luce in movimento")))
         assertEquals(listOf(true), motionLight)
+    }
 
+    @Test
+    fun theStoreSettingsHaveTheChannelsAndTheLicences() {
+        compose.setContent { Harness { StoreSettingsPage(fixtureState(), {}, {}, {}, {}, {}, {}, {}, {}) } }
+        advance(600)
         scrollIntoView(hasTestTag("account-store-channel"))
+        scrollIntoView(hasTestTag("account-default-channel"))
         scrollIntoView(hasText("Fluid Engine"))
         scrollIntoView(hasText("ZXing"))
         scrollIntoView(hasText("Bouncy Castle"))
-        scrollIntoView(hasTestTag("account-gpl-section7"))
-        assertTrue(count(hasText("§ 7", substring = true)) > 0)
-        assertTrue(count(hasText("engine-push-fcm", substring = true)) > 0)
+        scrollIntoView(hasTestTag("account-gpl"))
+        assertTrue(count(hasText("GPL-3.0", substring = true)) > 0)
+        assertEquals(BuildConfig.GOOGLE_LIBRARIES, count(hasText("engine-push-fcm", substring = true)) > 0)
+    }
+
+    /** Un interruttore solo, nell'indice del catalogo: chiuso se non c'è, se è illeggibile e se vale per un'altra app. */
+    @Test
+    fun theAccountOpensOnlyWhenTheCatalogueSaysSo() {
+        assertFalse(accountOpen("""{"apps":[],"storeReleases":{}}"""))
+        assertFalse(accountOpen("non è un indice"))
+        assertFalse(accountOpen("""{"apps":[],"engine":{"flags":{"accountOpen":false}}}"""))
+        assertFalse(accountOpen("""{"apps":[],"engine":{"overrides":{"dev.pampa.pampai":{"flags":{"accountOpen":true}}}}}"""))
+        assertTrue(accountOpen("""{"apps":[],"engine":{"flags":{"accountOpen":true}}}"""))
+        assertTrue(accountOpen("""{"apps":[],"engine":{"overrides":{"com.pampa.store":{"flags":{"accountOpen":true}}}}}"""))
+        assertEquals(BuildConfig.DEBUG, StoreUiState(accountOpen = false).accountOffered)
+        assertTrue(StoreUiState(accountOpen = false, preferences = StorePreferences(accountUnlocked = true)).accountOffered)
+    }
+
+    /** Prima di Android 14 una passkey si crea solo con le librerie di Google: senza, l'account non si offre nemmeno se è aperto. */
+    @Test
+    @Config(sdk = [33])
+    fun theAccountIsNotOfferedWhereAPasskeyCannotBeMade() {
+        val works = BuildConfig.DEBUG || BuildConfig.GOOGLE_LIBRARIES
+        assertEquals(works, StoreUiState(accountOpen = true, preferences = StorePreferences(accountUnlocked = true)).accountOffered)
+    }
+
+    @Test
+    fun withTheAccountClosedTheStoreIsJustAStore() {
+        var offered by mutableStateOf(false)
+        var items: List<FluidTabItem> = emptyList()
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            Harness {
+                CompositionLocalProvider(LocalAccountOffered provides offered) {
+                    items = storeTabItems(pendingUpdates = 0)
+                    AccountScreen(fixtureState(), {}, { opened += it })
+                }
+            }
+        }
+        advance(600)
+        assertEquals("Impostazioni", items.last().label)
+        assertEquals(0, count(hasTestTag("account-entry")))
+        scrollIntoView(hasTestTag("account-local"))
+        scrollIntoView(hasTestTag("account-store"))
+        compose.runOnIdle { offered = true }
+        advance(600)
+        assertEquals("Account", items.last().label)
+        scrollIntoView(hasTestTag("account-entry"))
+    }
+
+    /** Il tasto della persona nelle barre di Home, Catalogo e Aggiornamenti: c'è solo se c'è un account da offrire. */
+    @Test
+    fun theBarsOfferTheAccountOnlyWhenItIsOpen() {
+        var offered by mutableStateOf(true)
+        var page by mutableStateOf(0)
+        compose.setContent {
+            Harness {
+                CompositionLocalProvider(LocalAccountOffered provides offered) {
+                    when (page) {
+                        0 -> HomeScreen(fixtureState(), {}, {}, {}, {}, {})
+                        1 -> CatalogScreen(fixtureState(), {}, {}, {}, {}, {}, {})
+                        else -> UpdatesScreen(fixtureState(), {}, {}, {}, {}, {}, {}, {}, {}, {})
+                    }
+                }
+            }
+        }
+        val label = ApplicationProvider.getApplicationContext<Application>().getString(R.string.tab_account)
+        for (next in 0..2) for (open in listOf(true, false)) {
+            compose.runOnIdle { page = next; offered = open }
+            advance(600)
+            assertEquals("pagina $next, aperto $open", if (open) 1 else 0, count(hasContentDescription(label)))
+        }
+    }
+
+    @Test
+    fun sevenTapsOnTheVersionLetWhoAlreadyHasAnAccountIn() {
+        var unlocked = 0
+        compose.setContent {
+            Harness {
+                CompositionLocalProvider(LocalAccountOffered provides (unlocked > 0)) {
+                    StoreSettingsPage(fixtureState(), {}, {}, {}, {}, {}, {}, {}, {}, onUnlockAccount = { unlocked++ })
+                }
+            }
+        }
+        advance(600)
+        val version = hasClickAction() and hasAnyDescendant(hasText(BuildConfig.VERSION_NAME))
+        scrollIntoView(version)
+        repeat(UnlockTaps - 1) { tap(version) }
+        assertEquals(0, unlocked)
+        tap(version)
+        assertEquals(1, unlocked)
+    }
+
+    /** Chi arriva da un'altra app: solo le pagine che senza account sono vuote aspettano l'apertura. */
+    @Test
+    fun onlyThePagesThatNeedAnAccountWaitForIt() {
+        val open = StoreDestination.AccountSection.entries.filterNot { it.needsAccount }
+        assertEquals(listOf(StoreDestination.AccountSection.Appearance, StoreDestination.AccountSection.Places), open)
+        assertTrue(StoreDestination.PeopleContact("p1").needsAccount)
+        assertFalse(StoreDestination.Tab.Account.needsAccount)
+        assertFalse(StoreDestination.App("dev.pampa.pampai").needsAccount)
+    }
+
+    @Test
+    fun anEntryWithoutAnApkIsNotShownUntilItHasOne() {
+        val apk = VersionInfo(version = "1.0.0", releaseTag = "v1", apkAsset = "a.apk")
+        val entries = listOf(
+            AppEntry(id = "vuota", name = "Vuota"),
+            AppEntry(id = "senza", name = "Senza APK", packageName = "p.senza", stable = VersionInfo(version = "1.0.0")),
+            AppEntry(id = "stabile", name = "Stabile", packageName = "p.stabile", stable = apk),
+            AppEntry(id = "beta", name = "Beta", packageName = "p.beta", beta = apk),
+            AppEntry(id = "mia", name = "Installata", packageName = "p.mia"),
+        )
+        assertEquals(listOf("beta", "mia", "stabile"), resolveStoreApps(entries) { if (it == "p.mia") "0.9" else null }.map { it.entry.id })
+    }
+
+    /** Senza lo Store per orologio nel catalogo, la prima installazione non avrebbe niente da portare. */
+    @Test
+    fun theWatchIsOfferedOnlyWhenThereIsSomethingToPutOnIt() {
+        val wrist = ApplicationProvider.getApplicationContext<Application>().getString(R.string.wrist_title)
+        var state by mutableStateOf(fixtureState())
+        compose.setContent { Harness { StoreSettingsPage(state, {}, {}, {}, {}, {}, {}, {}, {}) } }
+        advance(600)
+        scrollIntoView(hasTestTag("account-default-channel"))
+        assertEquals(if (BuildConfig.DEBUG && BuildConfig.GOOGLE_LIBRARIES) 1 else 0, count(hasText(wrist)))
+        compose.runOnIdle { state = state.copy(storeReleases = StoreReleaseChannels(wear = WearInfo(packageName = "com.pampa.store", stable = WearRelease(version = "0.3")))) }
+        advance(600)
+        assertEquals(if (BuildConfig.GOOGLE_LIBRARIES) 1 else 0, count(hasText(wrist)))
     }
 
     @Test
@@ -685,11 +842,12 @@ class StoreUiPhase2Test {
                     "Bouncy Castle",
                     "OkHttp, Okio",
                     "SLF4J",
-                    "engine-auth-google",
-                    "engine-push-fcm",
                 ),
             ),
         )
+        val google = listOf("engine-auth-google", "engine-push-fcm", "play-services-wearable 20.0.1")
+        assertEquals(if (BuildConfig.GOOGLE_LIBRARIES) google else emptyList(), google.filter { it in names })
+        if (!BuildConfig.GOOGLE_LIBRARIES) return
         val permission = StoreThirdPartyLicenses.single { "§ 7" in it.name }
         assertTrue(
             "Pampa Store" in permission.role &&
@@ -747,7 +905,7 @@ class StoreUiPhase2Test {
                     Page.Catalog -> CatalogScreen(state, {}, {}, {}, {}, {}, {})
                     Page.Updates -> UpdatesScreen(state, {}, {}, {}, {}, {}, {}, {}, {}, {})
                     Page.Detail -> DetailScreen(keyVoice(), StorePreferences(), InstallPrerequisites(), {}, {}, {}, {}, {})
-                    Page.Account -> AccountScreen(state, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+                    Page.Account -> AccountScreen(state, {}, {})
                 }
             }
         }
@@ -778,8 +936,8 @@ class StoreUiPhase2Test {
                         assertActionSays("Aggiorna a 2.1.0")
                     }
                     Page.Account -> {
-                        assertTagged("account-hero", what)
-                        assertHasDescription("Aggiorna catalogo", what)
+                        assertTagged("account-entry", what)
+                        assertHasDescription("Aggiorna", what)
                     }
                 }
             }
@@ -942,9 +1100,9 @@ class StoreUiPhase2Test {
 
     /** Il guscio vero, con una pagina vuota al posto dell'host delle pagine. */
     @Composable
-    private fun Suite(pendingUpdates: Int) {
+    private fun Suite(pendingUpdates: Int, route: String = Routes.Home) {
         PampaNavigationSuite(
-            currentRoute = Routes.Home,
+            currentRoute = route,
             pages = rememberFluidPageHostState(),
             events = emptyFlow(),
             pendingUpdates = pendingUpdates,
