@@ -68,6 +68,7 @@ import dev.antigravity.fluidengine.account.AccountProfile
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccountClient
 import dev.antigravity.fluidengine.account.host.HostSession
+import dev.antigravity.fluidengine.account.host.UnreadableWhy
 import dev.antigravity.fluidengine.account.host.server.SessionKind
 import dev.antigravity.fluidengine.account.ui.PampaAccountAvatar
 import dev.antigravity.fluidengine.auth.AuthResult
@@ -196,9 +197,11 @@ internal fun AccountHubPage(
 ) {
     val activity = LocalContext.current.hubActivity() ?: return
     val session by host.session.state.collectAsStateWithLifecycle()
-    // L'aspetto non è dell'account: funziona comunque. Le altre pagine offrirebbero di entrare a chi è già dentro.
-    if (session is HostSession.Unreadable && route != Routes.AccountAppearance) {
-        return HubScreen(R.string.tab_account, back) { item { UnreadableCard(host::reread) } }
+    // L'aspetto non è dell'account: funziona comunque. Rientrare si può, tranne se basta sbloccare. Le altre pagine offrirebbero di
+    // entrare a chi è già dentro.
+    val unreadable = (session as? HostSession.Unreadable)?.why
+    if (unreadable != null && route != Routes.AccountAppearance && (route != Routes.AccountSignIn || unreadable == UnreadableWhy.LOCKED)) {
+        return HubScreen(R.string.tab_account, back) { item { UnreadableCard(unreadable, host::reread) { open(Routes.AccountSignIn) } } }
     }
     val state by host.controller.state.collectAsStateWithLifecycle()
     val page = HubPage(host, session, state, activity, lock, rememberCoroutineScope(), open, back, credentials ?: AndroidAccountCredentials(activity, lock))
@@ -254,18 +257,31 @@ private fun AccountHubRoute(
 
 internal suspend fun StoreAccountHost.reread(): Boolean = withContext(Dispatchers.IO) { rereadSession() }
 
-/** L'accesso c'è ma adesso il telefono non lo legge (E-318): si dice, e si riprova. Mai «entra»: chi legge è già dentro. */
+/**
+ * L'accesso c'è ma adesso il telefono non lo legge (E-318). Mai «entra»: chi legge è già dentro. Se può passare si riprova, e
+ * «Rientra» compare solo quando riprovare non è bastato; con la chiave persa riprovare non serve, e resta solo quello.
+ */
 @Composable
-internal fun UnreadableCard(reread: suspend () -> Boolean) {
+internal fun UnreadableCard(why: UnreadableWhy, reread: suspend () -> Boolean, signIn: () -> Unit) {
     val scope = rememberCoroutineScope()
     var working by remember { mutableStateOf(false) }
-    var again by remember { mutableStateOf(false) }
+    var again by rememberSaveable { mutableStateOf(false) }
+    val lost = why == UnreadableWhy.LOST
     AccountStatusCard(
-        AccountGlyph.Lock, stringResource(R.string.acct_unreadable_title),
-        stringResource(if (again) R.string.acct_unreadable_again else R.string.acct_unreadable_text), hue = AccountHue.Amber,
+        if (lost) AccountGlyph.Passkey else AccountGlyph.Lock,
+        stringResource(if (lost) R.string.acct_again_title else R.string.acct_unreadable_title),
+        stringResource(
+            when {
+                lost -> R.string.acct_unreadable_lost
+                why == UnreadableWhy.LOCKED -> R.string.acct_unreadable_locked
+                again -> R.string.acct_unreadable_again
+                else -> R.string.acct_unreadable_text
+            },
+        ),
+        hue = AccountHue.Amber,
         modifier = Modifier.testTag("account-unreadable"),
-        actions = listOf(
-            AccountAction(stringResource(if (working) R.string.acct_unreadable_working else R.string.status_retry), enabled = !working) {
+        actions = listOfNotNull(
+            if (lost) null else AccountAction(stringResource(if (working) R.string.acct_unreadable_working else R.string.status_retry), enabled = !working) {
                 working = true
                 scope.launch {
                     try {
@@ -275,6 +291,9 @@ internal fun UnreadableCard(reread: suspend () -> Boolean) {
                     }
                 }
             },
+            if (lost || again && why == UnreadableWhy.RETRY) {
+                AccountAction(stringResource(R.string.acct_again_action), if (lost) FluidButtonStyle.Filled else FluidButtonStyle.Tinted, !working, signIn)
+            } else null,
         ),
         working = working,
     )
@@ -454,8 +473,10 @@ internal fun SignInPage(page: HubPage) {
     var code by remember { mutableStateOf("") }
 
     // Chi rientra è ancora dentro per il telefono: gli serve solo la passkey del suo account.
-    val again = heldWhileWorking(page.signedIn != null && page.state.canSignInAgain)
-    val inside = heldWhileWorking(page.signedIn != null)
+    val unreadable = heldWhileWorking(page.session is HostSession.Unreadable)
+    val again = heldWhileWorking(page.session is HostSession.Unreadable || page.signedIn != null && page.state.canSignInAgain)
+    val inside = heldWhileWorking(page.session !is HostSession.SignedOut)
+    var signOut by rememberSaveable { mutableStateOf(false) }
     // Finché il campo del codice è in vista, anche mentre l'ingresso finisce.
     FluidSecureWindowHold(active = recovery && !inside, blockScreenshots = true)
     HubScreen(R.string.hub_signin, page.back, page.message()) {
@@ -476,7 +497,7 @@ internal fun SignInPage(page: HubPage) {
         item {
             AccountStatusCard(
                 AccountGlyph.Passkey, stringResource(if (again) R.string.acct_again_title else R.string.acct_signin_title),
-                stringResource(if (again) R.string.acct_again_text else R.string.acct_signin_text),
+                stringResource(if (unreadable) R.string.acct_unreadable_lost else if (again) R.string.acct_again_text else R.string.acct_signin_text),
                 working = page.state.work != null && !recovery,
                 actions = listOf(
                     AccountAction(stringResource(R.string.hub_signin_passkey), enabled = !page.state.busy) {
@@ -486,9 +507,13 @@ internal fun SignInPage(page: HubPage) {
             )
         }
         if (again) {
-            item { FluidSectionFootnote(stringResource(R.string.acct_again_no_passkey)) }
+            item { FluidSectionFootnote(stringResource(if (unreadable) R.string.acct_unreadable_no_passkey else R.string.acct_again_no_passkey)) }
             item {
-                AccountActions(listOf(AccountAction(stringResource(R.string.acct_go_profile), FluidButtonStyle.Plain) { page.open(Routes.AccountProfile) }))
+                AccountActions(listOf(
+                    // Il profilo, da cui si esce di solito, senza un accesso che si legge non si apre.
+                    if (unreadable) AccountAction(stringResource(R.string.hub_signout), FluidButtonStyle.Plain, !page.state.busy) { signOut = true }
+                    else AccountAction(stringResource(R.string.acct_go_profile), FluidButtonStyle.Plain) { page.open(Routes.AccountProfile) },
+                ))
             }
             return@HubScreen
         }
@@ -539,6 +564,7 @@ internal fun SignInPage(page: HubPage) {
             }
         }
     }
+    if (signOut) SignOutAlert(page) { signOut = false }
 }
 
 /** Crea l'account in una pagina sola: il nome, l'età, e che cos'è la passkey prima che il telefono la chieda. */
@@ -1017,11 +1043,14 @@ internal fun SignOutAlert(page: HubPage, dismiss: () -> Unit) {
     // In eliminazione le pagine di sicurezza (passkey e codice) sono chiuse, e proporle porterebbe a un vicolo cieco.
     val calm = page.state.deletionStarted || page.deleting && !page.recovering
     val risky = !calm && (deletingRecovering || page.recovering || exposed || toSave)
+    // Qui non si sa che cosa la persona ha per rientrare: si dicono tutte le strade.
+    val unreadable = page.session is HostSession.Unreadable
     FluidAlert(
         title = stringResource(R.string.hub_signout),
         modifier = Modifier.testTag("signout-alert"),
         message = stringResource(
             when {
+                unreadable -> R.string.acct_unreadable_signout
                 page.state.deletionStarted -> if (page.state.sessionEnded) R.string.acct_gone_text else R.string.acct_signout_delete_started
                 calm -> R.string.acct_signout_deleting
                 deletingRecovering -> R.string.acct_signout_deleting_recovering
@@ -1055,10 +1084,10 @@ internal fun SignOutAlert(page: HubPage, dismiss: () -> Unit) {
                 }, FluidAlertAction.Emphasis.Preferred,
             ))
             else add(FluidAlertAction(stringResource(R.string.hub_cancel), dismiss))
-            add(FluidAlertAction(stringResource(if (risky) R.string.acct_signout_anyway else R.string.acct_signout_confirm), {
+            add(FluidAlertAction(stringResource(if (risky || unreadable) R.string.acct_signout_anyway else R.string.acct_signout_confirm), {
                 dismiss()
                 page.run({ signOut() }) { page.back() }
-            }, if (risky) FluidAlertAction.Emphasis.Destructive else FluidAlertAction.Emphasis.Preferred))
+            }, if (risky || unreadable) FluidAlertAction.Emphasis.Destructive else FluidAlertAction.Emphasis.Preferred))
             if (risky) add(FluidAlertAction(stringResource(R.string.hub_cancel), dismiss))
         },
     )

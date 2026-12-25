@@ -44,6 +44,7 @@ import com.pampa.store.data.Channel
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.enumOrDefault
 import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.host.UnreadableWhy
 import dev.antigravity.fluidengine.account.host.server.SessionKind
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonSize
@@ -91,6 +92,8 @@ internal fun AccountScreen(
     people: PeopleSummary? = null,
     /** Falso finché il portachiavi dell'account non è pronto: la pagina aspetta invece di dire «non sei entrato». */
     ready: Boolean = true,
+    /** Perché l'accesso non si legge, quando [account] è `null`. */
+    unreadable: UnreadableWhy = UnreadableWhy.RETRY,
     /** Riprova a leggere l'accesso: vero se adesso si legge. */
     onReread: suspend () -> Boolean = { true },
 ) {
@@ -102,7 +105,7 @@ internal fun AccountScreen(
         if (!ready) {
             FluidCard(glass = true) { FluidSkeletonRow() }
         } else if (account == null) {
-            UnreadableCard(onReread)
+            UnreadableCard(unreadable, onReread) { open(Routes.AccountSignIn) }
         } else if (profile == null) {
             if (hub.hasRemoteExit) {
                 FluidInlineMessage(stringResource(R.string.hub_remote_exit), tone = FluidTone.Warning, glass = true)

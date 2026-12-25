@@ -339,7 +339,12 @@
     <string name="acct_badge_deleted">Deleted</string>
     <string name="acct_unreadable_title">Can’t read your sign-in</string>
     <string name="acct_unreadable_text">Nothing was deleted here. Try again.</string>
-    <string name="acct_unreadable_again">It still can’t be read. Try again soon; if it keeps happening, restart the device.</string>
+    <string name="acct_unreadable_locked">Unlock the device and it will be read again by itself. Nothing was deleted here.</string>
+    <string name="acct_unreadable_again">It still can’t be read. Restart the device and try again; if it keeps happening, sign in again with your passkey.</string>
+    <string name="acct_unreadable_lost">This device can no longer read your sign-in. Nothing was deleted here: sign in again with your passkey.</string>
+    <string name="acct_unreadable_no_passkey">If you no longer have the passkey, sign out of this device: then you can sign in with your recovery code.</string>
+    <string name="acct_unreadable_signout">The other Pampa apps on this device are signed out too. To sign back in and open your data you’ll need a passkey, your recovery code or another device: without one, you may lose the account.</string>
+    <string name="acct_unreadable_unknown">I can’t tell whose sign-in is saved here. To sign in, first sign out of this device.</string>
     <string name="acct_unreadable_working">Reading again…</string>
     <string name="acct_gone_title">The account has been deleted</string>
     <string name="acct_gone_text">It’s no longer on the server. Sign out to close it here too: apps keep what they have on this device.</string>

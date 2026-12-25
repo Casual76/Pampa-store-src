@@ -48,6 +48,7 @@ import com.pampa.store.watch.adb.prepareStore
 import com.pampa.store.account.StoreAccountHost
 import com.pampa.store.account.StoreAccountState
 import dev.antigravity.fluidengine.account.host.HostSession
+import dev.antigravity.fluidengine.account.host.UnreadableWhy
 import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.antigravity.fluidengine.security.FluidAppLockHost
 import dev.antigravity.fluidengine.security.FluidAppLockState
@@ -436,6 +437,7 @@ internal fun PampaStoreApp(
                                         overview = rememberAccountOverview(accountHost, signedIn),
                                         people = rememberPeopleSummary(accountHost, signedIn),
                                         ready = accountHost != null,
+                                        unreadable = (session as? HostSession.Unreadable)?.why ?: UnreadableWhy.RETRY,
                                         onReread = { accountHost?.reread() ?: true },
                                     )
                                 }

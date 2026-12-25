@@ -190,8 +190,6 @@ internal class StoreAccountHost private constructor(
     private val placeSyncLock = Mutex()
     private val backupLock = Mutex()
     private val rereadLock = Any()
-    /** L'ultima cosa vista è una sessione che non si leggeva: quella che arriva dopo è un ritorno, non un ingresso nuovo. */
-    @Volatile private var wasUnreadable = false
 
     init {
         session.restore()
@@ -203,9 +201,13 @@ internal class StoreAccountHost private constructor(
 
     /** Quello che segue la lettura della sessione dal disco: all'avvio, e quando se ne legge una che prima non si leggeva. */
     private fun afterRestore() {
-        wasUnreadable = sessionUnreadable
         // E-318 · Un elenco che non si legge vale «ci sono»: su questa risposta si cancella la persona.
         val sessionFilesPresent = !File(root, "session").surelyEmpty()
+        // Prima le persone, poi gli avvisi: Mail che rilegge adesso deve già trovare il suo ingresso di prima.
+        // R3 · La persona non nasce qui: si ricollega solo se già presente; se i file di sessione esistono ancora su
+        // disco durante un restore fallito (A1), non si cancella nulla.
+        people.onSession(session.state.value, restored = true, sessionFilesPresent = sessionFilesPresent)
+        signedIn()?.let { rememberWho(it.accountId) }
         cachedHasRecovery = readPersistedRecoveryFlag(signedIn()?.accountId)
         controller.syncLocalFlags(
             hasCustody = keyring.hasCustody,
@@ -221,9 +223,6 @@ internal class StoreAccountHost private constructor(
             // rimasto dopo uno stato locked) ricava subito le chiavi di lavoro e avvisa le app con `keys`.
             if (keyring.hasCustody) refreshWorkKeysAndNotify(force = false)
         }
-        // R3 · La persona non nasce qui: si ricollega solo se già presente; se i file di sessione esistono ancora su
-        // disco durante un restore fallito (A1), non si cancella nulla.
-        people.onSession(session.state.value, restored = true, sessionFilesPresent = sessionFilesPresent)
         syncPush()
     }
 
@@ -269,6 +268,18 @@ internal class StoreAccountHost private constructor(
         DeviceProof.create(deviceKey, "POST", baseUrl.trimEnd('/') + path, bound, client.serverNow())
 
     fun signedIn(): HostSession.SignedIn? = session.state.value as? HostSession.SignedIn
+
+    /**
+     * Di chi è l'accesso di qui, anche quando non si legge: lo dice il segno del recupero, che sta in chiaro col numero dell'account
+     * e se ne va solo uscendo. `null` se non si sa.
+     */
+    fun accountHere(): String? = signedIn()?.accountId
+        ?: runCatching { recoveryFlagFile.readOrAbsent() }.getOrNull()?.decodeToString()?.substringBefore('|', "")?.trim()?.ifEmpty { null }
+
+    /** Il segno nasce con l'ingresso, non col primo profilo arrivato: senza, [accountHere] non riconoscerebbe nessuno. */
+    private fun rememberWho(accountId: String) = synchronized(stateMetaLock) {
+        if (runCatching { !recoveryFlagFile.presentOrThrow() }.getOrDefault(false)) writePersistedRecoveryFlag(accountId, false)
+    }
 
     fun updateHasRecovery(value: Boolean) {
         if (sessionUnreadable) return
@@ -584,16 +595,10 @@ internal class StoreAccountHost private constructor(
     }
 
     private fun sessionChanged(what: List<String>) {
-        if (sessionUnreadable) {
-            wasUnreadable = true
-            publish(what)
-            return
-        }
-        val back = wasUnreadable
-        wasUnreadable = false
+        if (sessionUnreadable) return publish(what)
         val current = signedIn()
         // Persone e Chat prima di avvisare le app: all'uscita la coda di Mail e la persona se ne vanno subito.
-        people.onSession(session.state.value, restored = back)
+        people.onSession(session.state.value)
         syncPush()
         if (current == null) {
             synchronized(stateMetaLock) {
@@ -609,6 +614,7 @@ internal class StoreAccountHost private constructor(
             if ("wiped" in what) placesStore.wipe()
             scheduleBackup(false)
         } else {
+            rememberWho(current.accountId)
             val persisted = readPersistedRecoveryFlag(current.accountId)
             synchronized(stateMetaLock) {
                 if (cachedHasRecovery != persisted) {
