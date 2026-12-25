@@ -414,7 +414,7 @@
     <string name="hub_signin_recovery">Accedi con il codice di recupero</string>
     <string name="hub_signin_required">Accedi all’Account Pampa per continuare.</string>
     <string name="hub_signout">Esci da questo dispositivo</string>
-    <string name="hub_signout_detail">Anche le altre app Pampa su questo dispositivo escono dall’account e smettono di sincronizzare. Quello che contengono resta. Per rientrare ti serve una passkey, o il codice di recupero se l’hai creato.</string>
+    <string name="hub_signout_detail">Anche le altre app Pampa su questo dispositivo escono dall’account e smettono di sincronizzare. Quello che contengono resta, ma alcune lo cancellano se poi entri con un altro account. Per rientrare ti serve una passkey, o il codice di recupero se l’hai creato.</string>
     <string name="hub_signout_others">Disconnetti gli altri dispositivi</string>
     <string name="hub_signout_others_detail">Escono dall’account tutti tranne questo e, appena tornano in rete, le app Pampa di quei dispositivi cancellano i dati sincronizzati che hanno.</string>
     <string name="hub_start_encryption">Attiva la cifratura</string>

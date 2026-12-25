@@ -398,7 +398,7 @@
     <string name="hub_signin_recovery">Sign in with a recovery code</string>
     <string name="hub_signin_required">Sign in to your Pampa Account to continue.</string>
     <string name="hub_signout">Sign out of this device</string>
-    <string name="hub_signout_detail">The other Pampa apps on this device also leave the account and stop syncing. What they hold stays. To sign back in you need a passkey, or the recovery code if you created one.</string>
+    <string name="hub_signout_detail">The other Pampa apps on this device also leave the account and stop syncing. What they hold stays, but some delete it if you then sign in with a different account. To sign back in you need a passkey, or the recovery code if you created one.</string>
     <string name="hub_signout_others">Sign out other devices</string>
     <string name="hub_signout_others_detail">Every device but this one leaves the account and, as soon as they’re back online, the Pampa apps on those devices delete the synced data they hold.</string>
     <string name="hub_start_encryption">Turn on encryption</string>

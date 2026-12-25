@@ -216,8 +216,8 @@
     <string name="acct_remove_recovery_confirm">Rimuovi il codice</string>
     <string name="acct_remove_recovery_last">Il codice è la tua riserva: senza, se perdi la passkey e i dispositivi, i tuoi dati non si riaprono più.</string>
     <string name="acct_signout_anyway">Esci lo stesso</string>
-    <string name="acct_signout_code_to_save">Hai un codice di recupero ancora da salvare: se esci adesso, va perso. Escono dall’account anche le altre app Pampa su questo dispositivo.</string>
-    <string name="acct_signout_no_code">Non hai un codice di recupero: se poi perdi la passkey, i tuoi dati non si riaprono più. Escono dall’account anche le altre app Pampa su questo dispositivo.</string>
+    <string name="acct_signout_code_to_save">Hai un codice di recupero ancora da salvare: se esci adesso, va perso. Escono dall’account anche le altre app Pampa su questo dispositivo: quello che contengono resta, ma alcune lo cancellano se poi entri con un altro account.</string>
+    <string name="acct_signout_no_code">Non hai un codice di recupero: se poi perdi la passkey, i dati salvati nell’account non si riaprono più. Escono dall’account anche le altre app Pampa su questo dispositivo: quello che contengono resta, ma alcune lo cancellano se poi entri con un altro account.</string>
     <string name="acct_signout_show_code">Mostra il codice</string>
     <string name="acct_signout_create_code">Crea il codice</string>
     <string name="acct_signout_others_confirm">Disconnetti</string>
@@ -271,8 +271,8 @@
     <string name="acct_code_single_use">Ti fa rientrare una volta sola. Appena dentro, aggiungi una passkey.</string>
     <string name="acct_code_spent_title">Crea un codice nuovo</string>
     <string name="acct_code_spent_text">Quello che hai usato non vale più. Con uno nuovo puoi rientrare se perdi di nuovo i dispositivi.</string>
-    <string name="acct_signout_recovering">Il codice di recupero ti fa rientrare una volta sola. Se esci adesso, sei al sicuro solo con una passkey o un altro dispositivo. Se non ne hai, puoi perdere l’account.</string>
-    <string name="acct_signout_recovering_google">Il codice di recupero ti fa rientrare una volta sola. Se esci adesso, sei al sicuro solo con una passkey, Google o un altro dispositivo. Se non ne hai, puoi perdere l’account.</string>
+    <string name="acct_signout_recovering">Il codice di recupero ti fa rientrare una volta sola. Se esci adesso, sei al sicuro solo con una passkey o un altro dispositivo. Se non ne hai, puoi perdere l’account. Escono dall’account anche le altre app Pampa su questo dispositivo: quello che contengono resta, ma alcune lo cancellano se poi entri con un altro account.</string>
+    <string name="acct_signout_recovering_google">Il codice di recupero ti fa rientrare una volta sola. Se esci adesso, sei al sicuro solo con una passkey, Google o un altro dispositivo. Se non ne hai, puoi perdere l’account. Escono dall’account anche le altre app Pampa su questo dispositivo: quello che contengono resta, ma alcune lo cancellano se poi entri con un altro account.</string>
     <string name="acct_signout_others_later">Per sicurezza parte dopo 24 ore. Poi escono dall’account tutti tranne questo e, appena tornano in rete, le app Pampa di quei dispositivi cancellano i dati sincronizzati che hanno.</string>
     <string name="acct_wait_devices_out">Disconnessione degli altri dispositivi</string>
     <string name="acct_wait_devices_text">Succederà il %1$s. Dopo potrai cambiare la chiave dei dati. Se non l’hai chiesto tu, annulla subito.</string>
@@ -283,9 +283,9 @@
     <string name="acct_code_locked">Per creare un codice nuovo, apri prima i tuoi dati su questo dispositivo.</string>
     <string name="acct_code_maybe_used">L’Account Pampa non ha risposto. Riprova entro 24 ore da questo dispositivo: il codice potrebbe essere già stato usato.</string>
     <string name="acct_delete_started">Il tempo per annullare è finito: l’account si cancella entro un paio di giorni.</string>
-    <string name="acct_signout_deleting">Escono dall’account anche le altre app Pampa di questo dispositivo, e quello che contengono resta. Per annullare l’eliminazione dovrai prima rientrare.</string>
-    <string name="acct_signout_deleting_recovering">Hai già usato il tuo codice e l’account è in eliminazione. Annulla prima l’eliminazione per aggiungere una passkey: se esci adesso rischi di perdere l’account.</string>
-    <string name="acct_signout_delete_started">Escono dall’account anche le altre app Pampa di questo dispositivo, e quello che contengono resta. L’eliminazione va avanti lo stesso.</string>
+    <string name="acct_signout_deleting">Escono dall’account anche le altre app Pampa su questo dispositivo: quello che contengono resta, ma alcune lo cancellano se poi entri con un altro account. Per annullare l’eliminazione dovrai prima rientrare.</string>
+    <string name="acct_signout_deleting_recovering">Hai già usato il tuo codice e l’account è in eliminazione. Annulla prima l’eliminazione per aggiungere una passkey: se esci adesso rischi di perdere l’account. Escono dall’account anche le altre app Pampa su questo dispositivo: quello che contengono resta, ma alcune lo cancellano se poi entri con un altro account.</string>
+    <string name="acct_signout_delete_started">Escono dall’account anche le altre app Pampa su questo dispositivo: quello che contengono resta, ma alcune lo cancellano se poi entri con un altro account. L’eliminazione va avanti lo stesso.</string>
     <string name="acct_manager_google">Gestore delle password di Google</string>
     <string name="acct_open_code_wrong">Questo codice non apre i dati. Controlla di averlo scritto bene, e che sia l’ultimo che hai creato.</string>
     <string name="acct_passkey_other">Hai confermato con un’altra passkey. Riprova e scegli questa.</string>
@@ -338,7 +338,7 @@
     <string name="acct_passkey_last_used">Usata l’ultima volta %1$s</string>
     <string name="acct_badge_deleted">Eliminato</string>
     <string name="acct_gone_title">L’account è stato eliminato</string>
-    <string name="acct_gone_text">Sul server non c’è più. Esci per chiuderlo anche qui: le app tengono quello che hanno su questo dispositivo.</string>
+    <string name="acct_gone_text">Sul server non c’è più. Esci per chiuderlo anche qui: le app tengono quello che hanno su questo dispositivo, ma alcune lo cancellano se poi entri con un altro account.</string>
     <string name="acct_key_next_first">Vai ai passi</string>
     <string name="acct_step">%1$d. %2$s</string>
     <string name="acct_go_profile">Vai al profilo</string>

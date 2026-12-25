@@ -216,8 +216,8 @@
     <string name="acct_remove_recovery_confirm">Remove the code</string>
     <string name="acct_remove_recovery_last">The code is your spare: without it, if you lose your passkey and devices, your data can’t be opened again.</string>
     <string name="acct_signout_anyway">Sign out anyway</string>
-    <string name="acct_signout_code_to_save">You have a recovery code you haven’t saved yet: if you sign out now, it’s lost. The other Pampa apps on this device leave the account too.</string>
-    <string name="acct_signout_no_code">You have no recovery code: if you then lose your passkey, your data can’t be opened again. The other Pampa apps on this device leave the account too.</string>
+    <string name="acct_signout_code_to_save">You have a recovery code you haven’t saved yet: if you sign out now, it’s lost. The other Pampa apps on this device leave the account too: what they hold stays, but some delete it if you then sign in with a different account.</string>
+    <string name="acct_signout_no_code">You have no recovery code: if you then lose your passkey, the data saved in your account can’t be opened again. The other Pampa apps on this device leave the account too: what they hold stays, but some delete it if you then sign in with a different account.</string>
     <string name="acct_signout_show_code">Show the code</string>
     <string name="acct_signout_create_code">Create the code</string>
     <string name="acct_signout_others_confirm">Sign them out</string>
@@ -271,8 +271,8 @@
     <string name="acct_code_single_use">It gets you back in once. As soon as you’re in, add a passkey.</string>
     <string name="acct_code_spent_title">Create a new code</string>
     <string name="acct_code_spent_text">The one you used no longer works. With a new one you can get back in if you lose your devices again.</string>
-    <string name="acct_signout_recovering">The recovery code gets you back in once. If you sign out now, only a passkey or another device keeps you safe. If you have neither, you may lose the account.</string>
-    <string name="acct_signout_recovering_google">The recovery code gets you back in once. If you sign out now, only a passkey, Google or another device keeps you safe. If you have none of these, you may lose the account.</string>
+    <string name="acct_signout_recovering">The recovery code gets you back in once. If you sign out now, only a passkey or another device keeps you safe. If you have neither, you may lose the account. The other Pampa apps on this device leave the account too: what they hold stays, but some delete it if you then sign in with a different account.</string>
+    <string name="acct_signout_recovering_google">The recovery code gets you back in once. If you sign out now, only a passkey, Google or another device keeps you safe. If you have none of these, you may lose the account. The other Pampa apps on this device leave the account too: what they hold stays, but some delete it if you then sign in with a different account.</string>
     <string name="acct_signout_others_later">For safety it starts after 24 hours. Then every device but this one leaves the account and, as soon as they’re back online, the Pampa apps on those devices delete the synced data they hold.</string>
     <string name="acct_wait_devices_out">Signing out your other devices</string>
     <string name="acct_wait_devices_text">It will happen on %1$s. After that you can change your data key. If you didn’t ask for it, cancel it now.</string>
@@ -283,9 +283,9 @@
     <string name="acct_code_locked">To create a new code, open your data on this device first.</string>
     <string name="acct_code_maybe_used">Pampa Account didn’t answer. Try again within 24 hours from this device: the code may already have been used.</string>
     <string name="acct_delete_started">The time to cancel is over: the account will be deleted within a couple of days.</string>
-    <string name="acct_signout_deleting">The other Pampa apps on this device leave the account too, and what they hold stays. To cancel the deletion you’ll have to sign in again first.</string>
-    <string name="acct_signout_deleting_recovering">You’ve already used your code and the account is being deleted. Cancel the deletion first so you can add a passkey: if you sign out now, you risk losing the account.</string>
-    <string name="acct_signout_delete_started">The other Pampa apps on this device leave the account too, and what they hold stays. The deletion goes on anyway.</string>
+    <string name="acct_signout_deleting">The other Pampa apps on this device leave the account too: what they hold stays, but some delete it if you then sign in with a different account. To cancel the deletion you’ll have to sign in again first.</string>
+    <string name="acct_signout_deleting_recovering">You’ve already used your code and the account is being deleted. Cancel the deletion first so you can add a passkey: if you sign out now, you risk losing the account. The other Pampa apps on this device leave the account too: what they hold stays, but some delete it if you then sign in with a different account.</string>
+    <string name="acct_signout_delete_started">The other Pampa apps on this device leave the account too: what they hold stays, but some delete it if you then sign in with a different account. The deletion goes on anyway.</string>
     <string name="acct_manager_google">Google Password Manager</string>
     <string name="acct_open_code_wrong">This code doesn’t open your data. Check that you typed it right, and that it’s the last one you created.</string>
     <string name="acct_passkey_other">You confirmed with a different passkey. Try again and choose this one.</string>
@@ -338,7 +338,7 @@
     <string name="acct_passkey_last_used">Last used %1$s</string>
     <string name="acct_badge_deleted">Deleted</string>
     <string name="acct_gone_title">The account has been deleted</string>
-    <string name="acct_gone_text">It’s no longer on the server. Sign out to close it here too: apps keep what they have on this device.</string>
+    <string name="acct_gone_text">It’s no longer on the server. Sign out to close it here too: apps keep what they have on this device, but some delete it if you then sign in with a different account.</string>
     <string name="acct_key_next_first">See the steps</string>
     <string name="acct_step">%1$d. %2$s</string>
     <string name="acct_go_profile">Go to profile</string>
