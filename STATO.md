@@ -75,6 +75,11 @@ non firmata sulla VM. `lintDebug` riporta 0 errori e 42 avvisi, `lintVitalReleas
 
 ---
 
+## Dopo la 2.0.0
+
+- **Codex stabile non si installa dallo Store (visto nel codice il 25/12/2026, non provato).** Il suo `manifest.json` dice `dev.pampa.codex`, l'APK stabile 0.2.4 è `com.codex.app`: lo Store lo rifiuta, sia la 1.9.1 sia la 2.0.0. Si corregge nel catalogo di Codex, non qui: la beta 1.1.0-beta.1 ha il pacchetto giusto.
+- **Icone piccole nell'elenco del catalogo:** circa 20 dp dentro il riquadro grigio da 32. Da ingrandire nella 2.0.1.
+
 ## Coordinamenti esterni previsti
 
 - **Fluid Engine:** `[Fluid engine v4](t3-thread://v2/0c1f503b-15df-4bc4-b7b1-2a6da10718fe/de03f6aa-4554-40f4-8fd1-abdcf2ed6bd5)` — **RILASCIATI E ADOTTATI IN R36 (`9ef28de44`, 2026-12-08):**
