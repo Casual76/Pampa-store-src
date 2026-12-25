@@ -78,6 +78,7 @@ non firmata sulla VM. `lintDebug` riporta 0 errori e 42 avvisi, `lintVitalReleas
 ## Dopo la 2.0.0
 
 - **Codex stabile non si installa dallo Store (visto nel codice il 25/12/2026, non provato).** Il suo `manifest.json` dice `dev.pampa.codex`, l'APK stabile 0.2.4 è `com.codex.app`: lo Store lo rifiuta, sia la 1.9.1 sia la 2.0.0. Si corregge nel catalogo di Codex, non qui: la beta 1.1.0-beta.1 ha il pacchetto giusto.
+- **Stesso nome di versione, codice diverso:** lo Store confronta solo il nome (`CatalogResolver.kt`), quindi a chi ha una build di prova 1.2.0 (7) non propone la 1.2.0 (8), e nella scheda c'è solo «Apri». Per la 2.0.1: guardare anche il codice, che il catalogo oggi non dice, e un «Reinstalla» nella scheda.
 - **Icone piccole nell'elenco del catalogo:** circa 20 dp dentro il riquadro grigio da 32. Da ingrandire nella 2.0.1.
 
 ## Coordinamenti esterni previsti
