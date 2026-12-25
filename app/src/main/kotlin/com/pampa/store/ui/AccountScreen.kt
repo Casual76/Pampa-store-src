@@ -44,7 +44,7 @@ import com.pampa.store.data.Channel
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.enumOrDefault
 import dev.antigravity.fluidengine.account.AccountState
-import dev.antigravity.fluidengine.account.host.UnreadableWhy
+import dev.antigravity.fluidengine.account.host.HostSession
 import dev.antigravity.fluidengine.account.host.server.SessionKind
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonSize
@@ -93,7 +93,7 @@ internal fun AccountScreen(
     /** Falso finché il portachiavi dell'account non è pronto: la pagina aspetta invece di dire «non sei entrato». */
     ready: Boolean = true,
     /** Perché l'accesso non si legge, quando [account] è `null`. */
-    unreadable: UnreadableWhy = UnreadableWhy.RETRY,
+    unreadable: HostSession.Why = HostSession.Why.RETRY,
     /** Riprova a leggere l'accesso: vero se adesso si legge. */
     onReread: suspend () -> Boolean = { true },
 ) {

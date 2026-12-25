@@ -68,7 +68,6 @@ import dev.antigravity.fluidengine.account.AccountProfile
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccountClient
 import dev.antigravity.fluidengine.account.host.HostSession
-import dev.antigravity.fluidengine.account.host.UnreadableWhy
 import dev.antigravity.fluidengine.account.host.server.SessionKind
 import dev.antigravity.fluidengine.account.ui.PampaAccountAvatar
 import dev.antigravity.fluidengine.auth.AuthResult
@@ -200,7 +199,7 @@ internal fun AccountHubPage(
     // L'aspetto non è dell'account: funziona comunque. Rientrare si può, tranne se basta sbloccare. Le altre pagine offrirebbero di
     // entrare a chi è già dentro.
     val unreadable = (session as? HostSession.Unreadable)?.why
-    if (unreadable != null && route != Routes.AccountAppearance && (route != Routes.AccountSignIn || unreadable == UnreadableWhy.LOCKED)) {
+    if (unreadable != null && route != Routes.AccountAppearance && (route != Routes.AccountSignIn || unreadable == HostSession.Why.LOCKED)) {
         return HubScreen(R.string.tab_account, back) { item { UnreadableCard(unreadable, host::reread) { open(Routes.AccountSignIn) } } }
     }
     val state by host.controller.state.collectAsStateWithLifecycle()
@@ -262,18 +261,18 @@ internal suspend fun StoreAccountHost.reread(): Boolean = withContext(Dispatcher
  * «Rientra» compare solo quando riprovare non è bastato; con la chiave persa riprovare non serve, e resta solo quello.
  */
 @Composable
-internal fun UnreadableCard(why: UnreadableWhy, reread: suspend () -> Boolean, signIn: () -> Unit) {
+internal fun UnreadableCard(why: HostSession.Why, reread: suspend () -> Boolean, signIn: () -> Unit) {
     val scope = rememberCoroutineScope()
     var working by remember { mutableStateOf(false) }
     var again by rememberSaveable { mutableStateOf(false) }
-    val lost = why == UnreadableWhy.LOST
+    val lost = why == HostSession.Why.LOST
     AccountStatusCard(
         if (lost) AccountGlyph.Passkey else AccountGlyph.Lock,
         stringResource(if (lost) R.string.acct_again_title else R.string.acct_unreadable_title),
         stringResource(
             when {
                 lost -> R.string.acct_unreadable_lost
-                why == UnreadableWhy.LOCKED -> R.string.acct_unreadable_locked
+                why == HostSession.Why.LOCKED -> R.string.acct_unreadable_locked
                 again -> R.string.acct_unreadable_again
                 else -> R.string.acct_unreadable_text
             },
@@ -291,7 +290,7 @@ internal fun UnreadableCard(why: UnreadableWhy, reread: suspend () -> Boolean, s
                     }
                 }
             },
-            if (lost || again && why == UnreadableWhy.RETRY) {
+            if (lost || again && why == HostSession.Why.RETRY) {
                 AccountAction(stringResource(R.string.acct_again_action), if (lost) FluidButtonStyle.Filled else FluidButtonStyle.Tinted, !working, signIn)
             } else null,
         ),

@@ -3,7 +3,6 @@ package com.pampa.store.account
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.account.host.HostSession
-import dev.antigravity.fluidengine.account.host.UnreadableWhy
 import dev.antigravity.fluidengine.people.testing.FakePeopleServer
 import java.io.File
 import java.io.IOException
@@ -175,7 +174,7 @@ class UnreadableSessionTest {
         val phone = activePhone()
         File(phone.root, "session").whileUnreadable {
             phone.restart()
-            assertEquals(UnreadableWhy.RETRY, (phone.host.session.state.value as HostSession.Unreadable).why)
+            assertEquals(HostSession.Why.RETRY, (phone.host.session.state.value as HostSession.Unreadable).why)
             assertNull(phone.host.controller.perform { phone.host.controller.login(TestCredentials()) })
             assertEquals(com.pampa.store.R.string.hub_operation_failed, phone.host.controller.state.value.notice)
         }
@@ -207,7 +206,7 @@ class UnreadableSessionTest {
     private suspend fun lostKeyPhone(): PeoplePhone = activePhone().also {
         it.custody.invalidate()
         it.restart()
-        assertEquals(UnreadableWhy.LOST, (it.host.session.state.value as HostSession.Unreadable).why)
+        assertEquals(HostSession.Why.LOST, (it.host.session.state.value as HostSession.Unreadable).why)
     }
 
     private suspend fun activePhone(): PeoplePhone {
