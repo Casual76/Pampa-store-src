@@ -7,8 +7,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -17,6 +20,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.pampa.store.ComposeHostRule
 import com.pampa.store.data.AppEntry
@@ -128,6 +132,31 @@ class NarrowPhoneTest {
         assertCommands("finito", update = false)
     }
 
+    /** «Scarica comunque» e «Annulla» insieme non ci stanno: di «Annulla» si leggeva solo «A…». */
+    @Test
+    fun theCommandsOfAQueuedAppAreReadInFull() {
+        val states = listOf(
+            DownloadState.Downloading(0.62f, 62, 100, transferId = "a"),
+            DownloadState.Paused(0.5f, 1, 2, transferId = "b"),
+            DownloadState.Waiting("Risparmio dati attivo", "c", canForce = true),
+        )
+        val queue = states.mapIndexed { i, work -> QueueEntry("a$i", names[i], Channel.STABLE, "8.0.0", work) }
+        var scale by mutableStateOf(1f)
+        show {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) { Updates(state().copy(updateQueue = queue)) }
+        }
+        for ((size, tags) in listOf(1f to queue.map { "queue-${it.appId}-" }, 1.3f to listOf("queue-a2-"), 2f to listOf("queue-a2-"))) {
+            compose.runOnIdle { scale = size }
+            settle()
+            val cut = texts { node -> generateSequence(node) { it.parent }.any { up -> tags.any { up.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(it) == true } } }
+                .filter { layout -> (0 until layout.lineCount).any(layout::isLineEllipsized) }.map { it.layoutInput.text.text }
+            assertTrue("$size: nessun comando misurato", measured >= tags.size)
+            assertEquals("$size", emptyList<String>(), cut)
+        }
+        val cancel = compose.onNode(hasTestTag("queue-a2-cancel")).fetchSemanticsNode()
+        assertEquals("Il segno ha un nome", listOf("Annulla"), cancel.config[SemanticsProperties.ContentDescription])
+    }
+
     /** Un telefono alto 780 dp: in cima il tasto che galleggia copriva i comandi, con la stessa scritta. */
     @Test
     @Config(qualifiers = "it-rIT-w360dp-h780dp-xhdpi")
@@ -166,19 +195,18 @@ class NarrowPhoneTest {
 
     private var measured = 0
 
-    /** Le righe che finiscono in mezzo a una parola: una lettera o una cifra da tutte e due le parti del taglio. */
-    private fun brokenWords(): List<String> {
-        measured = 0
-        return compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().flatMap { node ->
-            val results = mutableListOf<TextLayoutResult>()
-            compose.runOnIdle { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results) }
-            results.flatMap { layout ->
-                measured++
-                val text = layout.layoutInput.text.text
-                (0 until layout.lineCount - 1).map(layout::getLineEnd).filter { it in 1 until text.length && text[it - 1].isLetterOrDigit() && text[it].isLetterOrDigit() }
-                    .map { text.substring(0, it) + "|" + text.substring(it) }
+    private fun texts(which: (SemanticsNode) -> Boolean = { true }): List<TextLayoutResult> =
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().filter(which).flatMap { node ->
+            mutableListOf<TextLayoutResult>().also { results ->
+                compose.runOnIdle { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results) }
             }
-        }
+        }.also { measured = it.size }
+
+    /** Le righe che finiscono in mezzo a una parola: una lettera o una cifra da tutte e due le parti del taglio. */
+    private fun brokenWords(): List<String> = texts().flatMap { layout ->
+        val text = layout.layoutInput.text.text
+        (0 until layout.lineCount - 1).map(layout::getLineEnd).filter { it in 1 until text.length && text[it - 1].isLetterOrDigit() && text[it].isLetterOrDigit() }
+            .map { text.substring(0, it) + "|" + text.substring(it) }
     }
 
     @Composable

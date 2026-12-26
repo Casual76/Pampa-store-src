@@ -644,14 +644,25 @@ private fun QueueRow(
             }
             if (commands.isNotEmpty()) {
                 // I comandi in vista, non solo alla pressione lunga: Pausa, Riprendi, Scarica comunque, Annulla.
+                // Su un telefono da 360 dp accanto a «Scarica comunque» non ci sta un'altra parola: di «Annulla» resta il segno, e lui
+                // col testo grande va su due righe.
+                val long = commands.any { it.key == "force" }
                 FluidGlassButtonGroup {
                     commands.forEach { command ->
-                        FluidGlassButtonGroupItem(
+                        val modifier = Modifier.testTag("queue-${entry.appId}-${command.key}")
+                        if (long && command.destructive) FluidGlassButtonGroupItem(
+                            icon = command.icon,
+                            contentDescription = command.label,
+                            onClick = command.run,
+                            destructive = true,
+                            modifier = modifier,
+                        ) else FluidGlassButtonGroupItem(
                             text = command.label,
                             onClick = command.run,
                             destructive = command.destructive,
-                            leading = { Icon(command.icon, contentDescription = null) },
-                            modifier = Modifier.testTag("queue-${entry.appId}-${command.key}"),
+                            leading = if (long) null else { { Icon(command.icon, contentDescription = null) } },
+                            maxLines = if (long) 2 else 1,
+                            modifier = modifier,
                         )
                     }
                 }
