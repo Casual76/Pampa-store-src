@@ -475,6 +475,23 @@ class StoreUiPhase2Test {
     }
 
     @Test
+    fun laSchedaMostraIlNuovoCodiceDelCanaleInstallato() {
+        val base = keyVoice()
+        val entry = base.entry.copy(beta = base.entry.beta!!.copy(versionCode = 8))
+        val app = resolveStoreApps(listOf(entry)) { entry.beta!!.copy(versionCode = 7) }.single()
+        val selected = mutableListOf<Channel>()
+        compose.setContent {
+            Harness {
+                DetailScreen(app, StorePreferences(), InstallPrerequisites(), {}, { selected += it }, {}, {}, {})
+            }
+        }
+        advance(600)
+        assertActionSays("Aggiorna a 2.2.0-beta")
+        tap(action)
+        assertEquals(listOf(Channel.BETA), selected)
+    }
+
+    @Test
     fun detailActionModelCoversTheTransferStates() {
         val stable = VersionInfo("2.1.0", apkAsset = "a.apk", releaseTag = "v2.1.0")
         assertEquals(DetailAction.Install("2.1.0"), detailAction(keyVoice(installed = null), stable))
