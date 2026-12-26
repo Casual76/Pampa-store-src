@@ -818,6 +818,7 @@ class StoreEngine internal constructor(
           destination,
           packageName,
           expectedVersionName = version.version,
+          expectedVersionCode = version.versionCode,
           expectedSizeBytes = version.sizeBytes,
           expectedSha256 = version.sha256,
         ).getOrElse { error ->
@@ -946,7 +947,7 @@ class StoreEngine internal constructor(
 
   // La stessa release riprende il suo parziale; asset omonimi di app o versioni diverse hanno file distinti.
   private fun PendingApkInstall.transferId(): String = UUID.nameUUIDFromBytes(
-    listOf(appId, packageName, url, version.version, version.sizeBytes, version.sha256)
+    listOfNotNull(appId, packageName, url, version.version, version.versionCode, version.sizeBytes, version.sha256)
       .joinToString("\u0000").toByteArray(),
   ).toString()
 

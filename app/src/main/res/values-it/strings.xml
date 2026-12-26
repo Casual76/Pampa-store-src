@@ -135,6 +135,9 @@
     <string name="history_previous_release">Release precedente</string>
     <string name="history_no_apk">Senza APK</string>
     <string name="history_published">Pubblicata il %1$s</string>
+    <string name="history_reinstall_version">Reinstalla la %1$s</string>
+    <string name="history_keep_data">I tuoi dati in %1$s restano sul telefono.</string>
+    <string name="download_wrong_version">La versione scaricata non è quella scelta. Aggiorna il catalogo e riprova.</string>
     <string name="history_install_version">Installa la %1$s</string>
     <string name="release_no_notes">Questa release non porta note.</string>
     <string name="download_queued_detail">Parte appena finisce l’installazione precedente.</string>

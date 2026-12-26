@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import androidx.core.net.toUri
+import com.pampa.store.R
 import com.pampa.store.data.InstallEvent
 import com.pampa.store.data.InstallPrerequisites
 import com.pampa.store.data.VersionInfo
@@ -124,6 +125,7 @@ class AndroidAppService(private val context: Context) {
         expectedVersionName: String? = null,
         expectedSizeBytes: Long = 0L,
         expectedSha256: String = "",
+        expectedVersionCode: Long? = null,
     ): Result<PackageInfo> = runCatching {
         val verifiedSha256 = verifyApkFileMetadata(file, expectedSizeBytes, expectedSha256)
         val info = context.packageManager.archivePackageInfo(file.absolutePath)
@@ -135,6 +137,17 @@ class AndroidAppService(private val context: Context) {
             }
         }
         val actualVersion = info.versionName
+        val code = info.longVersionCodeCompat()
+        require(expectedVersionCode == null || code == expectedVersionCode) {
+            context.getString(R.string.download_wrong_version)
+        }
+        // Anche per i vecchi cataloghi senza codice, prima di consegnare il file ad Android.
+        val current = installedVersion(info.packageName)
+        if (current != null && (current.version == actualVersion || current.version == expectedVersionName)) {
+            require(current.versionCode == null || code >= current.versionCode) {
+                context.getString(R.string.downgrade_unavailable_title)
+            }
+        }
         // Se lo SHA-256 è stato verificato crittograficamente, l'identità del file è garantita
         // anche se il publisher ha pubblicato una tag/versione diversa dal versionName di Gradle.
         if (!verifiedSha256 && !expectedVersionName.isNullOrBlank() && !actualVersion.isNullOrBlank()) {

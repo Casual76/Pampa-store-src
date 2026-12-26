@@ -47,9 +47,9 @@ import com.pampa.store.data.StoreApp
 import com.pampa.store.data.StorePreferences
 import com.pampa.store.data.VersionInfo
 import com.pampa.store.data.enumOrDefault
-import com.pampa.store.data.requiresUninstallFirst
 import com.pampa.store.data.versionFor
 import com.pampa.store.util.formatBytes
+import com.pampa.store.util.versionChange
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
@@ -125,11 +125,20 @@ fun DetailScreen(
     }
     val layout = LocalStoreLayout.current
 
-    // Identità stabile della release scelta nella cronologia (version + tag + asset + data):
+    // Il publisher mette in cronologia solo le versioni precedenti.
+    val history = remember(app.entry, app.installedVersion, app.installedVersionCode) {
+        val previous = app.entry.history
+        val current = listOfNotNull(app.entry.stable, app.entry.beta).firstOrNull {
+            app.isInstalled(it) && it.apkAsset.isNotBlank() && it.releaseTag.isNotBlank()
+        }
+        if (current == null || previous.any { it.historyKey() == current.historyKey() }) previous else listOf(current) + previous
+    }
+
+    // Identità stabile della release scelta nella cronologia:
     // se un refresh aggiunge una nuova release in cima, la chiave continua a puntare allo stesso APK
     // (o sparisce chiudendo popover/avviso invece di cambiare destinazione).
     var historyPickKey by rememberSaveable(app.entry.id) { mutableStateOf<String?>(null) }
-    val pickedVersion = historyPickKey?.let { key -> app.entry.history.firstOrNull { it.historyKey() == key } }
+    val pickedVersion = historyPickKey?.let { key -> history.firstOrNull { it.historyKey() == key } }
     val historyOrigins = remember(app.entry.id) { mutableMapOf<String, Rect>() }
 
     // Dove torna il pannello quando si chiude.
@@ -141,7 +150,7 @@ fun DetailScreen(
 
     // Il ritorno a una versione più vecchia, in attesa del sì: chiave stabile della release scelta.
     var downgradeKey by rememberSaveable(app.entry.id) { mutableStateOf<String?>(null) }
-    val downgradeVersion = downgradeKey?.let { key -> app.entry.history.firstOrNull { it.historyKey() == key } }
+    val downgradeVersion = downgradeKey?.let { key -> history.firstOrNull { it.historyKey() == key } }
     // La schermata aperta nel visore, -1 se chiuso.
     var viewerPage by rememberSaveable(app.entry.id) { mutableIntStateOf(-1) }
 
@@ -372,7 +381,7 @@ fun DetailScreen(
             if (changelog != null) item { changelogSection(Modifier.fillMaxWidth()) }
         }
 
-        if (app.entry.history.isNotEmpty()) {
+        if (history.isNotEmpty()) {
             item {
                 FluidSectionHeader(
                     title = stringResource(R.string.detail_history),
@@ -382,13 +391,13 @@ fun DetailScreen(
             // Una lista lunga in pannelli di vetro da otto righe che sembrano uno solo: e' la meccanica
             // dell'engine (`fluidGlassGroups`), la stessa di ClasseViva da cui l'avevamo portata.
             fluidGlassGroups(
-                items = app.entry.history.withIndex().toList(),
+                items = history.withIndex().toList(),
                 key = "history",
             ) { (_, version) ->
                 val releaseKey = version.historyKey()
                 HistoryRow(
                     version = version,
-                    isCurrent = version.version == app.installedVersion,
+                    isCurrent = app.isInstalled(version),
                     isPicked = { historyPickKey == releaseKey },
                     onMeasured = { rect -> historyOrigins[releaseKey] = rect },
                     onPick = {
@@ -411,12 +420,11 @@ fun DetailScreen(
     ) { version ->
         HistoryVersionPane(
             version = version,
-            installedVersion = app.installedVersion,
-            appName = app.entry.name,
+            app = app,
             onInstall = {
                 val key = version.historyKey()
                 historyPickKey = null
-                if (requiresUninstallFirst(app.installedVersion, version.version)) {
+                if (app.isDowngrade(version)) {
                     // Tornare indietro toglie i dati dell'app: prima del tocco che lo fa serve un sì esplicito.
                     downgradeKey = key
                 } else {
@@ -458,7 +466,7 @@ fun DetailScreen(
 }
 
 private fun VersionInfo.historyKey(): String =
-    listOf(version, releaseTag, apkAsset, releaseDate).joinToString("\u0000")
+    listOf(version, versionCode, releaseTag, apkAsset, releaseDate).joinToString("\u0000")
 
 @Composable
 internal fun channelLabel(channel: Channel): String = stringResource(
@@ -647,7 +655,7 @@ private fun HistoryRow(
                 else -> FluidStatusBadge(stringResource(R.string.history_no_apk), tone = FluidTone.Neutral)
             }
         },
-        onClick = if (installable && !isCurrent) onPick else null,
+        onClick = if (installable) onPick else null,
         modifier = Modifier
             .fluidExpandOrigin(open = isPicked, onMeasured = onMeasured)
             .testTag("history-${version.version}"),
@@ -663,20 +671,20 @@ private fun HistoryRow(
 @Composable
 private fun HistoryVersionPane(
     version: VersionInfo,
-    installedVersion: String?,
-    appName: String,
+    app: StoreApp,
     onInstall: () -> Unit,
 ) {
-    val isDowngrade = requiresUninstallFirst(installedVersion, version.version)
+    val reinstall = app.isInstalled(version)
     // fillMaxWidth + padding come nella galleria dell'engine: il pannello e' una card di larghezza
     // fissa, e un contenuto che non la riempie le lascia decidere la propria misura su niente.
     Column(
         modifier = Modifier.fillMaxWidth().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (installedVersion != null) {
+        if (app.installedVersion != null) {
             Text(
-                text = "$installedVersion → ${version.version}",
+                text = if (reinstall) stringResource(R.string.history_keep_data, app.entry.name)
+                    else versionChange(app.installedVersion, version.version, app.installedVersionCode, version.versionCode),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -699,16 +707,16 @@ private fun HistoryVersionPane(
             maxLines = 10,
             overflow = TextOverflow.Ellipsis,
         )
-        if (isDowngrade) {
+        if (app.isDowngrade(version)) {
             FluidInlineMessage(
                 title = stringResource(R.string.downgrade_unavailable_title),
-                message = stringResource(R.string.downgrade_unavailable_message, appName),
+                message = stringResource(R.string.downgrade_unavailable_message, app.entry.name),
                 tone = FluidTone.Warning,
             )
             return@Column
         }
         FluidButton(
-            text = stringResource(R.string.history_install_version, version.version),
+            text = stringResource(if (reinstall) R.string.history_reinstall_version else R.string.history_install_version, version.version),
             onClick = onInstall,
             style = FluidButtonStyle.Filled,
             fillWidth = true,
