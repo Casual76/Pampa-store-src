@@ -106,7 +106,7 @@ class EightDownloadsTest {
                     // Quello che Android leggerà nell'APK, pronto prima che il file arrivi.
                     val target = File(File(context.noBackupFilesDir, "downloads"), records.load().last { it.request.tag == id }.id + ".apk")
                     shadowOf(context.packageManager).setPackageArchiveInfo(
-                        target.absolutePath, PackageInfo().apply { packageName = item.packageName; versionName = "4.0.0" },
+                        target.absolutePath, PackageInfo().apply { packageName = item.packageName; versionName = "4.0.0"; longVersionCode = 99L },
                     )
                     return MockResponse().setBody(Buffer().apply { item.file.inputStream().use(::readFrom) })
                 }
