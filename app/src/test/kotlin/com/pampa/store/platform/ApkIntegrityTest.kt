@@ -126,6 +126,28 @@ class ApkArchiveValidationTest {
     }
 
     @Test
+    fun dopoLaVerificaAccettaStessoCodiceONuovoMaNonUnRitornoIndietro() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = folder.newFile("example.apk").apply { writeText("abc") }
+        val manager = shadowOf(context.packageManager)
+        val service = AndroidAppService(context)
+        fun apk(code: Long) = PackageInfo().apply {
+            packageName = "dev.pampa.example"
+            versionName = "1.2.0"
+            longVersionCode = code
+        }
+        manager.installPackage(apk(7))
+        fun check(code: Long, expected: Long?) = apk(code).let {
+            manager.setPackageArchiveInfo(file.absolutePath, it)
+            service.validateApk(file, it.packageName, it.versionName, 3L, sha256Hex(file), expected)
+        }
+        assertTrue(check(7, 7).isSuccess)
+        assertTrue(check(8, 8).isSuccess)
+        assertTrue(check(6, null).isFailure)
+        assertTrue(check(7, 8).isFailure)
+    }
+
+    @Test
     fun validatesAndroidPackageAndVersionAfterCheckingFileMetadata() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val file = folder.newFile("example.apk").apply { writeText("abc") }

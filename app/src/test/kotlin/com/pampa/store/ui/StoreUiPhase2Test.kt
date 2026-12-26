@@ -446,6 +446,33 @@ class StoreUiPhase2Test {
     }
 
     @Test
+    fun reinstallaLaVersioneDelCanaleAncheSeMancaDallaCronologia() {
+        val app = keyVoice(installed = "2.1.0")
+        val calls = mutableListOf<VersionInfo>()
+        compose.setContent {
+            Harness {
+                DetailScreen(
+                    app = app.copy(entry = app.entry.copy(history = emptyList())),
+                    preferences = StorePreferences(),
+                    prerequisites = InstallPrerequisites(),
+                    onBack = {},
+                    onInstall = { error("Serve la versione scelta") },
+                    onInstallVersion = { calls += it },
+                    onOpen = {},
+                    onOpenInstallSettings = {},
+                )
+            }
+        }
+        advance(600)
+        scrollIntoView(hasTestTag("history-2.1.0"))
+        tap(hasTestTag("history-2.1.0"))
+        advance(900)
+        assertTrue(count(hasText("Reinstalla la 2.1.0")) > 0)
+        tap(hasTestTag("history-install"))
+        assertEquals(listOf(app.entry.stable), calls)
+    }
+
+    @Test
     fun detailActionModelCoversTheTransferStates() {
         val stable = VersionInfo("2.1.0", apkAsset = "a.apk", releaseTag = "v2.1.0")
         assertEquals(DetailAction.Install("2.1.0"), detailAction(keyVoice(installed = null), stable))

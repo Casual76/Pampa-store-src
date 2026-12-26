@@ -28,6 +28,30 @@ class QueuedVersionTest {
     fun cleanUp() = runBlocking { StorePersistence(app).writePendingApkInstalls(emptyList()) }
 
     @Test
+    fun stessoNomeBloccaIlCodicePrecedenteMaLasciaReinstallareQuelloInUso() = runBlocking {
+        val entry = fixtureApp()
+        val current = entry.stable!!.copy(versionCode = 7)
+        shadowOf(app.packageManager).apply {
+            setCanRequestPackageInstalls(true)
+            installPackage(PackageInfo().apply {
+                packageName = entry.packageName
+                versionName = current.version
+                longVersionCode = 7
+            })
+        }
+        StoreEngineFixture(app, listOf(entry)).use { fixture ->
+            fixture.catalogReady()
+            val engine = fixture.engine
+            engine.installVersion(entry.id, current.copy(versionCode = 6))
+            assertTrue(engine.uiState.value.updateQueue.isEmpty())
+            engine.installVersion(entry.id, current)
+            assertEquals(current, engine.uiState.value.updateQueue.single().explicitVersion)
+            assertNull(engine.uiState.value.pendingReinstall)
+            assertNull(shadowOf(app).nextStartedActivity)
+        }
+    }
+
+    @Test
     fun laCronologiaNonDisinstallaConUnAggiornamentoInCoda() = runBlocking {
         val b = fixtureApp("seconda", version = "3.0")
         shadowOf(app.packageManager).apply {
