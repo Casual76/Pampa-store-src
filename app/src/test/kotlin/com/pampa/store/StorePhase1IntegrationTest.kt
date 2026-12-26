@@ -473,6 +473,54 @@ class StorePhase1IntegrationTest {
     }
 
     @Test
+    @Config(sdk = [32])
+    fun scaricaComunqueValePerChiAspettaEPerChiParteDopoMaSoloNelloStessoGruppo() = runBlocking<Unit> {
+        allowApkInstallation()
+        val entries = listOf("alpha", "bravo", "charlie", "delta").map { fixtureApp(it) }
+        entries.forEach { entry ->
+            shadowOf(app.packageManager).installPackage(android.content.pm.PackageInfo().apply {
+                packageName = entry.packageName
+                versionName = "1.0"
+            })
+        }
+        val records = InMemoryFluidTransferStore()
+        val transfers = FluidTransfers(records, conditions = { FluidConditions(roaming = true) }, conditionChanges = null)
+        MockWebServer().use { server ->
+            repeat(entries.size) { server.enqueue(MockResponse().setBody("abc")) }
+            server.start()
+            StoreEngineFixture(app, entries, server.url("/apk").toString(), records = records, transfers = transfers).use { fixture ->
+                fixture.catalogReady()
+                val engine = fixture.engine
+                val group = entries.take(3)
+                assertEquals(3, engine.updateSelected(group.map { it.id }.toSet()))
+                for (entry in group.take(2)) {
+                    val request = fixture.waitForDownload(entry.id).request
+                    fixture.registerArchive(request.file, entry.packageName, entry.stable!!.version)
+                    transfers.runQueue()
+                    fixture.waitForState(entry.id) { it is DownloadState.Waiting }
+                }
+                engine.forceTransfer(fixture.waitForDownload(group.first().id).request.id)
+                val last = fixture.waitForDownload(group.last().id).request
+                fixture.registerArchive(last.file, group.last().packageName, group.last().stable!!.version)
+                // Come WorkManager, esegui anche il giro richiesto quando la terza app arriva in attesa.
+                withTimeout(10_000) {
+                    while (engine.uiState.value.updateQueue.any { !it.isFinished }) {
+                        transfers.settle()
+                        transfers.runQueue()
+                        kotlinx.coroutines.delay(20)
+                    }
+                }
+                assertTrue(engine.uiState.value.updateQueue.all { it.isDone })
+                engine.updateOne(entries.last().id)
+                fixture.waitForDownload(entries.last().id)
+                transfers.runQueue()
+                fixture.waitForState(entries.last().id) { it is DownloadState.Waiting }
+                assertEquals(3, server.requestCount)
+            }
+        }
+    }
+
+    @Test
     fun mainActivityDoesNotReplayRouteOnRecreationAndSurvivesMalformedExtras() {
         val updates = Intent(Intent.ACTION_VIEW, Uri.parse(StoreDeepLinks.UPDATES)).setPackage(app.packageName)
         Robolectric.buildActivity(MainActivity::class.java, updates).use { controller ->
