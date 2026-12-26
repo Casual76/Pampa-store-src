@@ -642,7 +642,15 @@ class StoreUiPhase2Test {
     fun unTastoSoloSbloccaTuttaLaCodaEDiceQuanteSono() {
         val calls = mutableListOf<String>()
         fun waiting(id: String) = QueueEntry(id, id, Channel.STABLE, "2.0", DownloadState.Waiting("Roaming", id, canForce = true))
-        var queue by mutableStateOf(listOf(waiting("a"), waiting("b"), QueueEntry("c", "c", Channel.STABLE, "2.0")))
+        var queue by mutableStateOf(
+            listOf(
+                waiting("a"),
+                waiting("b"),
+                // Appena partita: è ancora ferma, e conta come le altre. Quella in pausa l'ha fermata la persona, e non conta.
+                QueueEntry("c", "c", Channel.STABLE, "2.0", started = true),
+                QueueEntry("d", "d", Channel.STABLE, "2.0", DownloadState.Paused(0.5f, 1, 2, transferId = "d")),
+            ),
+        )
         compose.setContent {
             Harness {
                 UpdatesScreen(

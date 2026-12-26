@@ -324,7 +324,7 @@ fun UpdatesScreen(
                 }
             }
             // Ferme per la rete: il sì vale per quelle in coda adesso, e il tasto dice quante sono.
-            val held = queue.count { it.isWaiting || it.state is DownloadState.Waiting }
+            val held = queue.count(QueueEntry::isHeld)
             if (held > 1 && queue.any { (it.state as? DownloadState.Waiting)?.canForce == true }) {
                 item {
                     FluidButton(

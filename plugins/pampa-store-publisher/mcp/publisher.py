@@ -425,8 +425,11 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         version_code = android_apk.phone_version_code(
             apk_path, getattr(args, "build_tools", ""), from_mcp=getattr(args, "from_mcp", False),
         )
-    previous_code = (((app_manifest or {}).get("app") or {}).get(channel) or {}).get("versionCode")
-    if version_code is not None and isinstance(previous_code, int) and version_code < previous_code:
+    # Una stabile prende anche il posto della beta: il codice non deve scendere per nessuno dei due canali.
+    published = (app_manifest or {}).get("app") or {}
+    codes = [(published.get(name) or {}).get("versionCode") for name in ({channel, "beta"} if channel == "stable" else {channel})]
+    previous_code = max((code for code in codes if isinstance(code, int)), default=None)
+    if version_code is not None and previous_code is not None and version_code < previous_code:
         raise SkillError(f"versionCode {version_code} è più basso di quello pubblicato ({previous_code}): Android non lo installerebbe.")
     check_expected_sha256(getattr(args, "expected_sha256", ""), apk_path, apk_stats)
     in_manifest = again and app_manifest["app"][channel].get("sha256") == apk_stats["sha256"]

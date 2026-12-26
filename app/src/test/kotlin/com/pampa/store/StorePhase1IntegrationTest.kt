@@ -37,7 +37,6 @@ import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
 import io.ktor.client.engine.mock.respond
 import dev.antigravity.fluidengine.foundation.FluidConditionReason
 import dev.antigravity.fluidengine.foundation.FluidConditions
-import dev.antigravity.fluidengine.foundation.FluidWork
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferFailure
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferState
@@ -473,33 +472,44 @@ class StorePhase1IntegrationTest {
         }
     }
 
-    /** Cominciato con la 2.0.0, che in roaming non aspettava: dopo l'aggiornamento vale la regola nuova, e il parziale resta. */
     @Test
     @Config(sdk = [32])
-    fun unDownloadCominciatoPrimaPrendeLaRegolaNuova() = runBlocking<Unit> {
+    fun svuotareLaCodaDimenticaAncheIlSiGiaDato() = runBlocking<Unit> {
         allowApkInstallation()
         val entry = fixtureApp()
         val records = InMemoryFluidTransferStore()
-        var network = FluidConditions()
-        fun transfers() = FluidTransfers(records, conditions = { network }, conditionChanges = null)
-        val request = StoreEngineFixture(app, listOf(entry), records = records, transfers = transfers()).use { fixture ->
-            fixture.catalogReady()
-            fixture.engine.installApp(entry.id, Channel.STABLE)
-            val request = fixture.waitForDownload(entry.id).request
-            fixture.engine.pauseTransfer(request.id)
-            fixture.waitForState(entry.id) { it is DownloadState.Paused }
-            fixture.transfers.updateConditions(request.id) { it.copy(work = FluidWork.custom("vecchio")) }
-            fixture.transfers.settle()
-            request
-        }
-        network = FluidConditions(roaming = true)
-        StoreEngineFixture(app, listOf(entry), records = records, transfers = transfers()).use { fixture ->
-            fixture.waitForState(entry.id) { it is DownloadState.Paused }
-            fixture.engine.resumeTransfer(request.id)
-            fixture.transfers.settle()
-            fixture.transfers.runQueue()
-            fixture.waitForState(entry.id) { it is DownloadState.Waiting }
-            assertEquals(listOf(FluidConditionReason.Roaming), fixture.transfers.item(request.id)?.waitingFor)
+        val transfers = FluidTransfers(
+            records,
+            config = dev.antigravity.fluidengine.transfer.FluidTransferConfig(maxAutoRetries = 0),
+            conditions = { FluidConditions(roaming = true) },
+            conditionChanges = null,
+        )
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.start()
+            StoreEngineFixture(app, listOf(entry), server.url("/apk").toString(), records = records, transfers = transfers).use { fixture ->
+                fixture.catalogReady()
+                val engine = fixture.engine
+                engine.installApp(entry.id, Channel.STABLE)
+                val id = fixture.waitForDownload(entry.id).request.id
+                transfers.runQueue()
+                fixture.waitForState(entry.id) { it is DownloadState.Waiting }
+                engine.forceTransfer(id)
+                transfers.settle()
+                transfers.runQueue()
+                fixture.waitForState(entry.id) { it is DownloadState.Error }
+
+                engine.clearQueue()
+                engine.installApp(entry.id, Channel.STABLE)
+                withTimeout(10_000) {
+                    while (engine.uiState.value.updateQueue.none { it.state is DownloadState.Waiting }) {
+                        transfers.settle()
+                        transfers.runQueue()
+                        kotlinx.coroutines.delay(20)
+                    }
+                }
+                assertEquals("In roaming si chiede di nuovo", 1, server.requestCount)
+            }
         }
     }
 

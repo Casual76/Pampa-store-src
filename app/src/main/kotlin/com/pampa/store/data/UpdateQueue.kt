@@ -39,6 +39,9 @@ data class QueueEntry(
 
     val isWaiting: Boolean get() = state is DownloadState.Queued && !started
 
+    /** Ferma ad aspettare la rete o il suo turno: è a queste che si rivolge «Scarica comunque tutte». */
+    val isHeld: Boolean get() = state is DownloadState.Queued || state is DownloadState.Waiting
+
     val isFailed: Boolean get() = state is DownloadState.Error
 
     val isDone: Boolean get() = state is DownloadState.Installed
