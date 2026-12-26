@@ -215,6 +215,56 @@ class StoreUnreadableFilesTest {
         assertEquals(setOf("Bruno", "Carla"), phone.contacts().toSet())
     }
 
+    /** Engine R39.5 · Un elenco rovinato riparte segnato, e l'engine non lo esporta: prima si riprende la copia, poi sale tutto. */
+    @Test
+    fun aRestartedListTakesTheServerCopyAndThenIsSent() = runBlocking {
+        val code = RecoveryCode.generate()
+        val phone = phoneWithBruno(code)
+        phone.befriend("Dario")
+        val dario = phone.client.snapshot().contacts.values.single { it.name == "Dario" }.card.mailbox
+        phone.client.block(dario)
+        phone.host.people.syncCopies()
+
+        phone.breakTheList()
+        phone.befriend("Carla")
+        assertTrue(phone.client.rubricaRestarted)
+        phone.host.people.syncCopies()
+
+        assertFalse(phone.client.rubricaRestarted)
+        for (device in listOf(phone, phone.secondDevice(code))) {
+            assertEquals(setOf("Bruno", "Carla"), device.contacts().toSet())
+            assertTrue("Chi era bloccato resta bloccato", dario in device.client.snapshot().blocked)
+        }
+    }
+
+    /** Il segno si toglie da soli in un caso solo: il server ha risposto per intero, e una copia da coprire non ce l'ha. */
+    @Test
+    fun aRestartedListWithoutAServerCopyIsSentOnlyAfterAFullAnswer() = runBlocking {
+        val phone = phoneWithBruno(RecoveryCode.generate())
+        val versions = Json.parseToJsonElement(File(phone.root, "people/sync-versions.json").readText()) as JsonObject
+        phone.breakTheList()
+        phone.account.requests.clear()
+        val read = "GET /v1/sync/rubrica"
+
+        phone.account.before = { if (it == read) throw IOException("rete caduta") }
+        phone.host.people.syncCopies()
+        phone.account.before = {}
+        phone.account.extraRoutes = mapOf(read to buildJsonObject {})
+        phone.host.people.syncCopies()
+        assertEquals("Dopo un errore o una risposta a metà non si manda niente", 0, phone.account.sentLists())
+        assertTrue(phone.client.rubricaRestarted)
+
+        val deleted = buildJsonObject {
+            putJsonArray("records") {
+                addJsonObject { put("recordId", "contatti"); put("version", versions.number("rubrica")); put("deleted", true) }
+            }
+        }
+        phone.account.extraRoutes = mapOf(read to deleted)
+        phone.host.people.syncCopies()
+        assertEquals(1, phone.account.sentLists())
+        assertFalse(phone.client.rubricaRestarted)
+    }
+
     /** Anche se lo Store si chiude fra lo stato ripartito da vuoto e il caricamento dopo. */
     @Test
     fun anEmptiedContactListIsStillRememberedAfterARestart() = runBlocking {
