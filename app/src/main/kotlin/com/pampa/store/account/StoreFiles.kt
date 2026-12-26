@@ -9,15 +9,7 @@ import java.nio.file.attribute.BasicFileAttributes
 
 // E-318 · «Non c'è» e «adesso non si legge» sono due risposte diverse, e `File.exists()` le confonde: dice falso anche per un
 // errore di passaggio. Qui «assente» è solo quello che il sistema dice assente; il resto è un'eccezione, cioè «riprova dopo».
-// Nel dubbio non si cancella e non si crea niente. Quando lo Store passa all'engine R39.5, [readOrAbsent] diventa la sua.
-
-/** I byte del file, o `null` solo se di sicuro non c'è. */
-@Throws(IOException::class)
-internal fun File.readOrAbsent(): ByteArray? = try {
-    Files.readAllBytes(toPath())
-} catch (_: NoSuchFileException) {
-    null
-}
+// Nel dubbio non si cancella e non si crea niente. Per i byte di un file c'è `readOrAbsent` dell'engine, con la stessa regola.
 
 /** Falso solo se di sicuro non c'è. */
 @Throws(IOException::class)

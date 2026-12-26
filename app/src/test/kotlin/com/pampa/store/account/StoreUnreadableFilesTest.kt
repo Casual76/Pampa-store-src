@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.account.host.custody.DoorSecret
 import dev.antigravity.fluidengine.account.host.custody.RecoveryCode
+import dev.antigravity.fluidengine.foundation.readOrAbsent
 import dev.antigravity.fluidengine.people.testing.FakePeopleServer
 import java.io.File
 import java.io.IOException
@@ -48,17 +49,17 @@ class StoreUnreadableFilesTest {
     @Test
     fun onlyAMissingFileIsAbsent() {
         val file = File(folder.root, "file")
-        assertNull(file.readOrAbsent())
+        assertNull(readOrAbsent(file))
         assertFalse(file.presentOrThrow())
         assertTrue(file.surelyEmpty())
         file.writeText("ciao")
         file.whileUnreadable {
             assertFalse("È proprio questa la risposta che inganna", file.exists())
-            assertThrows(IOException::class.java) { file.readOrAbsent() }
+            assertThrows(IOException::class.java) { readOrAbsent(file) }
             assertThrows(IOException::class.java) { file.presentOrThrow() }
             assertFalse(file.surelyEmpty())
         }
-        assertEquals("ciao", file.readOrAbsent()?.decodeToString())
+        assertEquals("ciao", readOrAbsent(file)?.decodeToString())
     }
 
     @Test

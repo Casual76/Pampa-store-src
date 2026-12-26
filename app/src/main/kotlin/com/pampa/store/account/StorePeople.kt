@@ -14,6 +14,7 @@ import dev.antigravity.fluidengine.account.crypto.PampaBase64
 import dev.antigravity.fluidengine.account.crypto.PampaSeals.SealKdf
 import dev.antigravity.fluidengine.account.host.AppPolicy
 import dev.antigravity.fluidengine.account.host.HostSession
+import dev.antigravity.fluidengine.foundation.readOrAbsent
 import dev.antigravity.fluidengine.people.ContactNotice
 import dev.antigravity.fluidengine.people.ContactVia
 import dev.antigravity.fluidengine.people.OutboxScheduler
@@ -447,7 +448,7 @@ internal class StorePeople(
 
     /** Un file vuoto è una scrittura rimasta a metà, non un proprietario che manca. */
     private fun readOwner(): OwnerRead = try {
-        when (val text = ownerFile.readOrAbsent()?.decodeToString()?.trim()) {
+        when (val text = readOrAbsent(ownerFile)?.decodeToString()?.trim()) {
             null -> OwnerRead.Missing
             "" -> OwnerRead.Unreadable
             else -> OwnerRead.Present(text)
@@ -1178,7 +1179,7 @@ internal class StorePeople(
             peopleDir.mkdirs()
             // Se esiste già un segno per lo stesso account (es. ripresa dopo risposta persa quando il server è già
             // sull'epoca nuova), conserviamo l'epoca di partenza più bassa per non saltare il reset persona.
-            val existing = pendingResetFile.readOrAbsent()?.decodeToString()?.split('|', limit = 3)
+            val existing = readOrAbsent(pendingResetFile)?.decodeToString()?.split('|', limit = 3)
             val keptEpoch = if (existing != null && existing.size == 3 && existing[0] == accountId) {
                 existing[1].toIntOrNull()?.let { minOf(it, epochBeforeReset) } ?: epochBeforeReset
             } else {
@@ -1192,7 +1193,7 @@ internal class StorePeople(
     /** Riprende un reset persona interrotto dopo che la custodia salvata ha superato l'epoca registrata (A4). */
     suspend fun completePendingPersonaResetIfNeeded() {
         val current = synchronized(lock) { slot } ?: return
-        val raw = runCatching { pendingResetFile.readOrAbsent()?.decodeToString() }.getOrNull() ?: return
+        val raw = runCatching { readOrAbsent(pendingResetFile)?.decodeToString() }.getOrNull() ?: return
         val parts = raw.split('|', limit = 3)
         if (parts.isEmpty() || parts[0] != current.accountId) return
         val (epochBefore, name) = if (parts.size == 3 && parts[1].toIntOrNull() != null) {

@@ -37,6 +37,7 @@ import dev.antigravity.fluidengine.account.host.server.TokenCache
 import dev.antigravity.fluidengine.account.host.server.UrlConnectionHttp
 import dev.antigravity.fluidengine.account.host.sync.AppearanceSync
 import dev.antigravity.fluidengine.account.host.sync.PlacesSync
+import dev.antigravity.fluidengine.foundation.readOrAbsent
 import dev.antigravity.fluidengine.people.OutboxScheduler
 import dev.antigravity.fluidengine.people.client.PeopleHttp
 import dev.antigravity.fluidengine.people.client.UrlPeopleHttp
@@ -274,7 +275,7 @@ internal class StoreAccountHost private constructor(
      * e se ne va solo uscendo. `null` se non si sa.
      */
     fun accountHere(): String? = signedIn()?.accountId
-        ?: runCatching { recoveryFlagFile.readOrAbsent() }.getOrNull()?.decodeToString()?.substringBefore('|', "")?.trim()?.ifEmpty { null }
+        ?: runCatching { readOrAbsent(recoveryFlagFile) }.getOrNull()?.decodeToString()?.substringBefore('|', "")?.trim()?.ifEmpty { null }
 
     /** Il segno nasce con l'ingresso, non col primo profilo arrivato: senza, [accountHere] non riconoscerebbe nessuno. */
     private fun rememberWho(accountId: String) = synchronized(stateMetaLock) {
