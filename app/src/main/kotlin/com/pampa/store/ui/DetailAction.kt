@@ -68,8 +68,9 @@ internal fun detailAction(app: StoreApp, selectedVersion: VersionInfo?): DetailA
         is DownloadState.Installed -> DetailAction.Installed(state.version, canOpen = targetInstalled)
         is DownloadState.Error -> DetailAction.Failed(state.message)
         DownloadState.Idle -> when {
-            selectedVersion == null || app.isDowngrade(selectedVersion) -> DetailAction.Unavailable
-            targetInstalled -> DetailAction.Open
+            selectedVersion == null -> DetailAction.Unavailable
+            // Chi ha già una versione più nuova di quella del canale la apre: non c'è niente da aggiornare.
+            targetInstalled || app.isDowngrade(selectedVersion) -> DetailAction.Open
             app.installedVersion != null -> DetailAction.Update(selectedVersion.version)
             else -> DetailAction.Install(selectedVersion.version)
         }

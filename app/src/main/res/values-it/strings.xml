@@ -130,8 +130,8 @@
     <string name="downgrade_confirm">Disinstalla e installa la %1$s</string>
     <string name="downgrade_inline_title">Tornare indietro disinstalla l’app</string>
     <string name="downgrade_inline_message">Android non lascia sovrascrivere una versione con una più vecchia. Ti chiedo di rimuovere %1$s, e i suoi dati se ne vanno con lei; subito dopo installo la %2$s.</string>
-    <string name="downgrade_unavailable_title">Per ora non puoi tornare a una versione precedente</string>
-    <string name="downgrade_unavailable_message">%1$s e i suoi dati restano come sono. Potrai tornare indietro con un prossimo aggiornamento dello Store.</string>
+    <string name="downgrade_unavailable_title">Questa versione è più vecchia di quella che hai</string>
+    <string name="downgrade_unavailable_message">%1$s e i suoi dati restano come sono. Se vuoi comunque questa versione, prima disinstalla l’app da Android, poi scegli la versione qui. I dati dell’app si cancellano.</string>
     <string name="history_previous_release">Release precedente</string>
     <string name="history_no_apk">Senza APK</string>
     <string name="history_published">Pubblicata il %1$s</string>
@@ -147,9 +147,9 @@
     <string name="download_installed_detail">Versione %1$s pronta.</string>
     <string name="download_error_title">Operazione non riuscita</string>
     <string name="updates_hero_eyebrow">Le tue app</string>
-    <string name="updates_size">Dati mobili · %1$.1f MB da scaricare</string>
-    <string name="updates_size_small">Dati mobili · meno di 0,1 MB da scaricare</string>
-    <string name="updates_size_unknown">Dati mobili · dimensione totale sconosciuta</string>
+    <string name="updates_size">Da scaricare: %1$.1f MB</string>
+    <string name="updates_size_small">Da scaricare: meno di 0,1 MB</string>
+    <string name="updates_size_unknown">Non so quanti MB sono da scaricare</string>
     <string name="updates_hero_description">Scarico e verifico io, un’app alla volta. Android può chiederti di confermare: resta qui fino alla fine.</string>
     <string name="updates_hero_all_done">Tutto quello che hai installato dal Pampa Store è all’ultima versione.</string>
     <string name="notifications_off_title">Notifiche disattivate</string>

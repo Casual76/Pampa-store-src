@@ -500,7 +500,7 @@ class StoreUiPhase2Test {
         val sameName = keyVoice(installed = "2.1.0").copy(installedVersionCode = 7)
         assertEquals(DetailAction.Update("2.1.0"), detailAction(sameName, stable.copy(versionCode = 8)))
         assertEquals(DetailAction.Open, detailAction(sameName, stable.copy(versionCode = 7)))
-        assertEquals(DetailAction.Unavailable, detailAction(sameName, stable.copy(versionCode = 6)))
+        assertEquals(DetailAction.Open, detailAction(sameName, stable.copy(versionCode = 6)))
         assertEquals(DetailAction.Unavailable, detailAction(keyVoice(), null))
         assertEquals(
             DetailAction.Paused(0.5f, "t"),
@@ -542,7 +542,7 @@ class StoreUiPhase2Test {
         advance(900)
         assertEquals(0, count(hasTestTag("history-install")))
         assertTrue(count(hasText("i suoi dati restano", substring = true)) > 0)
-        assertTrue(count(hasText("prossimo aggiornamento", substring = true)) > 0)
+        assertTrue(count(hasText("prima disinstalla l’app da Android", substring = true)) > 0)
         assertTrue(calls.isEmpty())
     }
 
@@ -653,7 +653,7 @@ class StoreUiPhase2Test {
             apps = listOf(known, fixtureState().apps[1])
             advance(600)
             assertEquals(0, count(hasText("4,5 MB", substring = true)))
-            assertTrue(count(hasText("totale", substring = true)) > 0)
+            assertTrue(count(hasText("Non so quanti MB", substring = true)) > 0)
         } finally {
             FluidDeviceConditions.simulate(null)
         }
