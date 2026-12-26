@@ -256,7 +256,7 @@ class StorePhase1IntegrationTest {
                 fixture.engine.installStoreUpdate()
                 val transfer = withTimeout(10_000) { transfers.items.first { it.isNotEmpty() }.single() }
                 val record = SqliteFluidTransferStore(app).use { it.load().single() }
-                fixture.registerArchive(record.request.file, app.packageName, "99.0.0")
+                fixture.registerArchive(record.request.file, app.packageName, "99.0.0", versionCode = 99L)
                 transfers.settle()
                 val info = WorkManager.getInstance(app).getWorkInfosForUniqueWork(FluidTransferWork.UniqueName)
                     .get(5, TimeUnit.SECONDS).single { it.state == WorkInfo.State.ENQUEUED }
@@ -723,6 +723,7 @@ class StorePhase1IntegrationTest {
                 shadowOf(app.packageManager).setPackageArchiveInfo(reqStore.file.absolutePath, android.content.pm.PackageInfo().apply {
                     packageName = app.packageName
                     versionName = storeVer.version
+                    longVersionCode = 99L
                 })
                 transfers.runQueue()
                 withTimeout(10_000) {

@@ -75,11 +75,13 @@ internal class StoreEngineFixture(
     private fun readRecordsFor(appId: String): FluidTransferRecord? =
         records.load().singleOrNull { it.request.tag == appId }
 
-    fun registerArchive(file: File, packageName: String, version: String) {
+    /** [versionCode] serve per lo Store: qui è installato davvero, e un APK con un codice più basso si rifiuta. */
+    fun registerArchive(file: File, packageName: String, version: String, versionCode: Long = 0L) {
         // Il fake di Robolectric intercetta l'overload con i flag int, usato fino all'API 32.
         shadowOf(context.packageManager).setPackageArchiveInfo(file.absolutePath, PackageInfo().apply {
             this.packageName = packageName
             versionName = version
+            longVersionCode = versionCode
         })
     }
 
