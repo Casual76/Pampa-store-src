@@ -222,16 +222,19 @@ def _badging(output: str, root: ET.Element, wear: bool) -> dict[str, Any]:
     if not package or not version.strip():
         raise SkillError("aapt2: packageName o versionName assente.")
     data: dict[str, Any] = {"packageName": package, "versionName": version}
+    try:
+        major = int(root.get("android:versionCodeMajor", "0"))
+        code = int(fields.get("versionCode", ""))
+    except ValueError as exc:
+        if wear:
+            raise SkillError("aapt2: versionCode assente o illeggibile.") from exc
+    else:
+        if 0 <= code < 2**32 and 0 <= major < 2**31 and (major or code):
+            data["versionCode"] = (major << 32) | code
+        elif wear:
+            raise SkillError("versionCode deve essere un intero positivo a 64 bit.")
     if wear:
         _check_single_apk(root, line)
-        try:
-            major = int(root.get("android:versionCodeMajor", "0"))
-            code = int(fields.get("versionCode", ""))
-        except ValueError as exc:
-            raise SkillError("aapt2: versionCode assente o illeggibile.") from exc
-        if not 0 <= code < 2**32 or not 0 <= major < 2**31 or not (major or code):
-            raise SkillError("versionCode deve essere un intero positivo a 64 bit.")
-        data["versionCode"] = (major << 32) | code
         levels = (("minSdk", "minSdkVersion|sdkVersion", 33), ("targetSdk", "targetSdkVersion", 35))
         for key, pattern, minimum in levels:
             level = re.search(rf"^(?:{pattern}):'(\d+)'", output, re.MULTILINE)
@@ -240,6 +243,20 @@ def _badging(output: str, root: ET.Element, wear: bool) -> dict[str, Any]:
             data[key] = int(level[1])
     _check_destination(root, package, wear, output)
     return data
+
+
+def phone_version_code(path: Path, configured: str, *, from_mcp: bool) -> int | None:
+    # Il solo telefono si può pubblicare anche senza SDK.
+    with zipfile.ZipFile(path) as archive:
+        if "AndroidManifest.xml" not in archive.namelist():
+            return None
+    try:
+        tools = build_tools_dir(configured, from_mcp=from_mcp)
+        badging = _run(tools, "aapt2", "dump", "badging", str(path))
+        tree = _xmltree(_run(tools, "aapt2", "dump", "xmltree", "--file", "AndroidManifest.xml", str(path)))
+        return _badging(badging, tree, wear=False).get("versionCode")
+    except (OSError, SkillError):
+        return None
 
 
 def check_abis(abis: list[str]) -> None:

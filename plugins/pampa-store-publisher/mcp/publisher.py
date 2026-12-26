@@ -393,6 +393,7 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         apk_path = resolve_apk_path(args, repo_root, selected_module)
         apk_stats = android_apk.inspect_apk(apk_path, tools)
         version = apk_stats["versionName"]
+        version_code = apk_stats.get("versionCode")
         if args.version and args.version != version:
             raise SkillError(f"versionName del telefono ({version}) diverso da --version.")
     else:
@@ -421,6 +422,9 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         # Come in 1296869, risolvere anche il changelog prima dell'eventuale build.
         apk_path = resolve_apk_path(args, repo_root, selected_module)
         apk_stats = inspect_apk(apk_path)
+        version_code = android_apk.phone_version_code(
+            apk_path, getattr(args, "build_tools", ""), from_mcp=getattr(args, "from_mcp", False),
+        )
     check_expected_sha256(getattr(args, "expected_sha256", ""), apk_path, apk_stats)
     in_manifest = again and app_manifest["app"][channel].get("sha256") == apk_stats["sha256"]
     if again and not in_manifest:
@@ -475,6 +479,7 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
         asset_name=asset_name,
         size_bytes=apk_stats["sizeBytes"],
         sha256=apk_stats["sha256"],
+        version_code=version_code,
     )
     if in_manifest:
         version_info = deep_copy(app_manifest["app"][channel])
@@ -1465,6 +1470,7 @@ def build_version_info(
     asset_name: str,
     size_bytes: int,
     sha256: str,
+    version_code: int | None = None,
 ) -> dict[str, Any]:
     # Both are mandatory: in-app updaters (engine-update) verify the download against
     # them, and some apps refuse an entry that lacks either.
@@ -1474,6 +1480,7 @@ def build_version_info(
         raise SkillError("APK SHA-256 is missing or malformed: cannot write a manifest entry without sha256.")
     return {
         "version": version,
+        **({"versionCode": version_code} if version_code is not None else {}),
         "releaseDate": today_string(),
         "changelog": changelog,
         "releaseTag": release_tag,
