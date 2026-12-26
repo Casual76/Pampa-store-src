@@ -415,6 +415,7 @@ internal fun PampaStoreApp(
                                         onResumeTransfer = viewModel::resumeTransfer,
                                         onForceTransfer = viewModel::forceTransfer,
                                         onForceQueue = viewModel::forceQueue,
+                                        onRetryApp = { viewModel.retryApp(it) },
                                         onCancelTransfer = viewModel::cancelTransfer,
                                         onUpdateSelected = viewModel::updateSelected,
                                         onOpenTransfers = openTransfers,

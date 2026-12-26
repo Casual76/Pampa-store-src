@@ -259,7 +259,8 @@ internal fun downloadLabel(state: DownloadState): String = when (state) {
     is DownloadState.AwaitingUser -> stringResource(R.string.status_confirm)
     is DownloadState.Installing -> stringResource(R.string.status_installing)
     is DownloadState.Installed -> stringResource(R.string.status_done)
-    is DownloadState.Error -> stringResource(R.string.status_retry)
+    // Un'etichetta non si tocca: dice com'è andata, e «Riprova» sta sul tasto.
+    is DownloadState.Error -> stringResource(if (state.code == "download_cancelled" || state.code == "aborted") R.string.status_cancelled else R.string.status_failed)
     DownloadState.Queued -> stringResource(R.string.status_queued)
     DownloadState.Idle -> stringResource(R.string.status_update)
 }

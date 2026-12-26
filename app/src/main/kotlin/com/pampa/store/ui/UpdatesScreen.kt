@@ -140,6 +140,7 @@ fun UpdatesScreen(
     onOpenTransfers: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
     onForceQueue: () -> Unit = {},
+    onRetryApp: (String) -> Unit = {},
 ) {
     val updatable = state.updatableApps
     val queue = state.updateQueue
@@ -314,6 +315,7 @@ fun UpdatesScreen(
                     queue.forEachIndexed { index, entry ->
                         QueueRow(
                             entry = entry,
+                            onRetryApp = onRetryApp,
                             onPauseTransfer = onPauseTransfer,
                             onResumeTransfer = onResumeTransfer,
                             onForceTransfer = onForceTransfer,
@@ -368,7 +370,7 @@ fun UpdatesScreen(
                 FluidListGroup(glass = true) {
                     FluidListRow(
                         title = stringResource(R.string.version_title, update.version.version),
-                        subtitle = update.version.changelog.ifBlank { stringResource(R.string.updates_store_ready) },
+                        subtitle = releaseNotes(update.version.changelog.ifBlank { stringResource(R.string.updates_store_ready) }).text,
                         meta = update.version.releaseDate.takeIf(String::isNotBlank),
                         tone = FluidTone.Primary,
                         leadingTile = false,
@@ -575,6 +577,7 @@ private data class QueueCommand(
 @Composable
 private fun QueueRow(
     entry: QueueEntry,
+    onRetryApp: (String) -> Unit,
     onPauseTransfer: (String) -> Unit,
     onResumeTransfer: (String) -> Unit,
     onForceTransfer: (String) -> Unit,
@@ -588,6 +591,9 @@ private fun QueueRow(
     // I comandi sono legati al trasferimento: senza un id (un'installazione già passata al sistema) non
     // c'è niente da mettere in pausa, e un tasto che non fa niente è peggio di nessun tasto.
     val commands: List<QueueCommand> = when (state) {
+        is DownloadState.Error -> listOf(
+            QueueCommand("retry", stringResource(R.string.status_retry), FluidIcons.Replay, false) { onRetryApp(entry.appId) },
+        )
         is DownloadState.Downloading -> state.transferId?.let { id ->
             listOf(
                 QueueCommand("pause", pause, FluidIcons.Pause, false) { onPauseTransfer(id) },
@@ -608,7 +614,7 @@ private fun QueueRow(
         }.orEmpty()
         else -> emptyList()
     }
-    // Il tocco sulla riga fa la cosa ovvia: pausa mentre scarica, riprendi in pausa, forza in attesa.
+    // Il tocco sulla riga fa la cosa ovvia: pausa mentre scarica, riprendi in pausa, forza in attesa, riprova dopo un errore.
     val primary = commands.firstOrNull { !it.destructive }
     FluidListRow(
         title = entry.name,
@@ -684,7 +690,7 @@ private fun UpdateDetailPane(app: StoreApp, onUpdate: () -> Unit, onOpenDetail: 
             color = MaterialTheme.colorScheme.primary,
         )
         Text(
-            text = version?.changelog?.takeIf(String::isNotBlank) ?: stringResource(R.string.release_no_notes),
+            text = releaseNotes(version?.changelog.orEmpty().ifBlank { stringResource(R.string.release_no_notes) }),
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 12,
             overflow = TextOverflow.Ellipsis,

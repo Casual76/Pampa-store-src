@@ -362,7 +362,7 @@ fun DetailScreen(
                 FluidSectionHeader(stringResource(R.string.detail_whats_new))
                 FluidCard(glass = true) {
                     Text(
-                        text = changelog.orEmpty(),
+                        text = releaseNotes(changelog.orEmpty()),
                         modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.bodyLarge,
                     )
@@ -647,7 +647,7 @@ private fun HistoryRow(
     FluidListRow(
         title = stringResource(R.string.version_title, version.version),
         subtitle = version.releaseDate.ifBlank { stringResource(R.string.history_previous_release) },
-        meta = version.changelog.takeIf(String::isNotBlank),
+        meta = version.changelog.takeIf(String::isNotBlank)?.let { releaseNotes(it).text },
         tone = if (isCurrent) FluidTone.Success else FluidTone.Neutral,
         badge = {
             when {
@@ -703,7 +703,7 @@ private fun HistoryVersionPane(
             )
         }
         Text(
-            text = version.changelog.takeIf(String::isNotBlank) ?: stringResource(R.string.release_no_notes),
+            text = releaseNotes(version.changelog.ifBlank { stringResource(R.string.release_no_notes) }),
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 10,
             overflow = TextOverflow.Ellipsis,

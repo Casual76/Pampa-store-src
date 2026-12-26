@@ -142,7 +142,7 @@ fun HomeScreen(
                 item {
                     FluidInlineMessage(
                         title = stringResource(R.string.home_store_update_title, update.version.version),
-                        message = update.version.changelog.ifBlank { stringResource(R.string.home_store_update_message) },
+                        message = releaseNotes(update.version.changelog.ifBlank { stringResource(R.string.home_store_update_message) }).text,
                         tone = FluidTone.Primary,
                         onClick = onShowUpdates,
                         leading = { Icon(noticeIcon(FluidTone.Primary), contentDescription = null) },

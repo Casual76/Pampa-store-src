@@ -68,6 +68,10 @@ class NarrowPhoneTest {
     @After
     fun tearDown() = FluidGlassDiagnostics.resetForTesting()
 
+    private companion object {
+        const val Notes = "Una grafica nuova, anche per i tablet.\n\n- **Vetro nuovo ovunque:** barra e menu.\n\n## Correzioni\n- Il codice `eid` si legge."
+    }
+
     private val names = listOf("Classeviva Expressive", "Fluid Glass", "Fluid Transit", "Fluidify", "FluidWeather", "Pampa Sounds", "PampAI")
 
     private fun state(done: Int? = null, storeUpdate: Boolean = false): StoreUiState {
@@ -79,7 +83,7 @@ class NarrowPhoneTest {
                 else -> DownloadState.Queued
             }
         }
-        val latest = VersionInfo("8.0.0", releaseTag = "v8", apkAsset = "a.apk", releaseDate = "2027-01-01", changelog = "Una grafica nuova, anche per i tablet.")
+        val latest = VersionInfo("8.0.0", releaseTag = "v8", apkAsset = "a.apk", releaseDate = "2027-01-01", changelog = Notes)
         return StoreUiState(
             isLoading = false, catalogChecked = true, prerequisites = InstallPrerequisites(canInstallPackages = true),
             apps = names.mapIndexed { i, name ->
@@ -114,6 +118,8 @@ class NarrowPhoneTest {
             val found = brokenWords()
             assertTrue("$name: nessun testo misurato", measured > 5)
             if (found.isNotEmpty()) broken[name] = found
+            // I segni con cui si scrivono le novità su GitHub non sono testo da leggere.
+            assertEquals(name, emptyList<String>(), texts().map { it.layoutInput.text.text }.filter { "**" in it || "## " in it || "`" in it })
         }
         assertEquals(emptyMap<String, List<String>>(), broken)
     }
@@ -155,6 +161,22 @@ class NarrowPhoneTest {
         }
         val cancel = compose.onNode(hasTestTag("queue-a2-cancel")).fetchSemanticsNode()
         assertEquals("Il segno ha un nome", listOf("Annulla"), cancel.config[SemanticsProperties.ContentDescription])
+    }
+
+    /** «Riprova» in rosso sembrava un tasto e non lo era: ora la riga dice com'è andata, e il tasto c'è. */
+    @Test
+    fun aFailedAppSaysHowItWentAndCanBeRetriedFromItsRow() {
+        val retried = mutableListOf<String>()
+        val queue = listOf("download_cancelled" to "Download annullato.", "download_failed" to "Download non riuscito.").mapIndexed { i, (code, message) ->
+            QueueEntry("a$i", names[i], Channel.STABLE, "8.0.0", DownloadState.Error(message, code))
+        }
+        show { UpdatesScreen(state().copy(updateQueue = queue), {}, {}, {}, {}, {}, {}, {}, {}, {}, onRetryApp = { retried += it }) }
+        settle()
+        val shown = texts().map { it.layoutInput.text.text }
+        assertEquals(listOf(1, 1, 2), listOf("Annullato", "Non riuscito", "Riprova").map { text -> shown.count { it == text } })
+        compose.onNode(hasTestTag("queue-a1-retry")).performClick()
+        settle()
+        assertEquals(listOf("a1"), retried)
     }
 
     /** Un telefono alto 780 dp: in cima il tasto che galleggia copriva i comandi, con la stessa scritta. */

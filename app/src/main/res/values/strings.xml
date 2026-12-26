@@ -46,6 +46,8 @@
     <string name="status_installing_long">Installing</string>
     <string name="status_done">Done</string>
     <string name="status_retry">Retry</string>
+    <string name="status_failed">Failed</string>
+    <string name="status_cancelled">Cancelled</string>
     <string name="status_queued">Queued</string>
     <string name="status_queued_long">In the queue</string>
     <string name="status_active">On</string>
