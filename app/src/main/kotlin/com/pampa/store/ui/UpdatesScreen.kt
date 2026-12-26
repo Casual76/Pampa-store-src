@@ -29,12 +29,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pampa.store.R
 import com.pampa.store.data.DownloadState
 import com.pampa.store.data.QueueEntry
@@ -42,6 +44,8 @@ import com.pampa.store.data.STORE_APP_ID
 import com.pampa.store.data.StoreApp
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.versionFor
+import com.pampa.store.platform.mobileDownloadSize
+import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
 import dev.antigravity.fluidengine.ui.fluid.FluidCheckbox
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
@@ -147,6 +151,10 @@ fun UpdatesScreen(
         updatable.forEach { add(it.entry.id) }
     }
     val selection = UpdateSelection(candidates, excluded)
+    val network by FluidDeviceConditions.state.collectAsStateWithLifecycle()
+    val mobileSize = if ((network.metered || network.roaming) && !selection.isNone) {
+        LocalContext.current.mobileDownloadSize(state.updateDownloadBytes(selection.selected))
+    } else null
     val hasFailures = queue.any(QueueEntry::isFailed)
     val hasPending = queue.any { it.isWaiting || it.isPausedOrWaiting || it.isFinished }
     val updateSelection: () -> Unit = {
@@ -179,7 +187,7 @@ fun UpdatesScreen(
     FluidScreen(
         title = stringResource(R.string.tab_updates),
         listState = listState,
-        subtitle = updatesSubtitle(total, queue),
+        subtitle = if (capsuleNeeded && mobileSize != null) mobileSize else updatesSubtitle(total, queue),
         titleFacets = listOf(
             pluralStringResource(R.plurals.facet_waiting, total, total),
             pluralStringResource(R.plurals.facet_installed, state.installedCount, state.installedCount),
@@ -233,7 +241,7 @@ fun UpdatesScreen(
                 eyebrow = stringResource(R.string.updates_hero_eyebrow),
                 value = total.toString(),
                 title = pluralStringResource(R.plurals.updates_ready, total),
-                description = stringResource(
+                description = mobileSize ?: stringResource(
                     if (total > 0) R.string.updates_hero_description else R.string.updates_hero_all_done,
                 ),
                 icon = FluidIcons.Download,

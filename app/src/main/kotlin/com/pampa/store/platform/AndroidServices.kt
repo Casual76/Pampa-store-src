@@ -21,6 +21,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
 
+internal fun Context.mobileDownloadSize(bytes: Long?): String = when {
+    bytes == null -> getString(R.string.updates_size_unknown)
+    bytes < 100_000 -> getString(R.string.updates_size_small)
+    else -> getString(R.string.updates_size, bytes / 1_000_000.0)
+}
+
 class AndroidAppService(private val context: Context) {
     fun installPrerequisites(): InstallPrerequisites {
         val allowed = context.packageManager.canRequestPackageInstalls()

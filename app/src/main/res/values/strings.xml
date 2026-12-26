@@ -148,6 +148,9 @@
     <string name="download_installed_detail">Version %1$s is ready.</string>
     <string name="download_error_title">Something went wrong</string>
     <string name="updates_hero_eyebrow">Your apps</string>
+    <string name="updates_size">Mobile data · %1$.1f MB to download</string>
+    <string name="updates_size_small">Mobile data · less than 0.1 MB to download</string>
+    <string name="updates_size_unknown">Mobile data · total download size unknown</string>
     <string name="updates_hero_description">I download and check everything, one app at a time. Android may ask you to confirm: stay here until the end.</string>
     <string name="updates_hero_all_done">Everything you installed from Pampa Store is on the latest version.</string>
     <string name="notifications_off_title">Notifications off</string>

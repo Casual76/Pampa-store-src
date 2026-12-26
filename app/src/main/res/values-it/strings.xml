@@ -147,6 +147,9 @@
     <string name="download_installed_detail">Versione %1$s pronta.</string>
     <string name="download_error_title">Operazione non riuscita</string>
     <string name="updates_hero_eyebrow">Le tue app</string>
+    <string name="updates_size">Dati mobili · %1$.1f MB da scaricare</string>
+    <string name="updates_size_small">Dati mobili · meno di 0,1 MB da scaricare</string>
+    <string name="updates_size_unknown">Dati mobili · dimensione totale sconosciuta</string>
     <string name="updates_hero_description">Scarico e verifico io, un’app alla volta. Android può chiederti di confermare: resta qui fino alla fine.</string>
     <string name="updates_hero_all_done">Tutto quello che hai installato dal Pampa Store è all’ultima versione.</string>
     <string name="notifications_off_title">Notifiche disattivate</string>

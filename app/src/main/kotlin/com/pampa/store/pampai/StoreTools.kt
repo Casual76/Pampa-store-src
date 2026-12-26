@@ -10,7 +10,9 @@ import com.pampa.store.data.StoreApp
 import com.pampa.store.data.enumOrDefault
 import com.pampa.store.data.versionFor
 import com.pampa.store.engine.StoreEngine
+import com.pampa.store.platform.mobileDownloadSize
 import com.pampa.store.util.versionChange
+import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.ai.tools.AiTool
 import dev.antigravity.fluidengine.ai.tools.AiToolGroup
 import dev.antigravity.fluidengine.ai.tools.Args.str
@@ -298,7 +300,10 @@ class AggiornaTuttoTool : AiTool<StoreToolContext> {
     val state = ctx.engine.uiState.value
     val count = state.updatableApps.size + (if (state.storeUpdate != null) 1 else 0)
     if (count == 0) return null
-    return ConfirmationText("Aggiornare $count app?", state.updatableApps.joinToString(", ") { it.entry.name } + (state.storeUpdate?.let { ", Pampa Store" } ?: ""))
+    val network = FluidDeviceConditions.current
+    val size = if (network.metered || network.roaming) ctx.context.mobileDownloadSize(state.updateDownloadBytes()) else null
+    val names = state.updatableApps.map { it.entry.name } + listOfNotNull(state.storeUpdate?.let { "Pampa Store" })
+    return ConfirmationText("Aggiornare $count app?", listOfNotNull(size, names.joinToString(", ")).joinToString(" · "))
   }
 
   override suspend fun run(args: JsonObject, ctx: StoreToolContext): ToolOutput {

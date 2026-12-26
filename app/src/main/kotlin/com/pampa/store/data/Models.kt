@@ -326,6 +326,20 @@ data class StoreUiState(
 
     val updatableApps: List<StoreApp> get() = apps.filter(StoreApp::hasUpdate)
 
+    fun updateDownloadBytes(selection: Set<String>? = null): Long? {
+        var total = 0L
+        if (storeUpdate != null && (selection == null || STORE_APP_ID in selection)) {
+            total = storeUpdate.version.sizeBytes.takeIf { it > 0 } ?: return null
+        }
+        for (app in updatableApps) {
+            if (selection != null && app.entry.id !in selection) continue
+            val bytes = app.installedChannel?.let(app.entry::versionFor)?.sizeBytes ?: return null
+            if (bytes <= 0 || bytes > Long.MAX_VALUE - total) return null
+            total += bytes
+        }
+        return total.takeIf { it > 0 }
+    }
+
     val visibleApps: List<StoreApp>
         get() = apps.filter { app ->
             val query = searchQuery.trim()
