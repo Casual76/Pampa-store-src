@@ -337,6 +337,15 @@
     <string name="acct_passkey_unknown">Il server non riconosce questa passkey. Provane un’altra, usa il codice di recupero o crea l’account.</string>
     <string name="acct_passkey_last_used">Usata l’ultima volta %1$s</string>
     <string name="acct_badge_deleted">Eliminato</string>
+    <string name="acct_unreadable_title">Non riesco a leggere l’accesso</string>
+    <string name="acct_unreadable_text">Qui non si è cancellato niente. Riprova.</string>
+    <string name="acct_unreadable_locked">Sblocca il dispositivo: poi si rilegge da solo. Qui non si è cancellato niente.</string>
+    <string name="acct_unreadable_again">Ancora non si legge. Riavvia il dispositivo e riprova; se continua, rientra con la tua passkey.</string>
+    <string name="acct_unreadable_lost">Questo dispositivo non riesce più a leggere il tuo accesso. Qui non si è cancellato niente: rientra con la tua passkey.</string>
+    <string name="acct_unreadable_no_passkey">Se non hai più la passkey, esci da questo dispositivo: poi entri con il codice di recupero.</string>
+    <string name="acct_unreadable_signout">Escono dall’account anche le altre app Pampa di questo dispositivo. Per rientrare e riaprire i tuoi dati ti servirà una passkey, il codice di recupero o un altro dispositivo: se non ne hai, puoi perdere l’account.</string>
+    <string name="acct_unreadable_unknown">Non so di chi è l’accesso salvato qui. Per entrare, prima esci da questo dispositivo.</string>
+    <string name="acct_unreadable_working">Rileggo…</string>
     <string name="acct_gone_title">L’account è stato eliminato</string>
     <string name="acct_gone_text">Sul server non c’è più. Esci per chiuderlo anche qui: le app tengono quello che hanno su questo dispositivo, ma alcune lo cancellano se poi entri con un altro account.</string>
     <string name="acct_key_next_first">Vai ai passi</string>

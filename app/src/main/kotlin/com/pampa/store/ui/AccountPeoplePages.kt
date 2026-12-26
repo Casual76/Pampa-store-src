@@ -36,6 +36,7 @@ import com.pampa.store.account.StoreAccountState
 import com.pampa.store.account.flag
 import com.pampa.store.account.obj
 import com.pampa.store.data.StoreUiState
+import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.chat.ChatPushState
 import dev.antigravity.fluidengine.account.ui.FluidWordsChangedNotice
 import dev.antigravity.fluidengine.account.ui.PampaAccountAvatar
@@ -256,7 +257,7 @@ internal fun PeoplePage(page: HubPage, startAdding: Boolean = false) {
                 FluidListRow(
                     title = name.ifBlank { stringResource(R.string.account_hero_eyebrow) },
                     subtitle = view.code ?: stringResource(R.string.people_code_pending),
-                    leading = { PampaAccountAvatar(page.session.asAccountState(page.state), size = AccountIconSize) },
+                    leading = { PampaAccountAvatar(page.session.asAccountState(page.state) ?: AccountState.SignedOut, size = AccountIconSize) },
                     leadingTile = false,
                     badge = { Icon(FluidIcons.ContentCopy, contentDescription = stringResource(R.string.people_copy_code)) },
                     disclosure = false,

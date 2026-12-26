@@ -26,6 +26,8 @@ class PeoplePollWorker(context: Context, params: WorkerParameters) : CoroutineWo
     override suspend fun doWork(): Result {
         val app = applicationContext as? PampaStoreApplication ?: return Result.success()
         val host = app.accountHost
+        // «Non si legge» non è «nessuno dentro»: il controllo resta in calendario, e un recupero riprova.
+        if (!host.rereadSession()) return if (inputData.getBoolean(KEY_RECOVERY, false)) Result.retry() else Result.success()
         if (host.signedIn() == null) {
             cancel(applicationContext)
             return Result.success()

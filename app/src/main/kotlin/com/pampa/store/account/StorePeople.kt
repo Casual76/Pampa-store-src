@@ -262,6 +262,8 @@ internal class StorePeople(
     /** F10.6 · I metodi delle persone del provider (`people.row`, `share.*`, `devices.send`), sopra il cliente di adesso. */
     val providerMethods = AccountPeopleMethods { caller, method, request ->
         val current = synchronized(lock) { slot }
+        // Dentro c'è qualcuno ma la sua persona non è ancora collegata: è un «non adesso», non un «non ce l'ha».
+        if (current == null && sessionState() !is HostSession.SignedOut) return@AccountPeopleMethods fail("unavailable")
         val engine = current?.engine?.takeIf { it.persona.exists && generation == current.gen }
             ?: return@AccountPeopleMethods fail("no_people")
         try {
@@ -338,6 +340,8 @@ internal class StorePeople(
         sessionFilesPresent: Boolean = false,
         forceNewSignIn: Boolean = false,
     ) {
+        // E-318 · C'è qualcuno, ma adesso non si legge chi: non è un'uscita, e quello che era collegato resta collegato.
+        if (state is HostSession.Unreadable) return
         val entered = synchronized(transition) {
             val s = state as? HostSession.SignedIn
             val prev = slot
@@ -1414,13 +1418,22 @@ internal class StorePeople(
 
         /**
          * F8.126b · Account, segno dell'ingresso e persona **in una lettura sola** (sotto [lock], vincolata a
-         * [generation]). Se la sessione è già cambiata, nessuna sessione (`signed_out`): mai una coppia mista.
+         * [generation]). `null` vuol dire «di sicuro non è entrato nessuno», e Mail butta il suo permesso. Tutto quello che
+         * non è certo è un [IOException], cioè «non adesso»: l'accesso che non si legge, e la sessione appena cambiata a cui le
+         * persone non sono ancora ricollegate. Mai una coppia mista.
          */
         override fun session(): ChatSession? {
-            val current = synchronized(lock) { slot?.takeIf { it.gen == generation } } ?: return null
-            val live = sessionState() as? HostSession.SignedIn ?: return null
-            if (live.accountId != current.accountId || live.deviceId != current.deviceId) return null
-            return ChatSession(current.who, current.engine?.client)
+            val current = synchronized(lock) { slot?.takeIf { it.gen == generation } }
+            return when (val live = sessionState()) {
+                HostSession.SignedOut -> null
+                is HostSession.Unreadable -> throw IOException("l'accesso adesso non si legge")
+                is HostSession.SignedIn -> {
+                    if (current == null || live.accountId != current.accountId || live.deviceId != current.deviceId) {
+                        throw IOException("le persone non sono ancora ricollegate")
+                    }
+                    ChatSession(current.who, current.engine?.client)
+                }
+            }
         }
 
         override fun installedAt(packageName: String): Long? = deps.installedAt?.invoke(packageName) ?: runCatching {

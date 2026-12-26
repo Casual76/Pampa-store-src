@@ -7,7 +7,6 @@ import dev.antigravity.fluidengine.account.host.custody.RecoveryCode
 import dev.antigravity.fluidengine.people.testing.FakePeopleServer
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -198,6 +197,72 @@ class StoreUnreadableFilesTest {
             restart()
             runCatching { contacts() }
         }
+    }
+
+    /**
+     * Engine R39.5 · Un elenco che per un attimo non si legge non resta vuoto in memoria: l'unione con la copia del server riscriverebbe
+     * il file buono, e quello che non era ancora salito andrebbe perso. Con la R39.4 cade.
+     */
+    @Test
+    fun aListUnreadableForAMomentKeepsWhatTheServerDoesNotHave() = runBlocking {
+        val phone = phoneWithBruno(RecoveryCode.generate())
+        phone.befriend("Carla")
+        phone.list.whileUnreadable {
+            phone.restart()
+            runCatching { phone.contacts() }
+        }
+        phone.host.people.syncCopies()
+        assertEquals(setOf("Bruno", "Carla"), phone.contacts().toSet())
+    }
+
+    /** Engine R39.5 · Un elenco rovinato riparte segnato, e l'engine non lo esporta: prima si riprende la copia, poi sale tutto. */
+    @Test
+    fun aRestartedListTakesTheServerCopyAndThenIsSent() = runBlocking {
+        val code = RecoveryCode.generate()
+        val phone = phoneWithBruno(code)
+        phone.befriend("Dario")
+        val dario = phone.client.snapshot().contacts.values.single { it.name == "Dario" }.card.mailbox
+        phone.client.block(dario)
+        phone.host.people.syncCopies()
+
+        phone.breakTheList()
+        phone.befriend("Carla")
+        assertTrue(phone.client.rubricaRestarted)
+        phone.host.people.syncCopies()
+
+        assertFalse(phone.client.rubricaRestarted)
+        for (device in listOf(phone, phone.secondDevice(code))) {
+            assertEquals(setOf("Bruno", "Carla"), device.contacts().toSet())
+            assertTrue("Chi era bloccato resta bloccato", dario in device.client.snapshot().blocked)
+        }
+    }
+
+    /** Sul server non c'è ancora nessuna copia: dopo un errore non parte niente, dopo una risposta intera parte la prima. */
+    @Test
+    fun aRestartedListWithoutAServerCopyIsSentOnlyAfterAFullAnswer() = runBlocking {
+        val code = RecoveryCode.generate()
+        val phone = PeoplePhone(app, folder.newFolder(), FakePeopleServer(), scope)
+        val read = "GET /v1/sync/rubrica"
+        phone.signIn()
+        phone.host.custody.startEncryption(code)
+        phone.account.before = { if (it == read) throw IOException("rete caduta") }
+        assertTrue(phone.host.people.activate("Ada"))
+        phone.befriend("Bruno")
+        phone.breakTheList()
+        phone.host.people.syncCopies()
+        phone.account.before = {}
+        phone.account.extraRoutes = mapOf(read to buildJsonObject {})
+        phone.host.people.syncCopies()
+        assertEquals("Dopo un errore o una risposta a metà non si manda niente", 0, phone.account.sentLists())
+        assertTrue(phone.client.rubricaRestarted)
+
+        phone.account.extraRoutes = emptyMap()
+        phone.befriend("Carla")
+        phone.host.people.syncCopies()
+        assertEquals(1, phone.account.sentLists())
+        phone.host.people.syncCopies()
+        assertFalse("Ha ripreso la sua stessa copia", phone.client.rubricaRestarted)
+        assertTrue("Carla" in phone.secondDevice(code).contacts())
     }
 
     /** Anche se lo Store si chiude fra lo stato ripartito da vuoto e il caricamento dopo. */
@@ -419,21 +484,5 @@ class StoreUnreadableFilesTest {
     private fun PeoplePhone.assertKept(before: List<ByteArray>) = personaFiles.forEachIndexed { i, file ->
         assertTrue("${file.name} non si deve cancellare", file.exists())
         assertArrayEquals(file.name, before[i], file.readBytes())
-    }
-
-    /**
-     * Il percorso c'è ma risponde con un errore che non è «non esiste», come un disco che per un attimo non legge: un collegamento
-     * che punta a se stesso. Vale anche per chi prova da amministratore, a cui togliere i permessi non basta.
-     */
-    private inline fun File.whileUnreadable(block: () -> Unit) {
-        val real = File(parentFile, "$name.vero")
-        check(renameTo(real))
-        Files.createSymbolicLink(toPath(), toPath())
-        try {
-            block()
-        } finally {
-            Files.deleteIfExists(toPath())
-            check(real.renameTo(this))
-        }
     }
 }

@@ -121,8 +121,10 @@ open class PampaStoreApplication :
 
     override suspend fun onBell(data: Map<String, String>) {
         val host = accountHost
-        if (host.signedIn() == null) return
         val kind = data["k"]
+        // Suonato mentre l'accesso non si legge: si rimanda, non si perde.
+        if (!host.rereadSession()) return enqueueBellRecovery(kind)
+        if (host.signedIn() == null) return
         var completed = false
         try {
             when (kind) {

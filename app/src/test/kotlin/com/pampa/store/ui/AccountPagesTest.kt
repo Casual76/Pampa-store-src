@@ -38,6 +38,7 @@ import com.pampa.store.account.SecondDevice
 import com.pampa.store.account.TestCredentials
 import com.pampa.store.account.WorkStep
 import com.pampa.store.account.methods
+import com.pampa.store.account.whileUnreadable
 import com.pampa.store.data.StoreUiState
 import dev.antigravity.fluidengine.account.host.HostSession
 import dev.antigravity.fluidengine.account.host.custody.RecoveryCode
@@ -48,6 +49,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.theme.FluidScreenSurface
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -795,6 +797,49 @@ class AccountPagesTest {
             controller.clearNotice()
         }
         return phone
+    }
+
+    /** Engine R39.5 · Chi è dentro ma non si legge non deve trovare un invito a entrare, in nessuna pagina. */
+    @Test
+    fun aSignInThatCannotBeReadIsNotAnInvitationToSignIn() {
+        val phone = phone(Active)
+        File(phone.root, "session").whileUnreadable {
+            phone.restart()
+            var opened: String? = null
+            show(phone, Routes.Account) { opened = it }
+            for (where in listOf(Routes.Account, Routes.AccountRegister, Routes.AccountProfile)) {
+                go(where)
+                assertEquals(where, 1, count(hasTestTag("account-unreadable")))
+                assertEquals(where, 0, count(hasText(text(R.string.acct_entry_create))))
+                assertEquals("Prima si riprova", 0, count(hasText(text(R.string.acct_again_action))))
+            }
+            tap(R.string.status_retry)
+            compose.waitUntil(5_000) { count(hasText(text(R.string.acct_unreadable_again))) == 1 }
+            tap(R.string.acct_again_action)
+            assertEquals(Routes.AccountSignIn, opened)
+            go(Routes.AccountSignIn)
+            assertEquals(1, count(hasText(text(R.string.acct_unreadable_lost))))
+            assertEquals("Un account nuovo finirebbe sopra quello di qui", 0, count(hasText(text(R.string.acct_no_account))))
+            go(Routes.AccountProfile)
+        }
+        tap(R.string.status_retry)
+        compose.waitUntil(5_000) { count(hasTestTag("account-unreadable")) == 0 }
+    }
+
+    /** Con la chiave persa riprovare non serve: resta solo rientrare, e in fondo l'uscita, che dice che cosa servirà dopo. */
+    @Test
+    fun withTheKeyLostThereIsOnlySigningInAgainOrOut() {
+        val phone = phone(Active)
+        phone.custody.invalidate()
+        phone.restart()
+        show(phone, Routes.AccountProfile)
+        assertEquals(1, count(hasText(text(R.string.acct_again_action))))
+        assertEquals(0, count(hasText(text(R.string.status_retry))))
+        go(Routes.AccountSignIn)
+        tap(R.string.hub_signout)
+        compose.waitUntil(5_000) { count(hasText(text(R.string.acct_unreadable_signout))) == 1 }
+        tap(R.string.acct_signout_anyway)
+        compose.waitUntil(5_000) { phone.host.session.state.value is HostSession.SignedOut }
     }
 
     private var route by mutableStateOf("")

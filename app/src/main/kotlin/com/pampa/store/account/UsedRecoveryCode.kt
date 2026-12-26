@@ -69,8 +69,8 @@ internal class UsedRecoveryCode(
 
     /** Nullo se non c'è, se è di un altro account/dispositivo o se il file non si legge più. Col telefono bloccato l'errore esce, e il codice resta. */
     @Synchronized
-    fun read(): RecoveryCode? {
-        val account = accountId() ?: return null
+    fun read(account: String? = accountId()): RecoveryCode? {
+        if (account == null) return null
         val currentDevice = deviceId()
         memory?.takeIf { it.accountId == account && (it.deviceId == null || currentDevice == null || it.deviceId == currentDevice) }?.let {
             if (pendingFlush) flushLocked(it)

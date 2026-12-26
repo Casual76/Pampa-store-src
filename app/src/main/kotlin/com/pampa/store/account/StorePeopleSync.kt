@@ -137,6 +137,9 @@ internal class StorePeopleSync(
      * Un elenco ripartito da vuoto non deve prendere il posto di quello buono. Prima si legge la copia del server; se in quello che si
      * sta per mandare manca qualcuno ([losesPeople]) le due si uniscono, e se manca ancora non si manda niente: non inviare è sempre
      * meglio che inviare male.
+     *
+     * Quando il file era rovinato l'engine lo sa ([PeopleClient.rubricaRestarted]) e non esporta: prima si riprende la copia. Se il
+     * server non ne ha, la prima parte lo stesso, e il segno se ne va al giro dopo riprendendo quella: da qui non si toglie mai.
      */
     suspend fun pushRubrica(accountId: String, people: PeopleClient, live: () -> Unit): Boolean = mutex.withLock {
         if (!people.persona.exists) return@withLock false
@@ -148,10 +151,15 @@ internal class StorePeopleSync(
         for (attempt in 0 until 4) {
             val remote = fetchRecord(COLLECTION_RUBRICA, RECORD_RUBRICA, token)
             val baseVersion = remote?.version ?: 0L
-            val field = people.exportRubrica(accountId, keys.current, currentKey, baseVersion + 1)
-            if (remote != null && !remote.deleted) {
-                val copy = remote.field ?: throw IOException("la copia della rubrica è arrivata a metà")
-                val loses = losesPeople(openRubrica(accountId, field, baseVersion + 1, keys), openRubrica(accountId, copy, baseVersion, keys))
+            val copy = remote?.takeIf { !it.deleted }?.let { it.field ?: throw IOException("la copia della rubrica è arrivata a metà") }
+            val field = if (copy != null && people.rubricaRestarted) {
+                null
+            } else {
+                people.exportRubrica(accountId, keys.current, currentKey, baseVersion + 1)
+            }
+            if (copy != null) {
+                val loses = field == null ||
+                    losesPeople(openRubrica(accountId, field, baseVersion + 1, keys), openRubrica(accountId, copy, baseVersion, keys))
                 if (loses && merged == baseVersion) return@withLock false
                 if (loses || seen != baseVersion) {
                     people.importRubrica(accountId, copy, baseVersion) { epoch -> keys.keys[epoch] }
@@ -162,6 +170,7 @@ internal class StorePeopleSync(
                     continue
                 }
             }
+            if (field == null) return@withLock false
             live()
             when (val outcome = pushRecord(COLLECTION_RUBRICA, RECORD_RUBRICA, baseVersion, keys.current, field, token)) {
                 is PushOutcome.Accepted -> {

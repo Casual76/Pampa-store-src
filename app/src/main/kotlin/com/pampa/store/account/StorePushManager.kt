@@ -74,6 +74,8 @@ internal class StorePushManager(
     private val backend: StorePushBackend,
     private val poll: StorePollScheduler,
     private val signedIn: () -> HostSession.SignedIn?,
+    /** C'è un accesso che adesso non si legge: il campanello resta com'è, perché nessuno è uscito. */
+    private val unreadable: () -> Boolean = { false },
     private val register: suspend (deviceId: String, token: String) -> Unit,
 ) {
     private val mutex = Mutex()
@@ -93,6 +95,7 @@ internal class StorePushManager(
      * decide sotto la serratura, sulla sessione letta lì.
      */
     suspend fun sync() = mutex.withLock {
+        if (unreadable()) return@withLock
         val account = signedIn() ?: return@withLock stopLocked()
         if (!config.complete) {
             // Coordinate assenti: Firebase non nasce, e ritira il controllo ogni 15 minuti.

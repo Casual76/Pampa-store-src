@@ -439,6 +439,7 @@ internal class StoreAccountController(
      * controllo di ripiego, che hanno pochi secondi e vogliono sapere quando è finito.
      */
     suspend fun refreshNow() {
+        if (!host.rereadSession()) return
         if (host.signedIn() == null) {
             _state.update { it.copy(hasRemoteExit = session.lastRemoteExit != 0L, hasCustody = false) }
             return
@@ -454,6 +455,7 @@ internal class StoreAccountController(
      * invece di saltare il controllo se il controller era momentaneamente occupato.
      */
     suspend fun checkRevocationOrRefresh() {
+        if (!host.rereadSession()) return
         if (host.signedIn() == null) {
             _state.update { it.copy(hasRemoteExit = session.lastRemoteExit != 0L, hasCustody = false) }
             return
@@ -620,6 +622,7 @@ internal class StoreAccountController(
     ): Boolean {
         val chosenName = personName(name).takeIf { it.isNotEmpty() && birthYear != null && host.ageGate.plausible(birthYear) }
             ?: throw StoreAccountInput(R.string.hub_registration_required)
+        readableOrStop()
         if (!host.ageGate.allows(checkNotNull(birthYear))) return false
         plan(WorkStep.Prepare, WorkStep.MakePasskey, WorkStep.CreateAccount, WorkStep.Encrypt)
         val challenge = api.challenge("/v1/passkeys/register/options", buildJsonObject {
@@ -641,7 +644,7 @@ internal class StoreAccountController(
                 // Un guasto del server non dice a che punto era arrivato.
                 throw if (e.status >= 500) StoreAccountInput(R.string.acct_register_unsure) else e
             }
-            adopt(response, chosenName)
+            adopt(response, chosenName, notSaved = R.string.acct_register_unsure)
             _state.update { it.copy(encryptionOffer = true) }
             reach(WorkStep.Encrypt)
             // Q-36 punto 1 · Avvio automatico E2E isolato: la registrazione già conclusa (adopt) e afterSignIn()
@@ -691,8 +694,12 @@ internal class StoreAccountController(
             onlySameAccount(response)
             // I dati possono non essersi ancora aperti: il codice, legato al dispositivo di prima, da qui vale per tutte e due le sessioni
             // dell'account. Così regge anche uno Store chiuso a metà.
-            val kept = if (recovering && !host.keyring.hasCustody) runCatching { host.usedCode.read() }.getOrNull() else null
             val account = response.text("accountId")
+            val kept = if ((recovering || host.sessionUnreadable) && !host.keyring.hasCustody) {
+                runCatching { host.usedCode.read(account) }.getOrNull()
+            } else {
+                null
+            }
             if (kept != null && account != null) host.usedCode.keepFor(account, null, kept)
             adopt(response, preserveUsedCode = kept != null)
             reach(WorkStep.OpenData)
@@ -706,6 +713,9 @@ internal class StoreAccountController(
                     if (e.isSessionRevoked) throw e
                     false
                 } catch (_: CustodyBehindException) {
+                    false
+                } catch (_: CustodyKeyLostException) {
+                    // Con la chiave dell'accesso può essersi persa anche quella dei dati: li riapre la passkey, qui sotto.
                     false
                 } catch (_: IOException) {
                     false
@@ -790,6 +800,7 @@ internal class StoreAccountController(
     }
 
     suspend fun recoveryLogin(text: String) {
+        readableOrStop()
         val code = parsedRecovery(text)
         plan(WorkStep.CheckCode, WorkStep.SignIn, WorkStep.OpenData)
         val response = redeem(code)
@@ -1866,6 +1877,7 @@ internal class StoreAccountController(
         name: String = response.text("displayName").orEmpty(),
         nameLater: Boolean = false,
         preserveUsedCode: Boolean = false,
+        @StringRes notSaved: Int = R.string.hub_operation_failed,
     ) {
         // Le risposte verify e redeem possono omettere il nome. Quello scritto da adopt è anche
         // il nome offline che il provider pubblica alle altre app.
@@ -1880,7 +1892,14 @@ internal class StoreAccountController(
             }
         } else null
         clearRemoteState(hasRemoteExit = false, keepUsedCode = preserveUsedCode)
-        session.adopt(response, profile?.text("displayName") ?: name, devicePackage)
+        try {
+            session.adopt(response, profile?.text("displayName") ?: name, devicePackage)
+        } catch (_: IOException) {
+            // Il disco di qui, non la rete: l'accesso non si è salvato e si riprova. Quella del codice resta aperta, o il server non
+            // lo riprenderebbe più.
+            if (response.text("kind") != SessionKind.RECOVERY.wire) response.text("accessToken")?.let { closeQuietly(it) }
+            throw StoreAccountInput(notSaved)
+        }
         proved()
         // A5 · Ogni nuovo ingresso (anche sulla stessa coppia account/dispositivo) rinnova generazione, `signIn` e `g`.
         host.signedIn()?.let { adopted -> host.people.onNewSignIn(adopted.accountId, adopted.deviceId) }
@@ -1889,15 +1908,33 @@ internal class StoreAccountController(
     }
 
     /**
-     * Chi rientra ([StoreAccountState.sessionEnded]) ha ancora qui chiavi e copie del suo account: con la passkey di un altro si
-     * mescolerebbero. La sessione appena nata si chiude, e tutto resta com'era.
+     * C'è già un accesso, che adesso non si legge. Un account nuovo ci finirebbe sopra; il codice di recupero si spenderebbe prima di
+     * sapere se è di chi è già qui. Con la passkey invece si rientra ([onlySameAccount]).
+     */
+    private fun readableOrStop() {
+        if (!host.rereadSession()) throw StoreAccountInput(R.string.acct_unreadable_title)
+    }
+
+    /**
+     * Chi rientra ([StoreAccountState.sessionEnded], o un accesso che non si legge più) ha ancora qui chiavi e copie del suo account:
+     * con la passkey di un altro si mescolerebbero. La sessione appena nata si chiude, e tutto resta com'era. Se non si sa di chi
+     * sono, non passa nessuno: prima si esce.
      */
     private suspend fun onlySameAccount(response: JsonObject) {
-        val here = host.signedIn() ?: return
-        if (response.text("accountId") == here.accountId) return
+        val unreadable = !host.rereadSession()
+        val here = host.signedIn()
+        if (here == null && !unreadable) return
+        val owner = host.accountHere()
+        if (owner != null && response.text("accountId") == owner) return
         response.text("accessToken")?.let { closeQuietly(it) }
-        // A chi è entrato col codice non si consiglia di uscire: potrebbe non rientrare più.
-        throw StoreAccountInput(if (here.kind == SessionKind.RECOVERY) R.string.acct_other_pick else R.string.acct_again_other)
+        throw StoreAccountInput(
+            when {
+                owner == null -> R.string.acct_unreadable_unknown
+                // A chi è entrato col codice non si consiglia di uscire: potrebbe non rientrare più.
+                here?.kind == SessionKind.RECOVERY -> R.string.acct_other_pick
+                else -> R.string.acct_again_other
+            },
+        )
     }
 
     /**
