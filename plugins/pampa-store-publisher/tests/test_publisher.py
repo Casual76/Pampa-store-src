@@ -22,9 +22,9 @@ class StoreManifestTests(unittest.TestCase):
         self.existing = {
             "apps": [
                 {
-                    "id": "keyvoice",
+                    "id": "fluidify",
                     "repoOwner": "Casual76",
-                    "repoName": "KeyVoice",
+                    "repoName": "Fluidify",
                     "manifestPath": "manifest.json",
                     "ref": "",
                 }
@@ -99,24 +99,33 @@ class StoreManifestTests(unittest.TestCase):
             updated["storeReleases"]["repository"],
         )
 
+    def test_apps_removed_on_purpose_never_come_back_to_the_index(self) -> None:
+        for app_id in (*publisher.RETIRED_APPS, "KeyVoice "):
+            with self.subTest(app_id), self.assertRaisesRegex(publisher.SkillError, "tolta dal catalogo"):
+                publisher.upsert_store_manifest(
+                    existing_manifest=self.existing, store_owner="Casual76", store_repo="Pampa-store", app_id=app_id,
+                    repo_owner="Casual76", repo_name="Repo", manifest_path="manifest.json", ref="main",
+                )
+        self.assertEqual(8, len(publisher.RETIRED_APPS))
+
     def test_publishing_an_app_keeps_its_entry_frozen_for_older_stores(self) -> None:
         def entry_after(repo_name: str) -> dict:
             updated = publisher.upsert_store_manifest(
-                existing_manifest=self.existing, store_owner="Casual76", store_repo="Pampa-store", app_id="keyvoice",
+                existing_manifest=self.existing, store_owner="Casual76", store_repo="Pampa-store", app_id="fluidify",
                 repo_owner="Casual76", repo_name=repo_name, manifest_path="manifest.json", ref="main",
             )
-            return publisher.find_store_entry(updated, "keyvoice")
+            return publisher.find_store_entry(updated, "fluidify")
 
         def ref_after(repo_name: str) -> str:
             return entry_after(repo_name)["ref"]
 
         commit = "c6162addeae721d0ef33843c34b13a686b52e21a"
-        self.assertEqual("main", ref_after("KeyVoice"))
+        self.assertEqual("main", ref_after("Fluidify"))
         self.existing["apps"][0]["ref"] = commit
-        self.assertEqual(commit, ref_after("KeyVoice"))
-        self.assertEqual("main", ref_after("KeyVoice2"))
+        self.assertEqual(commit, ref_after("Fluidify"))
+        self.assertEqual("main", ref_after("Fluidify2"))
         # Un origin scritto in piccolo è lo stesso repository: resta ferma, e con la grafia dell'indice.
-        self.assertEqual((commit, "KeyVoice"), (entry_after("keyvoice")["ref"], entry_after("keyvoice")["repoName"]))
+        self.assertEqual((commit, "Fluidify"), (entry_after("fluidify")["ref"], entry_after("fluidify")["repoName"]))
         self.assertEqual("", store_tools.live_ref(self.existing["apps"][0]))
         self.assertEqual("master", store_tools.live_ref({"ref": "master"}))
 
@@ -135,22 +144,22 @@ class ReleaseRepositoryTests(unittest.TestCase):
 
     def test_other_apps_keep_their_source_repository_by_default(self) -> None:
         resolved = publisher.resolve_release_repository(
-            source_repository={"repoOwner": "Casual76", "repoName": "KeyVoice"},
+            source_repository={"repoOwner": "Casual76", "repoName": "Fluidify"},
             store_owner="Casual76",
             store_repo="Pampa-store",
-            app_id="keyvoice",
-            package_name="com.casual.keyvoice",
+            app_id="fluidify",
+            package_name="com.casual.fluidify",
         )
 
-        self.assertEqual({"repoOwner": "Casual76", "repoName": "KeyVoice"}, resolved)
+        self.assertEqual({"repoOwner": "Casual76", "repoName": "Fluidify"}, resolved)
 
     def test_any_app_can_override_its_distribution_repository(self) -> None:
         resolved = publisher.resolve_release_repository(
-            source_repository={"repoOwner": "Casual76", "repoName": "KeyVoice"},
+            source_repository={"repoOwner": "Casual76", "repoName": "Fluidify"},
             store_owner="Casual76",
             store_repo="Pampa-store",
-            app_id="keyvoice",
-            package_name="com.casual.keyvoice",
+            app_id="fluidify",
+            package_name="com.casual.fluidify",
             release_owner="PampaDistribution",
             release_repo="android-downloads",
         )
@@ -163,18 +172,18 @@ class ReleaseRepositoryTests(unittest.TestCase):
     def test_app_manifest_uses_distribution_while_store_index_keeps_source(self) -> None:
         version_info = {
             "version": "2.0.0",
-            "releaseTag": "stable-keyvoice-v2.0.0",
-            "apkAsset": "keyvoice-2.0.0.apk",
+            "releaseTag": "stable-fluidify-v2.0.0",
+            "apkAsset": "fluidify-2.0.0.apk",
         }
         app_manifest = publisher.upsert_app_manifest(
             existing_manifest=None,
             repo_owner="Casual76",
-            repo_name="KeyVoice",
+            repo_name="Fluidify",
             manifest_path="manifest.json",
-            app_id="keyvoice",
-            app_name="KeyVoice",
+            app_id="fluidify",
+            app_name="Fluidify",
             description="Voice app",
-            package_name="com.casual.keyvoice",
+            package_name="com.casual.fluidify",
             developer="Pampa",
             category="Utility",
             channel="stable",
@@ -186,9 +195,9 @@ class ReleaseRepositoryTests(unittest.TestCase):
             existing_manifest={"apps": [], "storeReleases": {}},
             store_owner="Casual76",
             store_repo="Pampa-store",
-            app_id="keyvoice",
+            app_id="fluidify",
             repo_owner="Casual76",
-            repo_name="KeyVoice",
+            repo_name="Fluidify",
             manifest_path="manifest.json",
             channel="stable",
             version_info=version_info,
@@ -213,10 +222,10 @@ class ReleaseRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(
             "https://github.com/PampaDistribution/android-downloads/releases/download/"
-            "stable-keyvoice-v2.0.0/keyvoice-2.0.0.apk",
+            "stable-fluidify-v2.0.0/fluidify-2.0.0.apk",
             asset_url,
         )
-        self.assertEqual("KeyVoice", store_manifest["apps"][0]["repoName"])
+        self.assertEqual("Fluidify", store_manifest["apps"][0]["repoName"])
 
 
 class NetworkTests(unittest.TestCase):
@@ -371,7 +380,7 @@ class ProvenanceAndPreflightTests(unittest.TestCase):
 
 class ReleaseTargetTests(unittest.TestCase):
     def test_source_release_targets_the_exact_source_sha(self) -> None:
-        repository = {"repoOwner": "Casual76", "repoName": "KeyVoice"}
+        repository = {"repoOwner": "Casual76", "repoName": "Fluidify"}
         with patch.object(publisher, "get_repository_default_branch") as get_default_branch:
             target = publisher.resolve_release_target_commitish(
                 source_repository=repository,

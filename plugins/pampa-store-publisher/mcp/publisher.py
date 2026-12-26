@@ -63,6 +63,19 @@ PUBLISH_TOOL_INPUT_SCHEMA: dict[str, Any] = {
 }
 
 
+# Fuori dal catalogo dal 25/12/2026. Repository e release restano; chi ha già l'app la tiene.
+RETIRED_APPS = frozenset({
+    "codex",
+    "galleria",
+    "keyvoice",
+    "pampa-invaders",
+    "pampa-skylines",
+    "pampa-star-shooter",
+    "pampa-widgets",
+    "universal-converter",
+})
+
+
 class GitHubHttpError(SkillError):
     """GitHub REST API error with status code."""
 
@@ -362,6 +375,7 @@ def publish(args: argparse.Namespace) -> dict[str, Any]:
     )
 
     app_id = resolve_app_id(args, repository, app_manifest)
+    refuse_retired(app_id)
     app_name = resolve_app_name(args, repository, repo_root, app_manifest, selected_module)
     package_name = resolve_package_name(args, app_manifest, selected_module)
     channel = args.channel
@@ -1526,6 +1540,15 @@ def is_frozen(ref: str) -> bool:
     return re.fullmatch(r"[0-9a-f]{40}", ref) is not None
 
 
+def refuse_retired(app_id: str) -> None:
+    """Pubblicare un'app la rimette nell'indice: per quelle tolte apposta ci si ferma prima di scrivere qualunque cosa."""
+    if app_id.strip().casefold() in RETIRED_APPS:
+        raise SkillError(
+            f"{app_id} è stata tolta dal catalogo per scelta e non ci torna da sola. Non ho pubblicato niente. "
+            "Se deve tornare, va tolta da RETIRED_APPS in publisher.py."
+        )
+
+
 def upsert_store_manifest(
     existing_manifest: dict[str, Any] | None,
     store_owner: str,
@@ -1540,6 +1563,7 @@ def upsert_store_manifest(
     release_owner: str | None = None,
     release_repo: str | None = None,
 ) -> dict[str, Any]:
+    refuse_retired(app_id)
     store_manifest = normalize_store_manifest(existing_manifest, store_owner, store_repo)
     apps = list(store_manifest.get("apps") or [])
     new_entry = {
