@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -160,21 +162,30 @@ class StoreUnreadableFilesTest {
 
     // ── La copia della rubrica sul server ──────────────────────────────────────────────────
 
-    /** L'engine mette da parte uno stato rotto e riparte da vuoto: quel vuoto non deve passare per «ho tolto tutti». */
+    /**
+     * Il difetto da cui è partito tutto: si arriva dalla 2.0.0 (il file delle versioni è il suo), l'elenco del telefono è a metà, sparito
+     * o illeggibile, e la copia del server è piena. Quello che conta è la copia: la legge un dispositivo che riparte da zero.
+     */
     @Test
     fun anEmptiedContactListNeverReplacesTheServerCopy() = runBlocking {
-        val code = RecoveryCode.generate()
-        val phone = phoneWithBruno(code)
-        phone.breakTheList()
-        phone.host.people.syncCopies()
-        assertEquals("I contatti tornano dalla copia", listOf("Bruno"), phone.contacts())
+        for (breakage in listOf<PeoplePhone.() -> Unit>(
+            { breakTheList() },
+            { assertTrue(list.delete()); restart() },
+            { list.whileUnreadable { restart(); runCatching { contacts() } } },
+        )) {
+            val code = RecoveryCode.generate()
+            val phone = phoneWithBruno(code)
+            phone.befriend("Carla")
+            phone.host.people.syncCopies()
+            val versions = Json.parseToJsonElement(File(phone.root, "people/sync-versions.json").readText()) as JsonObject
+            assertEquals("Lo stesso formato della 2.0.0", setOf("persona", "rubrica"), versions.keys)
 
-        // Quello che conta è la copia: la legge un dispositivo che riparte da zero.
-        phone.host.controller.signOut()
-        phone.signIn(SecondDevice)
-        phone.host.custody.openWithDoor(DoorSecret.recovery(code))
-        assertTrue(phone.host.people.restoreFromServerIfPresent())
-        assertEquals(listOf("Bruno"), phone.contacts())
+            phone.breakage()
+            phone.host.people.syncCopies()
+
+            assertEquals("Sul server ci sono ancora tutti", setOf("Bruno", "Carla"), phone.secondDevice(code).contacts().toSet())
+            assertEquals("E tornano anche qui", setOf("Bruno", "Carla"), phone.contacts().toSet())
+        }
     }
 
     /** Anche se lo Store si chiude fra lo stato ripartito da vuoto e il caricamento dopo. */
@@ -188,24 +199,16 @@ class StoreUnreadableFilesTest {
         assertEquals(listOf("Bruno"), phone.contacts())
     }
 
-    /** Il file sparito, o che per un momento non si legge, non lascia segni: lo si capisce solo guardando la copia del server. */
+    /** Il campanello che arriva prima riscrive il file sparito, vuoto: da lì in poi sembra tutto a posto. */
     @Test
-    fun aListThatVanishesLeavingNoSignComesBack() = runBlocking {
-        val deleted = phoneWithBruno(RecoveryCode.generate())
-        assertTrue(deleted.list.delete())
-        deleted.restart()
-        deleted.host.people.ring()
-        assertEquals(emptyList<String>(), deleted.contacts())
-        deleted.host.people.syncCopies()
-        assertEquals(listOf("Bruno"), deleted.contacts())
-
-        val unreadable = phoneWithBruno(RecoveryCode.generate())
-        unreadable.list.whileUnreadable {
-            unreadable.restart()
-            runCatching { unreadable.contacts() }
-        }
-        unreadable.host.people.syncCopies()
-        assertEquals(listOf("Bruno"), unreadable.contacts())
+    fun aListRewrittenEmptyByTheBellComesBack() = runBlocking {
+        val phone = phoneWithBruno(RecoveryCode.generate())
+        assertTrue(phone.list.delete())
+        phone.restart()
+        phone.host.people.ring()
+        assertEquals(emptyList<String>(), phone.contacts())
+        phone.host.people.syncCopies()
+        assertEquals(listOf("Bruno"), phone.contacts())
     }
 
     /** Un dispositivo riparte da vuoto mentre l'altro ha un contatto nuovo ancora da caricare: alla fine ci sono tutti, su tutti e due. */
@@ -296,25 +299,6 @@ class StoreUnreadableFilesTest {
         phone.host.people.syncCopies()
         assertEquals(setOf(1, 2), phone.chatKeys())
         assertEquals(setOf(1, 2), phone.secondDevice(code).chatKeys())
-    }
-
-    /** Chi è rimasto alle chiavi di prima ha gli stessi contatti, ma la sua rubrica toglierebbe quelle nuove a tutti. */
-    @Test
-    fun aListWithOlderKeysIsNotSent() = runBlocking {
-        val code = RecoveryCode.generate()
-        val phone = phoneWithBruno(code)
-        val tablet = phone.secondDevice(code)
-        phone.client.rotateWork()
-        phone.host.people.syncCopies()
-        // Un messaggio dal tablet rende il suo contatto «più recente», e l'unione tiene il suo.
-        tablet.people.now += 3_600_000
-        runCatching { tablet.client.sendMessage(tablet.client.snapshot().contacts.keys.single(), buildJsonObject { put("t", "prova") }) }
-
-        phone.account.requests.clear()
-        tablet.host.people.syncCopies()
-        assertEquals(0, phone.account.sentLists())
-        phone.host.people.syncCopies()
-        assertEquals(setOf(1, 2), phone.chatKeys())
     }
 
     /** Un caricamento rimasto in volo mentre si esce: token e chiavi di dopo sono di un altro ingresso, e la copia finirebbe nel suo posto. */

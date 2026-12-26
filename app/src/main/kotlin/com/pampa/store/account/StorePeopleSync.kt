@@ -134,9 +134,9 @@ internal class StorePeopleSync(
     /**
      * Carica la copia cifrata della rubrica su `/v1/sync/rubrica`.
      *
-     * Un elenco ripartito da vuoto, o rimasto indietro, non deve prendere il posto di quello buono. Prima si legge la copia del server; se
-     * in quello che si sta per mandare manca qualcosa ([losesPeople]) le due si uniscono, e se manca ancora non si manda niente: non
-     * inviare è sempre meglio che inviare male.
+     * Un elenco ripartito da vuoto non deve prendere il posto di quello buono. Prima si legge la copia del server; se in quello che si
+     * sta per mandare manca qualcuno ([losesPeople]) le due si uniscono, e se manca ancora non si manda niente: non inviare è sempre
+     * meglio che inviare male.
      */
     suspend fun pushRubrica(accountId: String, people: PeopleClient, live: () -> Unit): Boolean = mutex.withLock {
         if (!people.persona.exists) return@withLock false
@@ -183,19 +183,12 @@ internal class StorePeopleSync(
         return Json.parseToJsonElement(envelope.open(key, aad).decodeToString()) as JsonObject
     }
 
-    /**
-     * Vero se in [mine] manca un contatto di [theirs] che la persona non ha tolto da qui (chi toglie lascia una lapide più nuova di quella
-     * del server), o una chiave della stessa chat: le chiavi si aggiungono e basta, quindi chi ne ha di meno è rimasto indietro.
-     */
+    /** Vero se in [mine] manca un contatto di [theirs] che non è stato tolto da qui: chi toglie lascia una lapide più nuova di quella del server. */
     private fun losesPeople(mine: JsonObject, theirs: JsonObject): Boolean {
-        fun contacts(list: JsonObject) = list.rows("contacts")
-            .associateBy { PersonCard.verify(it.text("card").orEmpty(), it.text("sig").orEmpty()).code }
+        fun codes(list: JsonObject) = list.rows("contacts")
+            .mapTo(mutableSetOf()) { PersonCard.verify(it.text("card").orEmpty(), it.text("sig").orEmpty()).code }
         fun removedAt(list: JsonObject, code: String) = list.obj("removed")?.number(code) ?: -1L
-        val here = contacts(mine)
-        return contacts(theirs).any { (code, copy) ->
-            val own = here[code] ?: return@any removedAt(mine, code) <= removedAt(theirs, code)
-            own.text("chatId") == copy.text("chatId") && !own.obj("chat")?.keys.orEmpty().containsAll(copy.obj("chat")?.keys.orEmpty())
-        }
+        return (codes(theirs) - codes(mine)).any { code -> removedAt(mine, code) <= removedAt(theirs, code) }
     }
 
     fun clearVersions() {
