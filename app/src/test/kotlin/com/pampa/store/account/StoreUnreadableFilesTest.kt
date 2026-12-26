@@ -138,12 +138,18 @@ class StoreUnreadableFilesTest {
 
         phone.account.nextAccount = "acc_other"
         phone.account.nextDevice = SecondDevice
+        assertNull("Sopra l'accesso di prima non entra nessun altro", phone.host.controller.perform { phone.host.controller.login(TestCredentials()) })
+        assertEquals(TestAccount, phone.host.signedIn()?.accountId)
+        assertNull(phone.host.people.peopleClient())
+        phone.assertKept(before)
+
+        phone.host.session.signOut()
         assertNotNull(phone.host.controller.perform { phone.host.controller.login(TestCredentials()) })
         assertEquals("acc_other", phone.host.signedIn()?.accountId)
         assertNull(phone.host.people.peopleClient())
         phone.restart()
         assertNull(phone.host.people.peopleClient())
-        phone.assertKept(before)
+        assertTrue("Uscendo se n'è andata", phone.personaFiles.none { it.exists() })
     }
 
     @Test
@@ -155,9 +161,13 @@ class StoreUnreadableFilesTest {
 
         phone.personaFiles.last().whileUnreadable {
             phone.restart()
-            assertFalse(phone.host.people.activate("Altra", mayHaveCopy = false))
+            phone.host.people.refresh()
+            assertFalse("Una pagina attiva e vuota sembrerebbe una perdita", phone.host.people.view.value.active)
+            for (copy in listOf(false, true)) assertFalse(phone.host.people.activate("Altra", mayHaveCopy = copy))
             assertArrayEquals("La radice di prima resta quella", before, root.readBytes())
         }
+        phone.host.people.refresh()
+        assertEquals("Quando si rilegge torna da sola", code, phone.host.people.view.value.code)
         phone.restart()
         assertEquals(code, phone.code())
     }

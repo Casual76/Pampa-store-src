@@ -595,8 +595,11 @@ internal class StorePeople(
     private suspend fun restoreFromServer(creating: Boolean): Boolean {
         val sync = peopleSync ?: return false
         val current = synchronized(lock) { slot } ?: return false
-        val here = if (current.engine != null) current.engine.takeIf { it.persona.exists } else try {
-            withContext(Dispatchers.IO) { synchronized(transition) { slot?.takeIf { it === current }?.let(::reconnectLocked) } }
+        val here = try {
+            withContext(Dispatchers.IO) {
+                if (current.engine != null) current.engine.takeIf { personaFile.presentOrThrow() }
+                else synchronized(transition) { slot?.takeIf { it === current }?.let(::reconnectLocked) }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -909,9 +912,9 @@ internal class StorePeople(
         val engine = withContext(Dispatchers.IO) {
             synchronized(transition) {
                 val s = slot ?: throw StoreAccountInput(R.string.hub_signin_required)
-                s.engine?.let { return@synchronized it }
                 val here = try {
-                    reconnectLocked(s)
+                    // Dalla 4.0.1 una persona che adesso non si legge resta collegata: non per questo è attiva.
+                    s.engine?.also { personaFile.presentOrThrow() } ?: reconnectLocked(s)
                 } catch (e: IOException) {
                     throw notReadable(e)
                 }
@@ -1361,7 +1364,8 @@ internal class StorePeople(
         val engine = s?.engine?.takeIf { s.gen == gen }
         val base = _view.value.copy(
             signedIn = s != null && s.gen == gen,
-            active = engine != null && engine.persona.exists,
+            // `persona.exists` dice «sì» anche quando il disco non sa rispondere: una pagina attiva e vuota sembrerebbe una perdita.
+            active = engine != null && runCatching { personaFile.presentOrThrow() }.getOrDefault(false),
             locked = false,
             name = null,
             code = null,
