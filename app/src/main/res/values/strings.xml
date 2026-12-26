@@ -264,8 +264,8 @@
         <item quantity="other">%d failed</item>
     </plurals>
     <string name="action_queue_options">Queue options</string>
-    <string name="catalog_load_error">Unable to load the catalog.</string>
-    <string name="catalog_offline_warning">Showing the latest available catalog. Tap to retry.</string>
+    <string name="catalog_load_error">The catalog isn’t responding. Check your connection and try again.</string>
+    <string name="catalog_offline_warning">The catalog isn’t responding. You’re seeing the last available copy. Check your connection and try again.</string>
 
     <string name="hub_add_passkey">Add a passkey</string>
     <string name="hub_allow_camera">Allow camera access</string>

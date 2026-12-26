@@ -409,9 +409,16 @@ class StoreEngine internal constructor(
         if (BuildConfig.GOOGLE_LIBRARIES) (context.applicationContext as? PampaStoreApplication)?.watches?.refresh(auto = true)
       }
       .onFailure { error ->
+        if (error is CancellationException) throw error
+        // Il controllo di fondo può aver salvato una copia mentre aspettavamo la rete.
+        val saved = withContext(Dispatchers.IO) { runCatching { persistence.readCachedCatalog() }.getOrNull() }
+        val visibleSince = _uiState.value.lastUpdatedAt
+        if (saved != null && (visibleSince == null || saved.savedAt > visibleSince)) {
+          applyCatalog(saved, usingCache = true)
+        }
         _uiState.update { state ->
           state.copy(
-            error = if (state.apps.isEmpty()) error.message ?: context.getString(R.string.catalog_load_error) else null,
+            error = if (state.apps.isEmpty()) context.getString(R.string.catalog_load_error) else null,
             warning = if (state.apps.isNotEmpty()) context.getString(R.string.catalog_offline_warning) else null,
             isUsingCache = state.apps.isNotEmpty(),
           )

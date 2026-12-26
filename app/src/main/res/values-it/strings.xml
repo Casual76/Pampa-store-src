@@ -280,8 +280,8 @@
         <item quantity="other">%d non riuscite</item>
     </plurals>
     <string name="action_queue_options">Opzioni coda</string>
-    <string name="catalog_load_error">Impossibile caricare il catalogo.</string>
-    <string name="catalog_offline_warning">Stai vedendo l’ultimo catalogo disponibile. Tocca per riprovare.</string>
+    <string name="catalog_load_error">Il catalogo non risponde. Riprova quando c’è rete.</string>
+    <string name="catalog_offline_warning">Il catalogo non risponde. Stai vedendo l’ultima copia disponibile. Riprova quando c’è rete.</string>
 
     <string name="hub_add_passkey">Aggiungi una passkey</string>
     <string name="hub_allow_camera">Consenti accesso alla fotocamera</string>
