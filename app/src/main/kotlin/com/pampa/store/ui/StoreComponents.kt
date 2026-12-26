@@ -168,6 +168,8 @@ private fun StoreAppRow(app: StoreApp, onClick: () -> Unit, onLaunch: (() -> Uni
         title = app.entry.name,
         subtitle = appTagline(app),
         tone = tone,
+        // Senza la piastrella grigia, come in Aggiornamenti: dentro, l’icona vera restava di circa 20 dp.
+        leadingTile = false,
         leading = { AppIcon(app.entry.iconUrl, app.entry.packageName, app.entry.name) },
         badge = { FluidStatusBadge(label, tone = tone) },
         labels = if (app.installedChannel == Channel.BETA) {
