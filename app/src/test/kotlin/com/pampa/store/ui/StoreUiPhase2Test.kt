@@ -418,9 +418,9 @@ class StoreUiPhase2Test {
     }
 
     @Test
-    fun downgradeConfirmationKeepsChosenReleaseAcrossHistoryPrepend() {
+    fun laCronologiaPermetteDiRisalireAUnaVersioneNuova() {
         val calls = mutableListOf<String>()
-        var app by mutableStateOf(keyVoice(installed = "2.1.0"))
+        val app = keyVoice(installed = "1.9.0")
         compose.setContent {
             Harness {
                 DetailScreen(
@@ -442,13 +442,6 @@ class StoreUiPhase2Test {
         tap(hasTestTag("history-install"))
         advance(600)
 
-        // Simula un refresh che prepende una nuova release 2.2.0 in cima alla cronologia:
-        // l'indice di 2.0.0 cambia, ma la conferma resta legata alla 2.0.0 scelta.
-        val newer = VersionInfo("2.2.0", apkAsset = "keyvoice-2.2.0.apk", releaseTag = "v2.2.0")
-        app = app.copy(entry = app.entry.copy(history = listOf(newer) + app.entry.history))
-        advance(600)
-        tap(hasText("Disinstalla e installa la 2.0.0"))
-        advance(600)
         assertEquals(listOf("version:2.0.0"), calls)
     }
 
@@ -477,7 +470,7 @@ class StoreUiPhase2Test {
     }
 
     @Test
-    fun aDowngradeAsksForAnExplicitYesBeforeUninstalling() {
+    fun ilBloccoDelRitornoIndietroSiVedePrimaDelTocco() {
         val calls = mutableListOf<String>()
         compose.setContent {
             Harness {
@@ -497,14 +490,9 @@ class StoreUiPhase2Test {
         scrollIntoView(hasTestTag("history-2.0.0"))
         tap(hasTestTag("history-2.0.0"))
         advance(900)
-        tap(hasTestTag("history-install"))
-        advance(900)
-        // Niente è partito: prima serve il sì, e l'avviso dice che i dati se ne vanno.
-        assertTrue(calls.isEmpty())
-        assertTrue(count(hasText("Disinstallare KeyVoice?")) > 0)
-        assertTrue(count(hasText("cancellati", substring = true)) > 0)
-        tap(hasText("Annulla"))
-        advance(900)
+        assertEquals(0, count(hasTestTag("history-install")))
+        assertTrue(count(hasText("i suoi dati restano", substring = true)) > 0)
+        assertTrue(count(hasText("prossimo aggiornamento", substring = true)) > 0)
         assertTrue(calls.isEmpty())
     }
 
