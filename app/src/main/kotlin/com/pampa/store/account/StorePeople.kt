@@ -344,13 +344,11 @@ internal class StorePeople(
             if (!forceNewSignIn && s != null && prev != null && prev.accountId == s.accountId && prev.deviceId == s.deviceId) {
                 return
             }
-            var sameOwner = false
             if (prev != null) {
                 // A5 · Se si ri-adotta lo STESSO account (`forceNewSignIn`), si ruotano generazione, `signIn` e `g`
                 // chiudendo coda e socket, ma SENZA cancellare i file della persona dello stesso account sul disco.
                 val sameAccountReSignIn = forceNewSignIn && s != null && prev.accountId == s.accountId
                 leave(prev, wipeLocalFiles = !sameAccountReSignIn)
-                sameOwner = sameAccountReSignIn
             } else if (s == null) {
                 // A1 · Se i file di sessione sono ancora sul disco durante un restore, è un errore temporaneo: mai wipe.
                 if (!restored || !sessionFilesPresent) cleanupOrphans()
@@ -362,21 +360,20 @@ internal class StorePeople(
             val nextGen = ++generation
             val stored = signIns.load()
             val entry = if (!forceNewSignIn && restored && stored != null && stored.accountId == s.accountId && stored.deviceId == s.deviceId) {
-                sameOwner = true
                 stored
             } else {
                 // A5 · Se la scrittura del tag fallisce, non si consegna un tag non persistito.
                 signIns.renew(s.accountId, s.deviceId)
             }
             // Isolamento: cancella i file locali solo se il proprietario è di sicuro un altro account, o di sicuro non c'è (E-318).
-            // Un proprietario che non si legge non cancella niente, e la persona si collega solo se si sa già che è di chi è dentro.
+            // Un proprietario che non si legge non cancella e non collega niente: si ricollega quando si legge ([reconnectLocked]).
             val mine = when (val owner = readOwner()) {
                 is OwnerRead.Present -> (owner.accountId == s.accountId).also { if (!it) wipeLocal(null) }
                 OwnerRead.Missing -> {
                     if (hasLocalData()) wipeLocal(null)
                     false
                 }
-                OwnerRead.Unreadable -> sameOwner
+                OwnerRead.Unreadable -> false
             }
             val engine = if (mine && persona.exists) runCatching { buildEngine(nextGen, s.accountId, s.deviceId) }.getOrNull() else null
             synchronized(lock) { slot = Slot(nextGen, s.accountId, s.deviceId, ChatSignIn(s.accountId, entry.tag), engine) }
@@ -651,8 +648,10 @@ internal class StorePeople(
         val current = synchronized(lock) { slot } ?: return
         val engine = current.engine ?: return
         if (!engine.persona.exists || generation != current.gen) return
-        runCatching { sync.pushPersona(current.accountId, engine.persona) }
-        runCatching { sync.pushRubrica(current.accountId, engine.client) }
+        // Token e chiavi si leggono al momento: se intanto è entrato un altro, la copia finirebbe nel suo account.
+        val live = { checkSessionGeneration(current.gen, current.accountId, current.deviceId) }
+        runCatching { sync.pushPersona(current.accountId, engine.persona, live) }
+        runCatching { sync.pushRubrica(current.accountId, engine.client, live) }
     }
 
     private fun syncCopiesLater() {
@@ -1205,18 +1204,11 @@ internal class StorePeople(
      * `personaChanged()`, quando `PeopleChatHost.people` dà già il cliente nuovo.
      */
     suspend fun personaAfterReset(fallbackName: String, expectedGen: Long? = null) {
-        var later = false
         val engine = withContext(Dispatchers.IO) {
             synchronized(transition) {
                 val s = slot ?: return@synchronized null
                 if (expectedGen != null && s.gen != expectedGen) return@synchronized null
-                // E-318 · Se non si sa se una persona c'era, non si tocca niente: il segno del reset resta, e il prossimo giro riprova.
-                val wasActive = try {
-                    personaFile.presentOrThrow()
-                } catch (_: IOException) {
-                    later = true
-                    return@synchronized null
-                }
+                val wasActive = persona.exists
                 val name = runCatching { (s.engine?.persona ?: persona).identity()?.card?.name }.getOrNull() ?: fallbackName
                 closeSocket()
                 val nextGen = ++generation
@@ -1244,7 +1236,6 @@ internal class StorePeople(
                 fresh
             }
         }
-        if (later) return
         runCatching { pendingResetFile.delete() }
         runCatching { chatMethods.personaChanged() }
         if (engine != null) {

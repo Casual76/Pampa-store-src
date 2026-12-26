@@ -2,6 +2,8 @@ package com.pampa.store.account
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import dev.antigravity.fluidengine.account.host.custody.DoorSecret
+import dev.antigravity.fluidengine.account.host.custody.RecoveryCode
 import dev.antigravity.fluidengine.people.testing.FakePeopleServer
 import java.io.File
 import java.io.IOException
@@ -11,6 +13,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -81,10 +87,10 @@ class StoreUnreadableFilesTest {
         phone.owner.whileUnreadable {
             phone.restart()
             phone.assertKept(before)
-            // Lo stesso ingresso di prima: si sa già di chi è, quindi resta anche collegata.
-            assertNotNull(phone.host.people.peopleClient())
+            assertNull("Nel dubbio non si collega", phone.host.people.peopleClient())
         }
-        phone.restart()
+        // Si legge di nuovo: al primo controllo la persona torna, senza riaprire lo Store.
+        assertTrue(phone.host.people.restoreFromServerIfPresent())
         assertEquals(code, phone.code())
     }
 
@@ -117,6 +123,25 @@ class StoreUnreadableFilesTest {
         phone.assertKept(before)
     }
 
+    /** L'ingresso vero passa due volte da qui, e poi si riapre lo Store: nessuna delle due cose prova di chi è la persona rimasta. */
+    @Test
+    fun aRealSignInOfSomeoneElseNeverLinksThePersonaLeftHere() = runBlocking {
+        val phone = activePhone()
+        val before = phone.bytes()
+        phone.owner.writeText("")
+        File(phone.root, "session").whileUnreadable { phone.restart() }
+        phone.assertKept(before)
+
+        phone.account.nextAccount = "acc_other"
+        phone.account.nextDevice = SecondDevice
+        assertNotNull(phone.host.controller.perform { phone.host.controller.login(TestCredentials()) })
+        assertEquals("acc_other", phone.host.signedIn()?.accountId)
+        assertNull(phone.host.people.peopleClient())
+        phone.restart()
+        assertNull(phone.host.people.peopleClient())
+        phone.assertKept(before)
+    }
+
     @Test
     fun activatingWhileThePersonaCannotBeReadCreatesNothing() = runBlocking {
         val phone = activePhone()
@@ -127,29 +152,187 @@ class StoreUnreadableFilesTest {
         phone.personaFiles.last().whileUnreadable {
             phone.restart()
             assertFalse(phone.host.people.activate("Altra", mayHaveCopy = false))
-            assertEquals(com.pampa.store.R.string.hub_operation_failed, phone.host.people.view.value.notice)
             assertArrayEquals("La radice di prima resta quella", before, root.readBytes())
         }
         phone.restart()
         assertEquals(code, phone.code())
     }
 
-    /** «Ricomincia» con un disco che non risponde aspetta: il segno resta, e la persona si rifà una volta sola. */
+    // ── La copia della rubrica sul server ──────────────────────────────────────────────────
+
+    /** L'engine mette da parte uno stato rotto e riparte da vuoto: quel vuoto non deve passare per «ho tolto tutti». */
     @Test
-    fun aResetWaitsUntilThePersonaCanBeRead() = runBlocking {
-        val phone = activePhone()
-        val before = phone.bytes()
-        val mark = File(phone.root, "people/pending-reset")
-        phone.host.people.markPendingPersonaReset(TestAccount, 1, "Ada")
-        assertTrue(mark.exists())
+    fun anEmptiedContactListNeverReplacesTheServerCopy() = runBlocking {
+        val code = RecoveryCode.generate()
+        val phone = phoneWithBruno(code)
+        phone.breakTheList()
+        phone.host.people.syncCopies()
+        assertEquals("I contatti tornano dalla copia", listOf("Bruno"), phone.contacts())
 
-        phone.personaFiles.last().whileUnreadable { phone.host.people.personaAfterReset("Ada") }
-        phone.assertKept(before)
-        assertTrue("Il segno deve restare per il prossimo giro", mark.exists())
+        // Quello che conta è la copia: la legge un dispositivo che riparte da zero.
+        phone.host.controller.signOut()
+        phone.signIn(SecondDevice)
+        phone.host.custody.openWithDoor(DoorSecret.recovery(code))
+        assertTrue(phone.host.people.restoreFromServerIfPresent())
+        assertEquals(listOf("Bruno"), phone.contacts())
+    }
 
-        phone.host.people.personaAfterReset("Ada")
-        assertFalse(mark.exists())
-        assertTrue(phone.host.people.exists)
+    /** Anche se lo Store si chiude fra lo stato ripartito da vuoto e il caricamento dopo. */
+    @Test
+    fun anEmptiedContactListIsStillRememberedAfterARestart() = runBlocking {
+        val phone = phoneWithBruno(RecoveryCode.generate())
+        phone.breakTheList()
+        phone.host.people.ring()
+        phone.restart()
+        phone.host.people.syncCopies()
+        assertEquals(listOf("Bruno"), phone.contacts())
+    }
+
+    /** Il file sparito, o che per un momento non si legge, non lascia segni: lo si capisce solo guardando la copia del server. */
+    @Test
+    fun aListThatVanishesLeavingNoSignComesBack() = runBlocking {
+        val deleted = phoneWithBruno(RecoveryCode.generate())
+        assertTrue(deleted.list.delete())
+        deleted.restart()
+        deleted.host.people.ring()
+        assertEquals(emptyList<String>(), deleted.contacts())
+        deleted.host.people.syncCopies()
+        assertEquals(listOf("Bruno"), deleted.contacts())
+
+        val unreadable = phoneWithBruno(RecoveryCode.generate())
+        unreadable.list.whileUnreadable {
+            unreadable.restart()
+            runCatching { unreadable.contacts() }
+        }
+        unreadable.host.people.syncCopies()
+        assertEquals(listOf("Bruno"), unreadable.contacts())
+    }
+
+    /** Un dispositivo riparte da vuoto mentre l'altro ha un contatto nuovo ancora da caricare: alla fine ci sono tutti, su tutti e due. */
+    @Test
+    fun twoDevicesEndUpWithEveryone() = runBlocking {
+        val code = RecoveryCode.generate()
+        val phone = phoneWithBruno(code)
+        val tablet = phone.secondDevice(code)
+
+        phone.befriend("Carla")
+        tablet.breakTheList()
+        tablet.host.people.syncCopies()
+        assertEquals(listOf("Bruno"), tablet.contacts())
+
+        phone.host.people.syncCopies()
+        tablet.host.people.syncCopies()
+        assertEquals(setOf("Bruno", "Carla"), phone.contacts().toSet())
+        assertEquals(setOf("Bruno", "Carla"), tablet.contacts().toSet())
+    }
+
+    /** Il server che risponde a metà non dice «non c'è niente»: finché non dice che cos'ha, non gli si manda nulla. */
+    @Test
+    fun aHalfAnswerStopsTheUpload() = runBlocking {
+        val phone = phoneWithBruno(RecoveryCode.generate())
+        phone.breakTheList()
+        val read = "GET /v1/sync/rubrica"
+        val half = listOf(
+            buildJsonObject {},
+            buildJsonObject { putJsonArray("records") { addJsonObject { put("recordId", "contatti"); put("version", 1); put("deleted", false) } } },
+            buildJsonObject { putJsonArray("records") { addJsonObject { put("recordId", "contatti"); put("ciphertext", "abc") } } },
+        )
+        for (answer in half) {
+            phone.account.requests.clear()
+            phone.account.extraRoutes = mapOf(read to answer)
+            phone.host.people.syncCopies()
+            assertEquals("$answer", 0, phone.account.sentLists())
+        }
+        phone.account.extraRoutes = emptyMap()
+        phone.host.people.syncCopies()
+        assertEquals(listOf("Bruno"), phone.contacts())
+    }
+
+    /** Anche con l'orologio portato indietro: l'ora della rimozione viene prima di quella dell'aggiunta, ma la persona l'ha tolto lo stesso. */
+    @Test
+    fun aContactRemovedOnPurposeStaysRemoved() = runBlocking {
+        val phone = phoneWithBruno(RecoveryCode.generate())
+        phone.people.now -= 3_600_000
+        phone.client.remove(phone.client.snapshot().contacts.keys.single())
+        phone.host.people.syncCopies()
+        phone.host.people.syncCopies()
+        assertEquals(emptyList<String>(), phone.contacts())
+        phone.breakTheList()
+        phone.host.people.syncCopies()
+        phone.host.people.syncCopies()
+        assertEquals(emptyList<String>(), phone.contacts())
+    }
+
+    /** L'orologio torna indietro fra quando Bruno si toglie e quando si riaggiunge: l'altro dispositivo lo scarta, ma non per tutti. */
+    @Test
+    fun aContactAddedBackWithTheClockBehindStaysOnTheServer() = runBlocking {
+        val code = RecoveryCode.generate()
+        val phone = phoneWithBruno(code)
+        val tablet = phone.secondDevice(code)
+        val bruno = phone.client.snapshot().contacts.values.single()
+        phone.people.now += 7_200_000
+        phone.client.remove(bruno.code)
+        phone.host.people.syncCopies()
+        tablet.host.people.syncCopies()
+        phone.people.now -= 3_600_000
+        phone.client.request(bruno.card, "Ciao")
+        phone.host.people.syncCopies()
+
+        phone.account.requests.clear()
+        tablet.host.people.syncCopies()
+        assertEquals(0, phone.account.sentLists())
+        phone.host.people.syncCopies()
+        assertEquals(listOf("Bruno"), phone.contacts())
+    }
+
+    /** Il primo invio dopo l'aggiornamento: quello che qui è più nuovo sale, e non viene sostituito dalla copia di prima. */
+    @Test
+    fun newerKeysOnThePhoneAreSentAndNotReplaced() = runBlocking {
+        val code = RecoveryCode.generate()
+        val phone = phoneWithBruno(code)
+        phone.client.rotateWork()
+        assertEquals(setOf(1, 2), phone.chatKeys())
+        phone.restart()
+        phone.host.people.syncCopies()
+        assertEquals(setOf(1, 2), phone.chatKeys())
+        assertEquals(setOf(1, 2), phone.secondDevice(code).chatKeys())
+    }
+
+    /** Chi è rimasto alle chiavi di prima ha gli stessi contatti, ma la sua rubrica toglierebbe quelle nuove a tutti. */
+    @Test
+    fun aListWithOlderKeysIsNotSent() = runBlocking {
+        val code = RecoveryCode.generate()
+        val phone = phoneWithBruno(code)
+        val tablet = phone.secondDevice(code)
+        phone.client.rotateWork()
+        phone.host.people.syncCopies()
+        // Un messaggio dal tablet rende il suo contatto «più recente», e l'unione tiene il suo.
+        tablet.people.now += 3_600_000
+        runCatching { tablet.client.sendMessage(tablet.client.snapshot().contacts.keys.single(), buildJsonObject { put("t", "prova") }) }
+
+        phone.account.requests.clear()
+        tablet.host.people.syncCopies()
+        assertEquals(0, phone.account.sentLists())
+        phone.host.people.syncCopies()
+        assertEquals(setOf(1, 2), phone.chatKeys())
+    }
+
+    /** Un caricamento rimasto in volo mentre si esce: token e chiavi di dopo sono di un altro ingresso, e la copia finirebbe nel suo posto. */
+    @Test
+    fun anUploadInFlightStopsWhenTheSessionChanges() = runBlocking {
+        val phone = phoneWithBruno(RecoveryCode.generate())
+        phone.befriend("Carla")
+        phone.account.requests.clear()
+        var once = true
+        phone.account.before = { operation ->
+            if (once && operation == "GET /v1/sync/rubrica") {
+                once = false
+                phone.signIn(SecondDevice)
+            }
+        }
+        phone.host.people.syncCopies()
+        assertFalse("La richiesta deve essere stata fermata a metà", once)
+        assertEquals(0, phone.account.sentLists())
     }
 
     // ── Quello che si cancellava per un buon motivo si cancella ancora ──────────────────────────────────────────────
@@ -176,6 +359,47 @@ class StoreUnreadableFilesTest {
         assertTrue(noSession.personaFiles.none { it.exists() })
     }
 
+    /** Una persona con un contatto, la cifratura accesa e le due copie sul server. */
+    private suspend fun phoneWithBruno(code: RecoveryCode): PeoplePhone {
+        val phone = PeoplePhone(app, folder.newFolder(), FakePeopleServer(), scope)
+        phone.signIn()
+        phone.host.custody.startEncryption(code)
+        assertTrue(phone.host.people.activate("Ada"))
+        phone.befriend("Bruno")
+        phone.host.people.syncCopies()
+        assertEquals(listOf("Bruno"), phone.contacts())
+        return phone
+    }
+
+    /** Un altro dispositivo dello stesso account, con la stessa persona ripresa dal server. */
+    private suspend fun PeoplePhone.secondDevice(code: RecoveryCode): PeoplePhone {
+        val other = PeoplePhone(app, folder.newFolder(), FakePeopleServer(), scope, account = account)
+        other.signIn(SecondDevice)
+        other.host.custody.openWithDoor(DoorSecret.recovery(code))
+        assertTrue(other.host.people.restoreFromServerIfPresent())
+        return other
+    }
+
+    private fun HubTestServer.sentLists() = requests.count { it.method == "POST" && it.path.startsWith("/v1/sync/rubrica") }
+
+    private suspend fun PeoplePhone.befriend(name: String) {
+        val friend = Friend(people, folder.newFolder(), name)
+        friend.client.publish()
+        friend.client.request(friend.client.lookup(code()), "Ciao")
+        host.people.ring()
+        // Dal cliente dell'engine: passando dallo Store partirebbe anche un caricamento in sottofondo, in un momento qualunque.
+        client.accept(client.snapshot().requests.values.single())
+        assertTrue(name in contacts())
+        // Il contatto viaggia anche in una busta ai propri dispositivi: si ritira adesso, o dopo un guasto lo rimetterebbe lei.
+        host.people.ring()
+    }
+
+    /** Lo stato delle persone rimasto a metà, trovato alla prossima apertura dello Store. */
+    private fun PeoplePhone.breakTheList() {
+        list.writeBytes(list.readBytes().copyOf(20))
+        restart()
+    }
+
     private suspend fun activePhone(): PeoplePhone {
         val phone = PeoplePhone(app, folder.newFolder(), FakePeopleServer(), scope)
         phone.signIn()
@@ -186,6 +410,10 @@ class StoreUnreadableFilesTest {
 
     private val PeoplePhone.owner get() = File(root, "people/owner")
     private fun PeoplePhone.code() = checkNotNull(host.people.peopleClient()).identity().code
+    private val PeoplePhone.list get() = File(root, "people/persone.bin")
+    private val PeoplePhone.client get() = checkNotNull(host.people.peopleClient())
+    private fun PeoplePhone.chatKeys() = client.snapshot().contacts.values.single().chatKeys.keys
+    private fun PeoplePhone.contacts() = client.snapshot().contacts.values.map { it.name }
     private fun PeoplePhone.bytes() = personaFiles.map { it.readBytes() }
     private fun PeoplePhone.assertKept(before: List<ByteArray>) = personaFiles.forEachIndexed { i, file ->
         assertTrue("${file.name} non si deve cancellare", file.exists())

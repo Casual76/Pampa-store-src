@@ -3,6 +3,8 @@ package com.pampa.store.account
 import com.pampa.store.R
 import dev.antigravity.fluidengine.account.crypto.PampaBase64
 import dev.antigravity.fluidengine.account.crypto.PampaCrypto
+import dev.antigravity.fluidengine.account.crypto.PampaCryptoException
+import dev.antigravity.fluidengine.account.crypto.PampaEnvelope
 import dev.antigravity.fluidengine.account.crypto.PampaLabels
 import dev.antigravity.fluidengine.account.host.AccountSession
 import dev.antigravity.fluidengine.account.host.AppPolicy
@@ -15,6 +17,7 @@ import dev.antigravity.fluidengine.account.host.server.AccountHeaders
 import dev.antigravity.fluidengine.account.host.server.AccountServerClient
 import dev.antigravity.fluidengine.people.PeopleClient
 import dev.antigravity.fluidengine.people.PersonaStore
+import dev.antigravity.fluidengine.people.crypto.PersonCard
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -73,15 +76,19 @@ internal class StorePeopleSync(
 
     private suspend fun restorePersona(accountId: String, persona: PersonaStore, token: String): PersonaCopy {
         val remote = fetchRecord(COLLECTION_PERSONA, RECORD_PERSONA, token) ?: return PersonaCopy.None
-        if (remote.deleted || remote.field == null) return PersonaCopy.None
+        if (remote.deleted) return PersonaCopy.None
+        val field = remote.field ?: throw IOException("la copia della persona è arrivata a metà")
         val keys = sharedKeys(PampaLabels.SHARED_PERSONA) ?: return PersonaCopy.Locked
-        persona.importSealed(accountId, remote.field, remote.version) { epoch -> keys.keys[epoch] }
+        persona.importSealed(accountId, field, remote.version) { epoch -> keys.keys[epoch] }
         writeVersion(COLLECTION_PERSONA, remote.version)
         return PersonaCopy.Restored
     }
 
-    /** Carica la copia cifrata della persona su `/v1/sync/persona`, gestendo un eventuale conflitto tramite merge. */
-    suspend fun pushPersona(accountId: String, persona: PersonaStore): Boolean = mutex.withLock {
+    /**
+     * Carica la copia cifrata della persona su `/v1/sync/persona`, gestendo un eventuale conflitto tramite merge. [live] è un'eccezione se
+     * intanto la sessione è cambiata.
+     */
+    suspend fun pushPersona(accountId: String, persona: PersonaStore, live: () -> Unit): Boolean = mutex.withLock {
         if (!persona.exists) return@withLock false
         val keys = sharedKeys(PampaLabels.SHARED_PERSONA) ?: return@withLock false
         val currentKey = keys.keys[keys.current] ?: return@withLock false
@@ -90,6 +97,7 @@ internal class StorePeopleSync(
         for (attempt in 0 until 2) {
             val nextVersion = baseVersion + 1
             val field = persona.exportSealed(accountId, keys.current, currentKey, nextVersion)
+            live()
             when (val outcome = pushRecord(COLLECTION_PERSONA, RECORD_PERSONA, baseVersion, keys.current, field, token)) {
                 is PushOutcome.Accepted -> {
                     writeVersion(COLLECTION_PERSONA, outcome.version)
@@ -97,8 +105,10 @@ internal class StorePeopleSync(
                 }
                 is PushOutcome.Conflict -> {
                     val conflict = outcome.remote
-                    if (!conflict.deleted && conflict.field != null) {
-                        persona.importSealed(accountId, conflict.field, conflict.version) { epoch -> keys.keys[epoch] }
+                    if (!conflict.deleted) {
+                        // A metà non si sa che cosa ci fosse dentro: passarci sopra può togliere una chiave più nuova.
+                        val copy = conflict.field ?: return@withLock false
+                        persona.importSealed(accountId, copy, conflict.version) { epoch -> keys.keys[epoch] }
                     }
                     baseVersion = conflict.version
                     writeVersion(COLLECTION_PERSONA, baseVersion)
@@ -121,33 +131,71 @@ internal class StorePeopleSync(
         true
     }
 
-    /** Carica la copia cifrata della rubrica su `/v1/sync/rubrica`, gestendo un eventuale conflitto tramite merge. */
-    suspend fun pushRubrica(accountId: String, people: PeopleClient): Boolean = mutex.withLock {
+    /**
+     * Carica la copia cifrata della rubrica su `/v1/sync/rubrica`.
+     *
+     * Un elenco ripartito da vuoto, o rimasto indietro, non deve prendere il posto di quello buono. Prima si legge la copia del server; se
+     * in quello che si sta per mandare manca qualcosa ([losesPeople]) le due si uniscono, e se manca ancora non si manda niente: non
+     * inviare è sempre meglio che inviare male.
+     */
+    suspend fun pushRubrica(accountId: String, people: PeopleClient, live: () -> Unit): Boolean = mutex.withLock {
         if (!people.persona.exists) return@withLock false
         val keys = sharedKeys(PampaLabels.SHARED_RUBRICA) ?: return@withLock false
         val currentKey = keys.keys[keys.current] ?: return@withLock false
         val token = syncToken() ?: return@withLock false
-        var baseVersion = readVersion(COLLECTION_RUBRICA)
-        for (attempt in 0 until 2) {
-            val nextVersion = baseVersion + 1
-            val field = people.exportRubrica(accountId, keys.current, currentKey, nextVersion)
+        var seen = readVersion(COLLECTION_RUBRICA)
+        var merged: Long? = null
+        for (attempt in 0 until 4) {
+            val remote = fetchRecord(COLLECTION_RUBRICA, RECORD_RUBRICA, token)
+            val baseVersion = remote?.version ?: 0L
+            val field = people.exportRubrica(accountId, keys.current, currentKey, baseVersion + 1)
+            if (remote != null && !remote.deleted) {
+                val copy = remote.field ?: throw IOException("la copia della rubrica è arrivata a metà")
+                val loses = losesPeople(openRubrica(accountId, field, baseVersion + 1, keys), openRubrica(accountId, copy, baseVersion, keys))
+                if (loses && merged == baseVersion) return@withLock false
+                if (loses || seen != baseVersion) {
+                    people.importRubrica(accountId, copy, baseVersion) { epoch -> keys.keys[epoch] }
+                    live()
+                    writeVersion(COLLECTION_RUBRICA, baseVersion)
+                    seen = baseVersion
+                    merged = baseVersion
+                    continue
+                }
+            }
+            live()
             when (val outcome = pushRecord(COLLECTION_RUBRICA, RECORD_RUBRICA, baseVersion, keys.current, field, token)) {
                 is PushOutcome.Accepted -> {
+                    live()
                     writeVersion(COLLECTION_RUBRICA, outcome.version)
                     return@withLock true
                 }
-                is PushOutcome.Conflict -> {
-                    val conflict = outcome.remote
-                    if (!conflict.deleted && conflict.field != null) {
-                        people.importRubrica(accountId, conflict.field, conflict.version) { epoch -> keys.keys[epoch] }
-                    }
-                    baseVersion = conflict.version
-                    writeVersion(COLLECTION_RUBRICA, baseVersion)
-                }
+                is PushOutcome.Conflict -> Unit // Intanto ha scritto un altro dispositivo: si rilegge da capo.
                 PushOutcome.Ignored -> return@withLock false
             }
         }
         false
+    }
+
+    private fun openRubrica(accountId: String, field: String, version: Long, keys: AppKeySet): JsonObject {
+        val envelope = PampaEnvelope.parseField(field)
+        val key = keys.keys[envelope.epoch] ?: throw PampaCryptoException("manca K_com(rubrica) dell'epoca ${envelope.epoch}")
+        val aad = PampaLabels.recordAad(accountId, AppPolicy.STORE, COLLECTION_RUBRICA, RECORD_RUBRICA, version)
+        return Json.parseToJsonElement(envelope.open(key, aad).decodeToString()) as JsonObject
+    }
+
+    /**
+     * Vero se in [mine] manca un contatto di [theirs] che la persona non ha tolto da qui (chi toglie lascia una lapide più nuova di quella
+     * del server), o una chiave della stessa chat: le chiavi si aggiungono e basta, quindi chi ne ha di meno è rimasto indietro.
+     */
+    private fun losesPeople(mine: JsonObject, theirs: JsonObject): Boolean {
+        fun contacts(list: JsonObject) = list.rows("contacts")
+            .associateBy { PersonCard.verify(it.text("card").orEmpty(), it.text("sig").orEmpty()).code }
+        fun removedAt(list: JsonObject, code: String) = list.obj("removed")?.number(code) ?: -1L
+        val here = contacts(mine)
+        return contacts(theirs).any { (code, copy) ->
+            val own = here[code] ?: return@any removedAt(mine, code) <= removedAt(theirs, code)
+            own.text("chatId") == copy.text("chatId") && !own.obj("chat")?.keys.orEmpty().containsAll(copy.obj("chat")?.keys.orEmpty())
+        }
     }
 
     fun clearVersions() {
@@ -171,8 +219,9 @@ internal class StorePeopleSync(
 
     private suspend fun fetchRecord(collection: String, recordId: String, token: String): RemoteRecord? {
         val response = client.call("GET", "/v1/sync/$collection?since=0&limit=50&rescan=1", token = token)
-        val records = response["records"] as? JsonArray ?: return null
-        return records.mapNotNull(::parseRecord)
+        // Una risposta a metà non è «non c'è niente».
+        val records = response["records"] as? JsonArray ?: throw IOException("risposta senza elenco")
+        return records.map { parseRecord(it) ?: throw IOException("risposta con una riga a metà") }
             .filter { it.recordId == recordId }
             .maxByOrNull { it.version }
     }
