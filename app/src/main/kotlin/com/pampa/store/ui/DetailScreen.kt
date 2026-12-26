@@ -166,7 +166,8 @@ fun DetailScreen(
         else if (viewerPage >= count) viewerPage = count - 1
     }
 
-    val defaultChannel = enumOrDefault(preferences.defaultChannel, Channel.STABLE)
+    val defaultChannel = app.installedChannel?.takeIf { app.hasUpdate && app.installedVersion == app.availableVersion }
+        ?: enumOrDefault(preferences.defaultChannel, Channel.STABLE)
     var selectedChannel by rememberSaveable(app.entry.id) {
         mutableStateOf(if (defaultChannel == Channel.BETA && app.entry.beta != null) Channel.BETA else Channel.STABLE)
     }
