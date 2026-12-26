@@ -3,12 +3,15 @@ package com.pampa.store
 import android.app.Application
 import android.content.pm.PackageInfo
 import androidx.test.core.app.ApplicationProvider
+import com.pampa.store.data.DownloadState
 import com.pampa.store.data.StoreEventTone
 import com.pampa.store.data.StorePersistence
+import dev.antigravity.fluidengine.foundation.transfer.FluidTransferState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -48,6 +51,26 @@ class QueuedVersionTest {
             assertEquals(current, engine.uiState.value.updateQueue.single().explicitVersion)
             assertNull(engine.uiState.value.pendingReinstall)
             assertNull(shadowOf(app).nextStartedActivity)
+        }
+    }
+
+    @Test
+    fun aggiornareNonRiprendeIlVecchioFileInPausaConLoStessoNome() = runBlocking {
+        val entry = fixtureApp()
+        val latest = entry.stable!!.copy(versionCode = 8)
+        shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
+        StoreEngineFixture(app, listOf(entry.copy(stable = latest))).use { fixture ->
+            fixture.catalogReady()
+            val engine = fixture.engine
+            engine.installVersion(entry.id, latest.copy(versionCode = 7))
+            val old = fixture.waitForDownload(entry.id).request
+            engine.pauseTransfer(old.id)
+            fixture.waitForState(entry.id) { it is DownloadState.Paused }
+            engine.updateOne(entry.id)
+            fixture.transfers.settle()
+            assertEquals(FluidTransferState.Cancelled, fixture.transfers.item(old.id)?.state)
+            withTimeout(10_000) { fixture.transfers.items.first { items -> items.any { it.id != old.id } } }
+            assertEquals(8L, StorePersistence(app).readPendingApkInstalls().single().version.versionCode)
         }
     }
 
