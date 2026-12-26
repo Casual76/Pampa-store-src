@@ -553,6 +553,15 @@ class StoreEngine internal constructor(
    */
   fun installVersion(appId: String, version: VersionInfo) {
     val app = app(appId) ?: return
+    if (_uiState.value.updateQueue.any { it.appId == appId && !it.isFinished }) {
+      announce(
+        id = "install-busy-$appId",
+        title = context.getString(R.string.history_busy_title),
+        message = context.getString(R.string.history_busy_message, app.entry.name),
+        tone = StoreEventTone.Warning,
+      )
+      return
+    }
     if (version.apkAsset.isBlank() || version.releaseTag.isBlank()) {
       setInstallState(appId, DownloadState.Error("Questa release non contiene un APK."))
       return

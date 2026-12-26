@@ -121,6 +121,8 @@
     <string name="detail_history">Cronologia</string>
     <string name="detail_history_detail">Tocca una versione per rimetterla</string>
     <string name="version_title">Versione %1$s</string>
+    <string name="history_busy_title">Installazione già in coda</string>
+    <string name="history_busy_message">Aspetta che finisca l’installazione di %1$s o annulla il download in Aggiornamenti prima di scegliere un’altra versione.</string>
     <string name="detail_downloading">Scaricamento…</string>
     <string name="detail_downloading_percent">Scaricamento %1$s</string>
     <string name="downgrade_title">Disinstallare %1$s?</string>
