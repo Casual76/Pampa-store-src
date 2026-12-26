@@ -191,6 +191,21 @@ class WearPublisherTests(unittest.TestCase):
         self.assertEqual("fluidify-2.0.apk", plan["apk"]["assetName"])
         self.assertTrue(store_tools.validate_pampa_store_manifest({"jsonContent": plan["appManifestPreview"]})["valid"])
 
+    def test_codice_del_telefono_con_e_senza_orologio(self):
+        tree = PHONE_TREE.replace(ROOT, ROOT + "    A: android:versionCodeMajor=1\n")
+        with patch.dict(self.outputs[self.phone], xmltree=tree):
+            for wear in ("", str(self.watch)):
+                app = self.plan(wearApk=wear, dryRun=True)["appManifestPreview"]["app"]
+                self.assertEqual(2**32 + 30, app["stable"]["versionCode"])
+                self.assertEqual(app["stable"], app["beta"])
+
+    def test_codice_del_telefono_facoltativo(self):
+        with patch.dict(self.outputs[self.phone], badging=PHONE_BADGING.replace("'30'", "''")):
+            self.assertNotIn("versionCode", self.plan()["appManifestPreview"]["app"]["stable"])
+        self.failure = (self.phone, "badging")
+        app = self.plan(wearApk="", dryRun=True)["appManifestPreview"]["app"]
+        self.assertNotIn("versionCode", app["stable"])
+
     def test_cli_mcp_flag_esplicito_e_schema(self):
         props = publisher.PUBLISH_TOOL_INPUT_SCHEMA["properties"]
         for key in ("wearApk", "apkPath", "buildTools", "publish", "dryRun"):
