@@ -139,6 +139,23 @@ class ModelsTest {
     }
 
     @Test
+    fun pesoDellaSelezioneComprendeStoreECanaleGiustoESaltaIlTotaleSeIncompleto() {
+        val entry = fixtureApp("voice", "com.example.voice").copy(
+            stable = VersionInfo("1.0", sizeBytes = 1_000_000),
+            beta = VersionInfo("1.1-beta", sizeBytes = 2_000_000),
+        )
+        val beta = StoreApp(entry, installedChannel = Channel.BETA, hasUpdate = true)
+        val store = StoreUpdate(RepositoryRef(), VersionInfo("2.0", sizeBytes = 3_000_000))
+        val state = StoreUiState(apps = listOf(beta), storeUpdate = store)
+        assertEquals(5_000_000L, state.updateDownloadBytes())
+        assertEquals(2_000_000L, state.updateDownloadBytes(setOf(entry.id)))
+        assertEquals(3_000_000L, state.updateDownloadBytes(setOf(STORE_APP_ID)))
+        val unknown = state.copy(storeUpdate = store.copy(version = VersionInfo("2.0")))
+        assertEquals(null, unknown.updateDownloadBytes())
+        assertEquals(2_000_000L, unknown.updateDownloadBytes(setOf(entry.id)))
+    }
+
+    @Test
     fun channelsPreferencesAndInstallStatesHaveSafeFallbacks() {
         val stable = VersionInfo(version = "1.0", apkAsset = "stable.apk")
         val beta = VersionInfo(version = "1.1-beta", apkAsset = "beta.apk")

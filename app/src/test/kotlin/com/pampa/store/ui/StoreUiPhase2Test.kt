@@ -66,6 +66,8 @@ import com.pampa.store.watch.watchVersions
 import com.pampa.store.wear.protocol.WearInfo
 import com.pampa.store.wear.protocol.WearRelease
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
+import dev.antigravity.fluidengine.foundation.FluidConditions
+import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferControls
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferOverview
 import dev.antigravity.fluidengine.qr.FluidQrLicenses
@@ -617,6 +619,27 @@ class StoreUiPhase2Test {
 
         tap(hasTestTag("updates-open-transfers"))
         assertEquals("transfers", calls.last())
+    }
+
+    @Test
+    fun suiDatiMobiliMostraIlPesoPrimaDelTocco() {
+        val app = keyVoice()
+        val known = app.copy(entry = app.entry.copy(stable = app.entry.stable!!.copy(sizeBytes = 4_500_000)))
+        var apps by mutableStateOf(listOf(known))
+        FluidDeviceConditions.simulate { FluidConditions(metered = true) }
+        try {
+            compose.setContent {
+                Harness { UpdatesScreen(fixtureState().copy(apps = apps), {}, {}, {}, {}, {}, {}, {}, {}, {}) }
+            }
+            advance(600)
+            assertTrue(count(hasText("4,5 MB", substring = true)) > 0)
+            apps = listOf(known, fixtureState().apps[1])
+            advance(600)
+            assertEquals(0, count(hasText("4,5 MB", substring = true)))
+            assertTrue(count(hasText("totale", substring = true)) > 0)
+        } finally {
+            FluidDeviceConditions.simulate(null)
+        }
     }
 
     @Test
