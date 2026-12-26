@@ -44,6 +44,7 @@ import com.pampa.store.platform.AppInstaller
 import com.pampa.store.platform.StoreNotifications
 import com.pampa.store.platform.normalizeApkSha256
 import dev.antigravity.fluidengine.foundation.FluidConditionPhrases
+import dev.antigravity.fluidengine.foundation.FluidLanguage
 import dev.antigravity.fluidengine.foundation.FluidWork
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferFailure
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferItem
@@ -74,15 +75,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Il lavoro dei download APK avviati esplicitamente dall'utente: richiede rete, ma non si blocca
- * su dati mobili, risparmio energetico o telefono caldo (rispetta comunque la mancanza di rete e
- * un eventuale vincolo `wifiOnly`).
+ * Le app chieste a mano si scaricano anche su rete a consumo. In roaming e con il risparmio
+ * dati si aspetta, a meno che la persona scelga «Scarica comunque».
  */
 internal val StoreInstallWork: FluidWork = FluidWork.custom(
   name = "store-apk-download",
   needsNetwork = true,
   avoidsExpensive = false,
-  avoidsConstrained = false,
+  avoidsConstrained = true,
   avoidsLowPower = false,
   avoidsHeat = false,
 )
@@ -192,7 +192,7 @@ class StoreEngine internal constructor(
           )
           FluidTransferState.Waiting -> setInstallState(
             pending.appId,
-            DownloadState.Waiting(waitingText(item), transferId = transferId, canForce = item.canForce()),
+            DownloadState.Waiting(waitingText(item), transferId = transferId, canForce = item.canForce),
           )
           FluidTransferState.Completed -> {
             if (parkedInstalls.remove(transferId, pending)) {
@@ -298,7 +298,7 @@ class StoreEngine internal constructor(
               parkedInstalls[transferId] = pending
             }
             FluidTransferState.Waiting -> {
-              val state = DownloadState.Waiting(waitingText(item), transferId = transferId, canForce = item.canForce())
+              val state = DownloadState.Waiting(waitingText(item), transferId = transferId, canForce = item.canForce)
               restoreQueueEntry(pending, state, started = false)
               parkedInstalls[transferId] = pending
             }
@@ -680,13 +680,7 @@ class StoreEngine internal constructor(
     for (candidate in candidates) {
       val parked = parkedInstalls.entries.firstOrNull { it.value.appId == candidate.appId }
       if (parked != null && parked.value.version.version == candidate.targetVersion) {
-        val (transferId, _) = parked
-        val current = transfers.item(transferId)
-        when (current?.state) {
-          FluidTransferState.Paused -> transfers.resume(transferId)
-          FluidTransferState.Waiting -> if (current.canForce()) transfers.force(transferId)
-          else -> Unit
-        }
+        if (transfers.item(parked.key)?.state == FluidTransferState.Paused) transfers.resume(parked.key)
       } else {
         if (parked != null) {
           // L'utente ha chiesto una versione diversa: annulla il vecchio parcheggiato e accoda il nuovo.
@@ -882,9 +876,6 @@ class StoreEngine internal constructor(
     when {
       existing == null -> transfers.enqueue(request)
       !restoring && existing.state == FluidTransferState.Paused -> transfers.resume(id)
-      !restoring && existing.state == FluidTransferState.Waiting -> {
-        if (existing.canForce()) transfers.force(id)
-      }
       !restoring && existing.state == FluidTransferState.Failed -> transfers.retry(id)
       !restoring && existing.state == FluidTransferState.Cancelled -> {
         transfers.remove(id)
@@ -917,7 +908,7 @@ class StoreEngine internal constructor(
         }
         FluidTransferState.Waiting -> {
           parked = true
-          parkTransfer(id, pending, DownloadState.Waiting(waitingText(item), transferId = id, canForce = item.canForce()))
+          parkTransfer(id, pending, DownloadState.Waiting(waitingText(item), transferId = id, canForce = item.canForce))
           true
         }
         else -> true
@@ -958,10 +949,10 @@ class StoreEngine internal constructor(
     FluidTransferRequest.download(url = "https://local.invalid", target = target, title = "", id = transferId),
   )
 
-  private fun FluidTransferItem.canForce(): Boolean = waitingFor.isNotEmpty() && waitingFor.all { it.forceable }
-
-  private fun waitingText(item: FluidTransferItem): String =
-    item.waitingPhrase ?: FluidConditionPhrases().waitingFor(item.waitingFor) ?: "In attesa di riprendere il download."
+  private fun waitingText(item: FluidTransferItem): String {
+    val words = FluidConditionPhrases.of(FluidLanguage.of(context))
+    return item.waitingFor.joinToString(" · ", transform = words::reason).ifBlank { item.waitingPhrase ?: words.waitNetwork }
+  }
 
   private fun transferError(failure: FluidTransferFailure?): String = failure?.phrase ?: when (failure?.kind) {
     FluidTransferFailure.Network -> "Connessione interrotta durante il download."
