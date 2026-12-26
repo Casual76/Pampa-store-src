@@ -18,7 +18,8 @@ fun areVersionsEquivalent(first: String, second: String): Boolean {
     return !isVersionNewer(a, b) && !isVersionNewer(b, a)
 }
 
-fun isVersionNewer(candidate: String, current: String): Boolean {
+fun isVersionNewer(candidate: String, current: String, candidateCode: Long? = null, currentCode: Long? = null): Boolean {
+    if (candidate == current) return candidateCode != null && currentCode != null && candidateCode > currentCode
     val left = candidate.substringBefore('+')
     val right = current.substringBefore('+')
     val leftPreview = previewPart.find(left)
@@ -50,6 +51,12 @@ private fun compareNumbers(first: String, second: String): Int {
         if (comparison != 0) return comparison
     }
     return 0
+}
+
+internal fun versionChange(from: String?, to: String, fromCode: Long?, toCode: Long?): String = when {
+    from == null -> to
+    from == to && fromCode != null && toCode != null && fromCode != toCode -> "$from ($fromCode) → $to ($toCode)"
+    else -> "$from → $to"
 }
 
 fun formatBytes(bytes: Long): String = when {

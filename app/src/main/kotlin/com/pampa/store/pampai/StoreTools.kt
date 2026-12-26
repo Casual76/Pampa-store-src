@@ -2,6 +2,7 @@ package com.pampa.store.pampai
 
 import android.content.Context
 import com.pampa.store.BuildConfig
+import com.pampa.store.R
 import com.pampa.store.data.Channel
 import com.pampa.store.data.DownloadState
 import com.pampa.store.data.STORE_APP_ID
@@ -9,6 +10,7 @@ import com.pampa.store.data.StoreApp
 import com.pampa.store.data.enumOrDefault
 import com.pampa.store.data.versionFor
 import com.pampa.store.engine.StoreEngine
+import com.pampa.store.util.versionChange
 import dev.antigravity.fluidengine.ai.tools.AiTool
 import dev.antigravity.fluidengine.ai.tools.AiToolGroup
 import dev.antigravity.fluidengine.ai.tools.Args.str
@@ -196,8 +198,8 @@ class AggiornamentiTool : AiTool<StoreToolContext> {
     if (updates.isEmpty() && store == null) return ToolText.output { line("aggiornamenti", "nessuno: è tutto aggiornato (${state.installedCount} app installate)") }
     return ToolText.output {
       line("aggiornamenti disponibili", updates.size + (if (store != null) 1 else 0))
-      updates.forEach { line("${it.entry.name}: ${it.installedVersion} → ${it.availableVersion}" + (it.entry.versionFor(it.installedChannel ?: Channel.STABLE)?.changelog?.takeIf { c -> c.isNotBlank() }?.let { c -> " · ${c.take(160)}" } ?: "")) }
-      store?.let { line("Pampa Store: ${BuildConfig.VERSION_NAME} → ${it.version.version}") }
+      updates.forEach { line("${it.entry.name}: ${it.updateLabel}" + (it.entry.versionFor(it.installedChannel ?: Channel.STABLE)?.changelog?.takeIf { c -> c.isNotBlank() }?.let { c -> " · ${c.take(160)}" } ?: "")) }
+      store?.let { line("Pampa Store: ${versionChange(BuildConfig.VERSION_NAME, it.version.version, BuildConfig.VERSION_CODE.toLong(), it.version.versionCode)}") }
       if (!state.prerequisites.canInstallPackages) line("nota", "l'installazione da Pampa Store non è autorizzata: l'utente la abilita dalle impostazioni (lo Store lo chiede)")
     }
   }
@@ -233,7 +235,8 @@ class InstallaTool internal constructor(private val outcomeTimeoutMillis: Long) 
     val channel = channelOf(args, app)
     val version = app.entry.versionFor(channel) ?: return ToolOutput.error("${app.entry.name} non ha una versione sul canale ${channel.label.lowercase()}")
     val name = app.entry.name
-    if (app.installedVersion == version.version) {
+    if (app.isDowngrade(version)) return ToolOutput.error(ctx.context.getString(R.string.downgrade_unavailable_title))
+    if (app.isInstalled(version)) {
       val card = buildStoreAppCard(app, DownloadState.Installed(version.version), version.version, channel)
       return ToolText.output { line("fatto", "$name è già alla ${version.version}") }
         .copy(result = ToolResultDetails(ToolOutcome.COMPLETED, card = card))

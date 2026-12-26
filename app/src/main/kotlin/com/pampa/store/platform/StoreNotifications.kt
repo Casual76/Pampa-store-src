@@ -9,6 +9,7 @@ import com.pampa.store.MainActivity
 import com.pampa.store.R
 import com.pampa.store.StoreDeepLinks
 import com.pampa.store.data.PendingUpdate
+import com.pampa.store.util.versionChange
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.notify.FluidNotifyChannel
 import dev.antigravity.fluidengine.notify.FluidNotifyConfig
@@ -148,7 +149,7 @@ class StoreNotifications(private val context: Context) {
     fun notifyUpdates(updates: List<PendingUpdate>) {
         if (updates.isEmpty() || !canPost()) return
         val names = updates.take(MaxLines).map { update ->
-            val versions = listOfNotNull(update.installedVersion, update.availableVersion).joinToString(" → ")
+            val versions = versionChange(update.installedVersion, update.availableVersion, update.installedCode, update.availableCode)
             "${update.name}  $versions"
         }
         val text = (names + listOfNotNull((updates.size - MaxLines).takeIf { it > 0 }?.let { "e altre $it" }))

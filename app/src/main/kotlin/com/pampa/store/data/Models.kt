@@ -3,6 +3,7 @@ package com.pampa.store.data
 import android.os.Build
 import com.pampa.store.BuildConfig
 import com.pampa.store.util.isVersionNewer
+import com.pampa.store.util.versionChange
 import com.pampa.store.wear.protocol.RepositoryRef
 import com.pampa.store.wear.protocol.STORE_INDEX_OWNER
 import com.pampa.store.wear.protocol.STORE_INDEX_REPOSITORY
@@ -25,6 +26,7 @@ data class VersionInfo(
     val apkAsset: String = "",
     val sizeBytes: Long = 0L,
     val sha256: String = "",
+    val versionCode: Long? = null,
 )
 
 @Serializable
@@ -242,7 +244,17 @@ data class StoreApp(
     val availableVersion: String? = null,
     val hasUpdate: Boolean = false,
     val downloadState: DownloadState = DownloadState.Idle,
-)
+    val installedVersionCode: Long? = null,
+) {
+    val availableVersionCode: Long? get() = installedChannel?.let(entry::versionFor)?.versionCode
+    val updateLabel: String get() = versionChange(installedVersion, availableVersion.orEmpty(), installedVersionCode, availableVersionCode)
+
+    fun isInstalled(target: VersionInfo): Boolean = installedVersion == target.version &&
+        (installedVersionCode == null || target.versionCode == null || installedVersionCode == target.versionCode)
+
+    fun isDowngrade(target: VersionInfo): Boolean =
+        requiresUninstallFirst(installedVersion, target.version, installedVersionCode, target.versionCode)
+}
 
 data class StoreUpdate(
     val repository: RepositoryRef,
@@ -344,7 +356,7 @@ fun StoreReleaseChannels.versionFor(channel: Channel): VersionInfo? = when (chan
 private fun latestForBeta(beta: VersionInfo?, stable: VersionInfo?): VersionInfo? = when {
     beta == null -> stable
     stable == null -> beta
-    isVersionNewer(stable.version, beta.version) -> stable
+    isVersionNewer(stable.version, beta.version, stable.versionCode, beta.versionCode) -> stable
     else -> beta
 }
 

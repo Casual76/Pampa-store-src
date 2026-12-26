@@ -76,12 +76,13 @@ class UpdateCheckWorker(
                 releases = catalog.storeReleases,
                 channel = enumOrDefault(preferences.storeUpdateChannel, Channel.STABLE),
                 installedVersion = BuildConfig.VERSION_NAME,
+                installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
             )
         } else {
             null
         }
         val pending = resolveStoreApps(catalog.apps, appService::installedVersion).pendingUpdates() +
-            listOfNotNull(storeUpdate?.pendingUpdate(BuildConfig.VERSION_NAME))
+            listOfNotNull(storeUpdate?.pendingUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong()))
 
         val notifications = StoreNotifications(applicationContext)
         if (pending.isEmpty()) {

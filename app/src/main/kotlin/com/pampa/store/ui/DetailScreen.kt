@@ -163,7 +163,7 @@ fun DetailScreen(
     }
     val selectedVersion = app.entry.versionFor(selectedChannel)
     val watchVersion = watchVersions[selectedChannel] ?: watchVersions[Channel.BETA]
-    val targetInstalled = selectedVersion?.version == app.installedVersion
+    val targetInstalled = selectedVersion != null && app.isInstalled(selectedVersion)
     val action = detailAction(app, selectedVersion)
     // La faccia di riposo: quella che il tasto riprende dopo la spunta o propone dopo un errore.
     val restingAction = detailAction(app.copy(downloadState = DownloadState.Idle), selectedVersion)

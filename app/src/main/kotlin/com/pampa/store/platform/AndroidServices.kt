@@ -11,6 +11,7 @@ import android.provider.Settings
 import androidx.core.net.toUri
 import com.pampa.store.data.InstallEvent
 import com.pampa.store.data.InstallPrerequisites
+import com.pampa.store.data.VersionInfo
 import com.pampa.store.util.areVersionsEquivalent
 import java.io.File
 import java.security.MessageDigest
@@ -32,11 +33,12 @@ class AndroidAppService(private val context: Context) {
         }
     }
 
-    fun installedVersion(packageName: String): String? {
+    fun installedVersion(packageName: String): VersionInfo? {
         if (packageName.isBlank()) return null
         return runCatching {
             val info = context.packageManager.installedPackageInfo(packageName)
-            info.versionName ?: info.longVersionCodeCompat().toString()
+            val code = info.longVersionCodeCompat()
+            VersionInfo(info.versionName ?: code.toString(), versionCode = code)
         }.getOrNull()
     }
 

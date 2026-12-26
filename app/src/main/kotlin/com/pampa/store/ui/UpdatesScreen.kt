@@ -510,7 +510,7 @@ private fun UpdatableRow(
     val openCard = stringResource(R.string.action_open_card)
     FluidListRow(
         title = app.entry.name,
-        subtitle = if (from.isNotBlank() && to.isNotBlank()) "$from → $to" else app.entry.category,
+        subtitle = if (from.isNotBlank() && to.isNotBlank()) app.updateLabel else app.entry.category,
         meta = app.installedChannel?.let { channelLabel(it) },
         tone = FluidTone.Primary,
         leadingTile = false,
@@ -644,7 +644,7 @@ private fun UpdateDetailPane(app: StoreApp, onUpdate: () -> Unit, onOpenDetail: 
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "${app.installedVersion.orEmpty()} → ${app.availableVersion.orEmpty()}",
+            text = app.updateLabel,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary,
         )

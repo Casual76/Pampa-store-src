@@ -33,7 +33,6 @@ import com.pampa.store.data.enumOrDefault
 import com.pampa.store.data.pendingUpdate
 import com.pampa.store.data.pendingUpdates
 import com.pampa.store.data.releaseAssetUrl
-import com.pampa.store.data.requiresUninstallFirst
 import com.pampa.store.data.resolveStoreApps
 import com.pampa.store.data.resolveStoreUpdate
 import com.pampa.store.data.retryFailed
@@ -535,6 +534,7 @@ class StoreEngine internal constructor(
       setInstallState(appId, DownloadState.Error("Nessuna versione disponibile."))
       return
     }
+    if (app.isDowngrade(version)) return warnDowngrade(app)
     enqueueAll(listOf(QueueEntry(appId = appId, name = app.entry.name, channel = target, targetVersion = version.version)))
   }
 
@@ -565,17 +565,16 @@ class StoreEngine internal constructor(
       setInstallState(appId, DownloadState.Error("Questa release non contiene un APK."))
       return
     }
-    if (requiresUninstallFirst(app.installedVersion, version.version)) {
-      announce(
-        id = "downgrade-unavailable-$appId",
-        title = context.getString(R.string.downgrade_unavailable_title),
-        message = context.getString(R.string.downgrade_unavailable_message, app.entry.name),
-        tone = StoreEventTone.Warning,
-      )
-      return
-    }
+    if (app.isDowngrade(version)) return warnDowngrade(app)
     enqueueAll(listOf(QueueEntry(appId = appId, name = app.entry.name, channel = app.installedChannel ?: Channel.STABLE, targetVersion = version.version, explicitVersion = version)))
   }
+
+  private fun warnDowngrade(app: StoreApp) = announce(
+    id = "downgrade-unavailable-${app.entry.id}",
+    title = context.getString(R.string.downgrade_unavailable_title),
+    message = context.getString(R.string.downgrade_unavailable_message, app.entry.name),
+    tone = StoreEventTone.Warning,
+  )
 
   fun cancelPendingReinstall() = _uiState.update { it.copy(pendingReinstall = null) }
 
@@ -1028,6 +1027,7 @@ class StoreEngine internal constructor(
       releases = state.storeReleases,
       channel = enumOrDefault(state.preferences.storeUpdateChannel, Channel.STABLE),
       installedVersion = BuildConfig.VERSION_NAME,
+      installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
     )
     _uiState.update { it.copy(storeUpdate = update) }
     return update
@@ -1056,7 +1056,7 @@ class StoreEngine internal constructor(
   /** Tutto quello che una notifica avrebbe motivo di nominare, Store compreso. */
   private fun pendingUpdates(): List<PendingUpdate> {
     val state = _uiState.value
-    return state.updatableApps.pendingUpdates() + listOfNotNull(state.storeUpdate?.pendingUpdate(BuildConfig.VERSION_NAME))
+    return state.updatableApps.pendingUpdates() + listOfNotNull(state.storeUpdate?.pendingUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong()))
   }
 
   fun clearMessage() = _uiState.update { it.copy(warning = null, error = null) }

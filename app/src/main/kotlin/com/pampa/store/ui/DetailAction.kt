@@ -50,7 +50,7 @@ internal sealed interface DetailAction {
 internal enum class BusyPhase { Queued, Waiting, Verifying, AwaitingUser, Installing }
 
 internal fun detailAction(app: StoreApp, selectedVersion: VersionInfo?): DetailAction {
-    val targetInstalled = selectedVersion != null && selectedVersion.version == app.installedVersion
+    val targetInstalled = selectedVersion != null && app.isInstalled(selectedVersion)
     return when (val state = app.downloadState) {
         is DownloadState.Downloading -> DetailAction.Downloading(state.progress, state.transferId)
         is DownloadState.Paused -> state.transferId
@@ -68,7 +68,7 @@ internal fun detailAction(app: StoreApp, selectedVersion: VersionInfo?): DetailA
         is DownloadState.Installed -> DetailAction.Installed(state.version, canOpen = targetInstalled)
         is DownloadState.Error -> DetailAction.Failed(state.message)
         DownloadState.Idle -> when {
-            selectedVersion == null -> DetailAction.Unavailable
+            selectedVersion == null || app.isDowngrade(selectedVersion) -> DetailAction.Unavailable
             targetInstalled -> DetailAction.Open
             app.installedVersion != null -> DetailAction.Update(selectedVersion.version)
             else -> DetailAction.Install(selectedVersion.version)

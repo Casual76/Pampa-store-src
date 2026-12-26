@@ -11,7 +11,7 @@ import com.pampa.store.util.isPreviewVersion
  * senza emulatore.
  */
 fun interface InstalledVersionLookup {
-    fun installedVersion(packageName: String): String?
+    fun installedVersion(packageName: String): VersionInfo?
 }
 
 /**
@@ -31,7 +31,9 @@ fun resolveStoreApps(
 ): List<StoreApp> = entries
     .filterNot { it.id == STORE_APP_ID }
     .map { entry ->
-        val installedVersion = lookup.installedVersion(entry.packageName)
+        val installed = lookup.installedVersion(entry.packageName)
+        val installedVersion = installed?.version
+        val installedCode = installed?.versionCode
         // Il caso null va tolto di mezzo per primo. Scritto come `when (installedVersion)` con
         // `entry.beta?.version ->` in cima, un'app **non installata** di un'app **senza beta**
         // confronta null con null e finisce sul canale beta: da lì `versionFor` ripiega sulla
@@ -42,19 +44,20 @@ fun resolveStoreApps(
             entry.beta != null && installedVersion == entry.beta.version && installedVersion != entry.stable?.version -> Channel.BETA
             entry.beta != null && entry.stable != null &&
                 !isPreviewVersion(entry.beta.version) &&
-                isVersionNewer(entry.beta.version, entry.stable.version) &&
-                isVersionNewer(installedVersion, entry.stable.version) &&
-                !isVersionNewer(installedVersion, entry.beta.version) -> Channel.BETA
+                isVersionNewer(entry.beta.version, entry.stable.version, entry.beta.versionCode, entry.stable.versionCode) &&
+                isVersionNewer(installedVersion, entry.stable.version, installedCode, entry.stable.versionCode) &&
+                !isVersionNewer(installedVersion, entry.beta.version, installedCode, entry.beta.versionCode) -> Channel.BETA
             else -> Channel.STABLE
         }
         val latest = installedChannel?.let(entry::versionFor)
         StoreApp(
             entry = entry,
             installedVersion = installedVersion,
+            installedVersionCode = installedCode,
             installedChannel = installedChannel,
             availableVersion = latest?.version,
             hasUpdate = installedVersion != null && latest != null &&
-                isVersionNewer(latest.version, installedVersion),
+                isVersionNewer(latest.version, installedVersion, latest.versionCode, installedCode),
         )
     }
     // Una voce senza nessun APK non si può né installare né aggiornare: resta nel catalogo, e si vede quando ne avrà uno.
@@ -80,8 +83,9 @@ fun resolveStoreUpdate(
     releases: StoreReleaseChannels,
     channel: Channel,
     installedVersion: String,
+    installedVersionCode: Long? = null,
 ): StoreUpdate? = releases.versionFor(channel)
-    ?.takeIf { it.version.isNotBlank() && isVersionNewer(it.version, installedVersion) }
+    ?.takeIf { it.version.isNotBlank() && isVersionNewer(it.version, installedVersion, it.versionCode, installedVersionCode) }
     ?.let { StoreUpdate(repository = releases.repository, version = it) }
 
 /**
@@ -97,7 +101,11 @@ data class PendingUpdate(
     val name: String,
     val installedVersion: String?,
     val availableVersion: String,
-)
+    val installedCode: Long? = null,
+    val availableCode: Long? = null,
+) {
+    val announcementKey: String get() = availableCode?.let { "$availableVersion ($it)" } ?: availableVersion
+}
 
 fun List<StoreApp>.pendingUpdates(): List<PendingUpdate> = mapNotNull { app ->
     if (!app.hasUpdate) return@mapNotNull null
@@ -107,14 +115,18 @@ fun List<StoreApp>.pendingUpdates(): List<PendingUpdate> = mapNotNull { app ->
         name = app.entry.name,
         installedVersion = app.installedVersion,
         availableVersion = target,
+        installedCode = app.installedVersionCode,
+        availableCode = app.availableVersionCode,
     )
 }
 
-fun StoreUpdate.pendingUpdate(installedVersion: String): PendingUpdate = PendingUpdate(
+fun StoreUpdate.pendingUpdate(installedVersion: String, installedCode: Long? = null): PendingUpdate = PendingUpdate(
     id = STORE_APP_ID,
     name = STORE_APP_NAME,
     installedVersion = installedVersion,
     availableVersion = version.version,
+    installedCode = installedCode,
+    availableCode = version.versionCode,
 )
 
 /**
@@ -131,7 +143,7 @@ fun StoreUpdate.pendingUpdate(installedVersion: String): PendingUpdate = Pending
 fun updatesToAnnounce(
     updates: List<PendingUpdate>,
     alreadyAnnounced: Map<String, String>,
-): List<PendingUpdate> = updates.filter { alreadyAnnounced[it.id] != it.availableVersion }
+): List<PendingUpdate> = updates.filter { alreadyAnnounced[it.id] != it.announcementKey }
 
 /**
  * Il registro degli annunci dopo un giro.
@@ -141,7 +153,7 @@ fun updatesToAnnounce(
  * sempre e avrebbe zittito l'annuncio di una reinstallazione della stessa versione.
  */
 fun announcedVersions(updates: List<PendingUpdate>): Map<String, String> =
-    updates.associate { it.id to it.availableVersion }
+    updates.associate { it.id to it.announcementKey }
 
 /**
  * Se rimettere questa release richiede prima di disinstallare l'app.
@@ -152,5 +164,9 @@ fun announcedVersions(updates: List<PendingUpdate>): Map<String, String> =
  * due lettori — chi la esegue e il pannello che la annuncia prima del tocco — e se divergono uno dei
  * due mente.
  */
-fun requiresUninstallFirst(installedVersion: String?, targetVersion: String): Boolean =
-    installedVersion != null && isVersionNewer(installedVersion, targetVersion)
+fun requiresUninstallFirst(
+    installedVersion: String?,
+    targetVersion: String,
+    installedCode: Long? = null,
+    targetCode: Long? = null,
+): Boolean = installedVersion != null && isVersionNewer(installedVersion, targetVersion, installedCode, targetCode)
