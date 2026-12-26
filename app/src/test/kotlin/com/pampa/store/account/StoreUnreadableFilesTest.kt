@@ -237,16 +237,18 @@ class StoreUnreadableFilesTest {
         }
     }
 
-    /** Il segno si toglie da soli in un caso solo: il server ha risposto per intero, e una copia da coprire non ce l'ha. */
+    /** Sul server non c'è ancora nessuna copia: dopo un errore non parte niente, dopo una risposta intera parte la prima. */
     @Test
     fun aRestartedListWithoutAServerCopyIsSentOnlyAfterAFullAnswer() = runBlocking {
-        val phone = phoneWithBruno(RecoveryCode.generate())
-        val versions = Json.parseToJsonElement(File(phone.root, "people/sync-versions.json").readText()) as JsonObject
-        phone.breakTheList()
-        phone.account.requests.clear()
+        val code = RecoveryCode.generate()
+        val phone = PeoplePhone(app, folder.newFolder(), FakePeopleServer(), scope)
         val read = "GET /v1/sync/rubrica"
-
+        phone.signIn()
+        phone.host.custody.startEncryption(code)
         phone.account.before = { if (it == read) throw IOException("rete caduta") }
+        assertTrue(phone.host.people.activate("Ada"))
+        phone.befriend("Bruno")
+        phone.breakTheList()
         phone.host.people.syncCopies()
         phone.account.before = {}
         phone.account.extraRoutes = mapOf(read to buildJsonObject {})
@@ -254,15 +256,13 @@ class StoreUnreadableFilesTest {
         assertEquals("Dopo un errore o una risposta a metà non si manda niente", 0, phone.account.sentLists())
         assertTrue(phone.client.rubricaRestarted)
 
-        val deleted = buildJsonObject {
-            putJsonArray("records") {
-                addJsonObject { put("recordId", "contatti"); put("version", versions.number("rubrica")); put("deleted", true) }
-            }
-        }
-        phone.account.extraRoutes = mapOf(read to deleted)
+        phone.account.extraRoutes = emptyMap()
+        phone.befriend("Carla")
         phone.host.people.syncCopies()
         assertEquals(1, phone.account.sentLists())
-        assertFalse(phone.client.rubricaRestarted)
+        phone.host.people.syncCopies()
+        assertFalse("Ha ripreso la sua stessa copia", phone.client.rubricaRestarted)
+        assertTrue("Carla" in phone.secondDevice(code).contacts())
     }
 
     /** Anche se lo Store si chiude fra lo stato ripartito da vuoto e il caricamento dopo. */

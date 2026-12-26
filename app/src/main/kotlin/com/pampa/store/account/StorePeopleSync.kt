@@ -138,8 +138,8 @@ internal class StorePeopleSync(
      * sta per mandare manca qualcuno ([losesPeople]) le due si uniscono, e se manca ancora non si manda niente: non inviare è sempre
      * meglio che inviare male.
      *
-     * Quando il file era rovinato l'engine lo sa ([PeopleClient.rubricaRestarted]) e non esporta: prima si riprende la copia. Il segno
-     * si toglie da qui solo se il server ha risposto per intero e una copia non ce l'ha: non c'è niente da coprire.
+     * Quando il file era rovinato l'engine lo sa ([PeopleClient.rubricaRestarted]) e non esporta: prima si riprende la copia. Se il
+     * server non ne ha, la prima parte lo stesso, e il segno se ne va al giro dopo riprendendo quella: da qui non si toglie mai.
      */
     suspend fun pushRubrica(accountId: String, people: PeopleClient, live: () -> Unit): Boolean = mutex.withLock {
         if (!people.persona.exists) return@withLock false
@@ -152,12 +152,11 @@ internal class StorePeopleSync(
             val remote = fetchRecord(COLLECTION_RUBRICA, RECORD_RUBRICA, token)
             val baseVersion = remote?.version ?: 0L
             val copy = remote?.takeIf { !it.deleted }?.let { it.field ?: throw IOException("la copia della rubrica è arrivata a metà") }
-            val restarted = people.rubricaRestarted
-            if (restarted && copy == null) {
-                live()
-                people.acceptRestartedRubrica()
+            val field = if (copy != null && people.rubricaRestarted) {
+                null
+            } else {
+                people.exportRubrica(accountId, keys.current, currentKey, baseVersion + 1)
             }
-            val field = if (restarted && copy != null) null else people.exportRubrica(accountId, keys.current, currentKey, baseVersion + 1)
             if (copy != null) {
                 val loses = field == null ||
                     losesPeople(openRubrica(accountId, field, baseVersion + 1, keys), openRubrica(accountId, copy, baseVersion, keys))
