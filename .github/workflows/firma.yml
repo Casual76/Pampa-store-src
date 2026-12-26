@@ -1,0 +1,78 @@
+name: APK senza firma
+
+# RAMO DI SERVIZIO, NON SI UNISCE. Costruisce il rilascio della 2.0.1 senza firma, da firmare sul PC.
+# Il codice non è quello di questo ramo: il checkout prende COMMIT, la punta provata della 2.0.1. Qui cambia solo questo file.
+# Niente segreti: la chiave sta solo sul PC.
+
+on:
+  push:
+    branches: [servizio/firma-2.0.1]
+
+concurrency:
+  group: firma-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  COMMIT: 7e562f1f096d49b040759be392fe41bbdc8c4654
+  ENGINE: 9d7dfcf2c87c1be54a4e468191308fd0a5df1cfa
+  NOME: pampa-store-2.0.1-senza-firma
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Codice giusto, e niente che firmi
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test "$(git -C engine rev-parse HEAD)" = "$ENGINE"
+          test -z "$(git status --porcelain --ignored)"
+          test ! -e local.properties
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+
+      - name: Rilascio con R8, da zero
+        run: sh ./gradlew --no-daemon --no-build-cache clean :app:assembleRelease :app:lintVitalRelease
+
+      - name: Prepara la consegna
+        run: |
+          set -euo pipefail
+          B=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir consegna
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "consegna/$NOME.apk"
+          cp app/build/outputs/mapping/release/mapping.txt consegna/
+          if "$B/apksigner" verify "consegna/$NOME.apk"; then
+            echo "::error::l'APK risulta firmato"; exit 1
+          fi
+          {
+            echo "commit $COMMIT"
+            echo "engine $(git -C engine rev-parse HEAD)"
+            "$B/aapt2" dump badging "consegna/$NOME.apk" | grep '^package'
+            (cd consegna && sha256sum "$NOME.apk" mapping.txt)
+            (cd consegna && stat -c '%s byte %n' "$NOME.apk" mapping.txt)
+            unzip -p "consegna/$NOME.apk" classes.dex | sha256sum | sed 's/-/classes.dex/'
+          } | tee INFO.txt
+          mv INFO.txt consegna/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NOME }}
+          path: consegna/
+          if-no-files-found: error
+          retention-days: 3
