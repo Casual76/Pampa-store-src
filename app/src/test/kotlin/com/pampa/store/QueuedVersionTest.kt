@@ -62,7 +62,7 @@ class QueuedVersionTest {
         StoreEngineFixture(app, listOf(entry.copy(stable = latest))).use { fixture ->
             fixture.catalogReady()
             val engine = fixture.engine
-            engine.installVersion(entry.id, latest.copy(versionCode = 7))
+            engine.installVersion(entry.id, latest.copy(versionCode = 7, sha256 = "0".repeat(64)))
             val old = fixture.waitForDownload(entry.id).request
             engine.pauseTransfer(old.id)
             fixture.waitForState(entry.id) { it is DownloadState.Paused }
@@ -71,6 +71,26 @@ class QueuedVersionTest {
             assertEquals(FluidTransferState.Cancelled, fixture.transfers.item(old.id)?.state)
             withTimeout(10_000) { fixture.transfers.items.first { items -> items.any { it.id != old.id } } }
             assertEquals(8L, StorePersistence(app).readPendingApkInstalls().single().version.versionCode)
+        }
+    }
+
+    /** Un download in pausa cominciato quando il catalogo non diceva ancora il codice: è lo stesso file, e si riprende. */
+    @Test
+    fun ilFileInPausaRestaBuonoQuandoIlCatalogoNeDiceIlCodice() = runBlocking {
+        val entry = fixtureApp()
+        val latest = entry.stable!!.copy(versionCode = 8)
+        shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
+        StoreEngineFixture(app, listOf(entry.copy(stable = latest))).use { fixture ->
+            fixture.catalogReady()
+            val engine = fixture.engine
+            engine.installVersion(entry.id, latest.copy(versionCode = null))
+            val old = fixture.waitForDownload(entry.id).request
+            engine.pauseTransfer(old.id)
+            fixture.waitForState(entry.id) { it is DownloadState.Paused }
+            engine.updateOne(entry.id)
+            fixture.transfers.settle()
+            assertEquals(old.id, fixture.transfers.items.first().single().id)
+            assertEquals(FluidTransferState.Queued, fixture.transfers.item(old.id)?.state)
         }
     }
 

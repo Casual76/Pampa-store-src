@@ -20,6 +20,7 @@
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume</string>
     <string name="action_download_anyway">Download anyway</string>
+    <string name="action_download_all_anyway">Download all %1$d anyway</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_installed">Installed</string>
     <string name="action_update_all">Update all</string>

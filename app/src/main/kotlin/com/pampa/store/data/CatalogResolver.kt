@@ -44,9 +44,10 @@ fun resolveStoreApps(
             entry.beta != null && installedVersion == entry.beta.version && installedVersion != entry.stable?.version -> Channel.BETA
             entry.beta != null && entry.stable != null &&
                 !isPreviewVersion(entry.beta.version) &&
-                isVersionNewer(entry.beta.version, entry.stable.version, entry.beta.versionCode, entry.stable.versionCode) &&
-                isVersionNewer(installedVersion, entry.stable.version, installedCode, entry.stable.versionCode) &&
-                !isVersionNewer(installedVersion, entry.beta.version, installedCode, entry.beta.versionCode) -> Channel.BETA
+                // Solo i nomi: una stabile reinstallata con un codice più alto non è una beta.
+                isVersionNewer(entry.beta.version, entry.stable.version) &&
+                isVersionNewer(installedVersion, entry.stable.version) &&
+                !isVersionNewer(installedVersion, entry.beta.version) -> Channel.BETA
             else -> Channel.STABLE
         }
         val latest = installedChannel?.let(entry::versionFor)
@@ -169,4 +170,5 @@ fun requiresUninstallFirst(
     targetVersion: String,
     installedCode: Long? = null,
     targetCode: Long? = null,
-): Boolean = installedVersion != null && isVersionNewer(installedVersion, targetVersion, installedCode, targetCode)
+): Boolean = installedVersion != null &&
+    (isVersionNewer(installedVersion, targetVersion, installedCode, targetCode) || installedCode != null && targetCode != null && targetCode < installedCode)

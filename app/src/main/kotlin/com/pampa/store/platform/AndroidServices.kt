@@ -148,12 +148,8 @@ class AndroidAppService(private val context: Context) {
             context.getString(R.string.download_wrong_version)
         }
         // Anche per i vecchi cataloghi senza codice, prima di consegnare il file ad Android.
-        val current = installedVersion(info.packageName)
-        if (current != null && (current.version == actualVersion || current.version == expectedVersionName)) {
-            require(current.versionCode == null || code >= current.versionCode) {
-                context.getString(R.string.downgrade_unavailable_title)
-            }
-        }
+        val current = installedVersion(info.packageName)?.versionCode
+        require(current == null || code >= current) { context.getString(R.string.downgrade_unavailable_title) }
         // Se lo SHA-256 è stato verificato crittograficamente, l'identità del file è garantita
         // anche se il publisher ha pubblicato una tag/versione diversa dal versionName di Gradle.
         if (!verifiedSha256 && !expectedVersionName.isNullOrBlank() && !actualVersion.isNullOrBlank()) {

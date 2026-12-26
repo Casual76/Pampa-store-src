@@ -37,6 +37,7 @@ import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
 import io.ktor.client.engine.mock.respond
 import dev.antigravity.fluidengine.foundation.FluidConditionReason
 import dev.antigravity.fluidengine.foundation.FluidConditions
+import dev.antigravity.fluidengine.foundation.FluidWork
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferFailure
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferState
@@ -472,9 +473,39 @@ class StorePhase1IntegrationTest {
         }
     }
 
+    /** Cominciato con la 2.0.0, che in roaming non aspettava: dopo l'aggiornamento vale la regola nuova, e il parziale resta. */
     @Test
     @Config(sdk = [32])
-    fun scaricaComunqueValePerChiAspettaEPerChiParteDopoMaSoloNelloStessoGruppo() = runBlocking<Unit> {
+    fun unDownloadCominciatoPrimaPrendeLaRegolaNuova() = runBlocking<Unit> {
+        allowApkInstallation()
+        val entry = fixtureApp()
+        val records = InMemoryFluidTransferStore()
+        var network = FluidConditions()
+        fun transfers() = FluidTransfers(records, conditions = { network }, conditionChanges = null)
+        val request = StoreEngineFixture(app, listOf(entry), records = records, transfers = transfers()).use { fixture ->
+            fixture.catalogReady()
+            fixture.engine.installApp(entry.id, Channel.STABLE)
+            val request = fixture.waitForDownload(entry.id).request
+            fixture.engine.pauseTransfer(request.id)
+            fixture.waitForState(entry.id) { it is DownloadState.Paused }
+            fixture.transfers.updateConditions(request.id) { it.copy(work = FluidWork.custom("vecchio")) }
+            fixture.transfers.settle()
+            request
+        }
+        network = FluidConditions(roaming = true)
+        StoreEngineFixture(app, listOf(entry), records = records, transfers = transfers()).use { fixture ->
+            fixture.waitForState(entry.id) { it is DownloadState.Paused }
+            fixture.engine.resumeTransfer(request.id)
+            fixture.transfers.settle()
+            fixture.transfers.runQueue()
+            fixture.waitForState(entry.id) { it is DownloadState.Waiting }
+            assertEquals(listOf(FluidConditionReason.Roaming), fixture.transfers.item(request.id)?.waitingFor)
+        }
+    }
+
+    @Test
+    @Config(sdk = [32])
+    fun scaricaComunqueTutteValePerLaCodaDiAdessoENonPerChiSiAccodaDopo() = runBlocking<Unit> {
         allowApkInstallation()
         val entries = listOf("alpha", "bravo", "charlie", "delta").map { fixtureApp(it) }
         entries.forEach { entry ->
@@ -499,7 +530,7 @@ class StorePhase1IntegrationTest {
                     transfers.runQueue()
                     fixture.waitForState(entry.id) { it is DownloadState.Waiting }
                 }
-                engine.forceTransfer(fixture.waitForDownload(group.first().id).request.id)
+                engine.forceQueue()
                 val last = fixture.waitForDownload(group.last().id).request
                 fixture.registerArchive(last.file, group.last().packageName, group.last().stable!!.version)
                 // Come WorkManager, esegui anche il giro richiesto quando la terza app arriva in attesa.

@@ -47,6 +47,8 @@ import com.pampa.store.data.versionFor
 import com.pampa.store.platform.mobileDownloadSize
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.ui.fluid.FluidAmbient
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCheckbox
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.fluid.FluidFloatingCapsuleDefaults
@@ -137,6 +139,7 @@ fun UpdatesScreen(
     onUpdateSelected: (Set<String>) -> Unit = {},
     onOpenTransfers: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
+    onForceQueue: () -> Unit = {},
 ) {
     val updatable = state.updatableApps
     val queue = state.updateQueue
@@ -318,6 +321,19 @@ fun UpdatesScreen(
                         )
                         if (index != queue.lastIndex) FluidListDivider()
                     }
+                }
+            }
+            // Ferme per la rete: il sì vale per quelle in coda adesso, e il tasto dice quante sono.
+            val held = queue.count { it.isWaiting || it.state is DownloadState.Waiting }
+            if (held > 1 && queue.any { (it.state as? DownloadState.Waiting)?.canForce == true }) {
+                item {
+                    FluidButton(
+                        text = stringResource(R.string.action_download_all_anyway, held),
+                        onClick = onForceQueue,
+                        style = FluidButtonStyle.Tinted,
+                        fillWidth = true,
+                        modifier = Modifier.testTag("queue-force-all"),
+                    )
                 }
             }
         }

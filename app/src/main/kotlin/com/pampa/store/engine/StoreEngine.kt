@@ -291,6 +291,8 @@ class StoreEngine internal constructor(
           val transferId = pending.transferId()
           val item = transfers.item(transferId)
           val destination = pending.destinationFile(appService.downloadsDirectory())
+          // Un download cominciato con la 2.0.0 porta le condizioni di allora: in roaming non aspetterebbe.
+          if (item != null) transfers.updateConditions(transferId) { it.copy(work = StoreInstallWork) }
           when (item?.state) {
             FluidTransferState.Paused -> {
               val state = DownloadState.Paused(item.progress, item.bytesDone, item.bytesTotal, transferId = transferId)
@@ -351,7 +353,6 @@ class StoreEngine internal constructor(
       state = downloadState,
       explicitVersion = pending.version,
       started = true,
-      groupId = pending.groupId,
     )
     _uiState.update { state ->
       state.copy(
@@ -611,8 +612,7 @@ class StoreEngine internal constructor(
       QueueEntry(appId = STORE_APP_ID, name = STORE_APP_NAME, channel = enumOrDefault(state.preferences.storeUpdateChannel, Channel.STABLE), targetVersion = update.version.version)
     }
     val all = apps + listOfNotNull(store)
-    val groupId = UUID.randomUUID().toString()
-    enqueueAll(all.map { it.copy(groupId = groupId) })
+    enqueueAll(all)
     return all.size
   }
 
@@ -689,7 +689,10 @@ class StoreEngine internal constructor(
           app(candidate.appId)?.entry?.versionFor(candidate.channel)
         }
         val old = parked.value.version
-        if (old.version == candidate.targetVersion && (target?.versionCode == null || old.versionCode == target.versionCode)) {
+        // Lo stesso file, anche se intanto il catalogo ha imparato a dirne il codice: il parziale resta buono.
+        val sameFile = target == null ||
+          old.releaseTag == target.releaseTag && old.apkAsset == target.apkAsset && old.sha256 == target.sha256
+        if (old.version == candidate.targetVersion && sameFile) {
           if (transfers.item(parked.key)?.state == FluidTransferState.Paused) transfers.resume(parked.key)
           continue
         }
@@ -735,25 +738,19 @@ class StoreEngine internal constructor(
   fun pauseTransfer(id: String) = transfers.pause(id)
   fun resumeTransfer(id: String) = transfers.resume(id)
   fun cancelTransfer(id: String) = transfers.cancel(id)
-  fun forceTransfer(id: String) {
-    if (transfers.item(id)?.canForce != true) return
-    val group = parkedInstalls[id]?.groupId ?: return transfers.force(id)
+  fun forceTransfer(id: String) = transfers.force(id)
+
+  /** «Scarica comunque» per le app che sono in coda adesso, comprese quelle che partono dopo. Chi si accoda dopo no. */
+  fun forceQueue() {
     _uiState.update { state ->
-      state.copy(updateQueue = state.updateQueue.map {
-        if (it.groupId == group) it.copy(forceDownload = true) else it
-      })
+      state.copy(updateQueue = state.updateQueue.map { if (it.isFinished) it else it.copy(forceDownload = true) })
     }
-    parkedInstalls.forEach { (key, pending) ->
-      if (pending.groupId == group) forceIfRequested(key, pending)
-    }
+    parkedInstalls.forEach { (id, pending) -> forceIfRequested(id, pending) }
   }
 
-  // Vale anche per chi raggiunge l'attesa dopo il tocco, compreso lo Store che parte per ultimo.
   private fun forceIfRequested(id: String, pending: PendingApkInstall) {
-    val group = pending.groupId ?: return
     if (transfers.item(id)?.canForce != true) return
-    val entry = _uiState.value.updateQueue.firstOrNull { it.appId == pending.appId && it.groupId == group }
-    if (entry?.forceDownload == true) transfers.force(id)
+    if (_uiState.value.updateQueue.any { it.appId == pending.appId && it.forceDownload }) transfers.force(id)
   }
 
   private suspend fun runQueueEntry(entry: QueueEntry) {
@@ -802,7 +799,6 @@ class StoreEngine internal constructor(
       name = entry.name,
       channel = entry.channel,
       packageName = packageName,
-      groupId = entry.groupId,
       url = releaseUrl(repository, version),
       version = version,
     )
@@ -909,8 +905,7 @@ class StoreEngine internal constructor(
     when {
       existing == null -> transfers.enqueue(request)
       !restoring && existing.state == FluidTransferState.Paused -> transfers.resume(id)
-      // retry conserverebbe anche il «comunque» di un gruppo ormai finito.
-      !restoring && existing.state == FluidTransferState.Failed -> transfers.enqueue(request, replaceFailed = true)
+      !restoring && existing.state == FluidTransferState.Failed -> transfers.retry(id)
       !restoring && existing.state == FluidTransferState.Cancelled -> {
         transfers.remove(id)
         transfers.settle()
@@ -973,7 +968,7 @@ class StoreEngine internal constructor(
 
   // La stessa release riprende il suo parziale; asset omonimi di app o versioni diverse hanno file distinti.
   private fun PendingApkInstall.transferId(): String = UUID.nameUUIDFromBytes(
-    listOfNotNull(appId, packageName, url, version.version, version.versionCode, version.sizeBytes, version.sha256)
+    listOf(appId, packageName, url, version.version, version.sizeBytes, version.sha256)
       .joinToString("\u0000").toByteArray(),
   ).toString()
 

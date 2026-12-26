@@ -129,13 +129,26 @@ class CatalogResolverTest {
         assertFalse(resolve(7).hasUpdate)
         assertFalse(resolve(6).hasUpdate)
         assertTrue(resolve(8).hasUpdate)
-        assertTrue(resolve(6, "1.3.0").hasUpdate)
+        assertFalse("Android rifiuta un codice più basso, qualunque sia il nome", resolve(6, "1.3.0").hasUpdate)
+        assertTrue(resolve(6, "1.3.0").isDowngrade(VersionInfo("1.3.0", versionCode = 6)))
+        assertTrue(resolve(null, "1.3.0").hasUpdate)
         assertFalse(resolve(8, "1.1.0").hasUpdate)
         assertFalse(resolve(8, "1.2.0+altro").hasUpdate)
         val updates = listOf(resolve(8)).pendingUpdates()
         assertTrue(updatesToAnnounce(updates, announcedVersions(updates)).isEmpty())
         val next = listOf(resolve(9)).pendingUpdates()
         assertEquals(next, updatesToAnnounce(next, announcedVersions(updates)))
+    }
+
+    @Test
+    fun unaStabileConIlCodicePiuAltoNonPassaAllaBeta() {
+        val entry = entry("alpha").copy(
+            stable = VersionInfo("1.2.0", versionCode = 7),
+            beta = VersionInfo("1.3.0", versionCode = 9),
+        )
+        val app = resolveStoreApps(listOf(entry)) { VersionInfo("1.2.0", versionCode = 8) }.single()
+        assertEquals(Channel.STABLE, app.installedChannel)
+        assertFalse(app.hasUpdate)
     }
 
     @Test

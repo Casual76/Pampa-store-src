@@ -199,6 +199,12 @@ class WearPublisherTests(unittest.TestCase):
                 self.assertEqual(2**32 + 30, app["stable"]["versionCode"])
                 self.assertEqual(app["stable"], app["beta"])
 
+    def test_un_codice_piu_basso_di_quello_pubblicato_si_ferma(self):
+        published = {"app": {"stable": {"version": "1.0", "versionCode": 31}}}
+        with patch.object(publisher, "load_app_manifest", return_value=(published, "sha")):
+            with self.assertRaisesRegex(publisher.SkillError, "più basso"):
+                self.plan(wearApk="", dryRun=True)
+
     def test_codice_del_telefono_facoltativo(self):
         with patch.dict(self.outputs[self.phone], badging=PHONE_BADGING.replace("'30'", "''")):
             self.assertNotIn("versionCode", self.plan()["appManifestPreview"]["app"]["stable"])

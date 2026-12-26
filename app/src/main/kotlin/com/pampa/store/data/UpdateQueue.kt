@@ -23,7 +23,7 @@ data class QueueEntry(
      */
     val explicitVersion: VersionInfo? = null,
     internal val started: Boolean = false,
-    internal val groupId: String? = null,
+    /** «Scarica comunque» detto per tutta la coda: vale anche quando arriva il suo turno. */
     internal val forceDownload: Boolean = false,
 ) {
     val isPausedOrWaiting: Boolean
@@ -81,7 +81,7 @@ fun List<QueueEntry>.withState(appId: String, state: DownloadState): List<QueueE
         when {
             it.appId != appId -> it
             state is DownloadState.Error || state is DownloadState.Installed ->
-                it.copy(state = state, groupId = null, forceDownload = false)
+                it.copy(state = state, forceDownload = false)
             else -> it.copy(state = state)
         }
     }

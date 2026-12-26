@@ -281,7 +281,7 @@ fun DetailScreen(
             }
         }
 
-        if (!prerequisites.canInstallPackages && !targetInstalled) {
+        if (!prerequisites.canInstallPackages && (!targetInstalled || app.downloadState is DownloadState.Error)) {
             item {
                 FluidInlineMessage(
                     title = stringResource(R.string.permission_needed),

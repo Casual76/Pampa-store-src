@@ -237,7 +237,7 @@ class InstallaTool internal constructor(private val outcomeTimeoutMillis: Long) 
     val channel = channelOf(args, app)
     val version = app.entry.versionFor(channel) ?: return ToolOutput.error("${app.entry.name} non ha una versione sul canale ${channel.label.lowercase()}")
     val name = app.entry.name
-    if (app.isDowngrade(version)) return ToolOutput.error(ctx.context.getString(R.string.downgrade_unavailable_title))
+    if (app.isDowngrade(version)) return ToolOutput.error("$name ${version.version}: ${ctx.context.getString(R.string.downgrade_unavailable_title)}")
     if (app.isInstalled(version)) {
       val card = buildStoreAppCard(app, DownloadState.Installed(version.version), version.version, channel)
       return ToolText.output { line("fatto", "$name è già alla ${version.version}") }

@@ -639,6 +639,32 @@ class StoreUiPhase2Test {
     }
 
     @Test
+    fun unTastoSoloSbloccaTuttaLaCodaEDiceQuanteSono() {
+        val calls = mutableListOf<String>()
+        fun waiting(id: String) = QueueEntry(id, id, Channel.STABLE, "2.0", DownloadState.Waiting("Roaming", id, canForce = true))
+        var queue by mutableStateOf(listOf(waiting("a"), waiting("b"), QueueEntry("c", "c", Channel.STABLE, "2.0")))
+        compose.setContent {
+            Harness {
+                UpdatesScreen(
+                    fixtureState().copy(updateQueue = queue), {}, {}, {}, {}, {}, {}, {}, {}, {},
+                    onForceTransfer = { calls += "one:$it" }, onForceQueue = { calls += "all" },
+                )
+            }
+        }
+        advance(600)
+        scrollIntoView(hasTestTag("queue-force-all"))
+        assertTrue(count(hasText("tutte e 3", substring = true)) > 0)
+        tap(hasTestTag("queue-force-all"))
+        scrollIntoView(hasTestTag("queue-b-force"))
+        tap(hasTestTag("queue-b-force"))
+        assertEquals("Il tasto della riga vale per quella sola", listOf("all", "one:b"), calls)
+
+        queue = listOf(waiting("a"))
+        advance(600)
+        assertEquals("Per una sola basta il suo", 0, count(hasTestTag("queue-force-all")))
+    }
+
+    @Test
     fun suiDatiMobiliMostraIlPesoPrimaDelTocco() {
         val app = keyVoice()
         val known = app.copy(entry = app.entry.copy(stable = app.entry.stable!!.copy(sizeBytes = 4_500_000)))

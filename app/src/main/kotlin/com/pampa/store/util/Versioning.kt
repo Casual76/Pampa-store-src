@@ -20,6 +20,8 @@ fun areVersionsEquivalent(first: String, second: String): Boolean {
 
 fun isVersionNewer(candidate: String, current: String, candidateCode: Long? = null, currentCode: Long? = null): Boolean {
     if (candidate == current) return candidateCode != null && currentCode != null && candidateCode > currentCode
+    // Android rifiuta sempre un codice più basso, qualunque sia il nome.
+    if (candidateCode != null && currentCode != null && candidateCode < currentCode) return false
     val left = candidate.substringBefore('+')
     val right = current.substringBefore('+')
     val leftPreview = previewPart.find(left)

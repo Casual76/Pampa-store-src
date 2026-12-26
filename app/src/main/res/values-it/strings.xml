@@ -19,6 +19,7 @@
     <string name="action_pause">Pausa</string>
     <string name="action_resume">Riprendi</string>
     <string name="action_download_anyway">Scarica comunque</string>
+    <string name="action_download_all_anyway">Scarica comunque tutte e %1$d</string>
     <string name="action_cancel">Annulla</string>
     <string name="action_installed">Installata</string>
     <string name="action_update_all">Aggiorna tutto</string>
