@@ -451,6 +451,10 @@ class StoreUiPhase2Test {
         assertEquals(DetailAction.Install("2.1.0"), detailAction(keyVoice(installed = null), stable))
         assertEquals(DetailAction.Update("2.1.0"), detailAction(keyVoice(), stable))
         assertEquals(DetailAction.Open, detailAction(keyVoice(installed = "2.1.0"), stable))
+        val sameName = keyVoice(installed = "2.1.0").copy(installedVersionCode = 7)
+        assertEquals(DetailAction.Update("2.1.0"), detailAction(sameName, stable.copy(versionCode = 8)))
+        assertEquals(DetailAction.Open, detailAction(sameName, stable.copy(versionCode = 7)))
+        assertEquals(DetailAction.Unavailable, detailAction(sameName, stable.copy(versionCode = 6)))
         assertEquals(DetailAction.Unavailable, detailAction(keyVoice(), null))
         assertEquals(
             DetailAction.Paused(0.5f, "t"),
@@ -801,7 +805,7 @@ class StoreUiPhase2Test {
             AppEntry(id = "beta", name = "Beta", packageName = "p.beta", beta = apk),
             AppEntry(id = "mia", name = "Installata", packageName = "p.mia"),
         )
-        assertEquals(listOf("beta", "mia", "stabile"), resolveStoreApps(entries) { if (it == "p.mia") "0.9" else null }.map { it.entry.id })
+        assertEquals(listOf("beta", "mia", "stabile"), resolveStoreApps(entries) { if (it == "p.mia") VersionInfo("0.9") else null }.map { it.entry.id })
     }
 
     /** Senza lo Store per orologio nel catalogo, la prima installazione non avrebbe niente da portare. */

@@ -23,7 +23,7 @@ class CatalogResolverTest {
 
     private fun lookup(vararg installed: Pair<String, String>): InstalledVersionLookup {
         val map = installed.toMap()
-        return InstalledVersionLookup { packageName -> map[packageName] }
+        return InstalledVersionLookup { packageName -> map[packageName]?.let { VersionInfo(it) } }
     }
 
     @Test
@@ -116,6 +116,35 @@ class CatalogResolverTest {
         )
 
         assertEquals(listOf("alpha"), apps.map { it.entry.id })
+    }
+
+    @Test
+    fun stessoNomeDecideIlCodiceSoloQuandoSiConosce() {
+        val installed = VersionInfo("1.2.0", versionCode = 7)
+        fun resolve(code: Long?, version: String = installed.version) = resolveStoreApps(
+            listOf(entry("alpha").copy(stable = VersionInfo(version, versionCode = code))),
+        ) { installed }.single()
+
+        assertFalse(resolve(null).hasUpdate)
+        assertFalse(resolve(7).hasUpdate)
+        assertFalse(resolve(6).hasUpdate)
+        assertTrue(resolve(8).hasUpdate)
+        assertTrue(resolve(6, "1.3.0").hasUpdate)
+        assertFalse(resolve(8, "1.1.0").hasUpdate)
+        assertFalse(resolve(8, "1.2.0+altro").hasUpdate)
+        val updates = listOf(resolve(8)).pendingUpdates()
+        assertTrue(updatesToAnnounce(updates, announcedVersions(updates)).isEmpty())
+        val next = listOf(resolve(9)).pendingUpdates()
+        assertEquals(next, updatesToAnnounce(next, announcedVersions(updates)))
+    }
+
+    @Test
+    fun ancheLoStoreEIlCanaleBetaDistinguonoICodici() {
+        val stable = VersionInfo("1.2.0", versionCode = 8)
+        val releases = StoreReleaseChannels(stable = stable, beta = stable.copy(versionCode = 7))
+        assertEquals(stable, resolveStoreUpdate(releases, Channel.BETA, "1.2.0", 7)?.version)
+        assertNull(resolveStoreUpdate(releases, Channel.STABLE, "1.2.0", 8))
+        assertNull(resolveStoreUpdate(releases, Channel.STABLE, "1.2.0", 9))
     }
 
     // --- l'annuncio ----------------------------------------------------------------------

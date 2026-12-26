@@ -59,6 +59,27 @@ class StoreToolsCardTest {
     }
 
     @Test
+    fun stessoNomeIlBridgeProponeEAccodaIlCodicePiuAlto() = runBlocking<Unit> {
+        val app = fixtureApp("nuova")
+        val update = app.copy(stable = app.stable!!.copy(versionCode = 8))
+        shadowOf(context.packageManager).apply {
+            setCanRequestPackageInstalls(true)
+            installPackage(PackageInfo().apply {
+                packageName = app.packageName
+                versionName = update.stable!!.version
+                longVersionCode = 7
+            })
+        }
+        StoreEngineFixture(context, listOf(update)).use { fixture ->
+            fixture.catalogReady()
+            val ctx = StoreToolContext(fixture.engine, context)
+            assertCard(AppTool().run(args(app.id), ctx), ToolOutcome.COMPLETED, "update_available")
+            assertEquals(ToolOutcome.ACCEPTED, InstallaTool(0).run(args(app.id), ctx).result?.outcome)
+            fixture.waitForDownload(app.id)
+        }
+    }
+
+    @Test
     fun appAndInstallToolsReportRealProgressConfirmationAndSuccess() = runBlocking {
         shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
         val app = fixtureApp(sizeBytes = 1024L * 1024L)
