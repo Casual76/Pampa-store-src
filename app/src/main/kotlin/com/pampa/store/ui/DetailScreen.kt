@@ -701,17 +701,14 @@ private fun HistoryVersionPane(
         )
         if (isDowngrade) {
             FluidInlineMessage(
-                title = stringResource(R.string.downgrade_inline_title),
-                message = stringResource(R.string.downgrade_inline_message, appName, version.version),
+                title = stringResource(R.string.downgrade_unavailable_title),
+                message = stringResource(R.string.downgrade_unavailable_message, appName),
                 tone = FluidTone.Warning,
             )
+            return@Column
         }
         FluidButton(
-            text = if (isDowngrade) {
-                stringResource(R.string.downgrade_confirm, version.version)
-            } else {
-                stringResource(R.string.history_install_version, version.version)
-            },
+            text = stringResource(R.string.history_install_version, version.version),
             onClick = onInstall,
             style = FluidButtonStyle.Filled,
             fillWidth = true,

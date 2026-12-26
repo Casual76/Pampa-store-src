@@ -130,6 +130,8 @@
     <string name="downgrade_confirm">Disinstalla e installa la %1$s</string>
     <string name="downgrade_inline_title">Tornare indietro disinstalla l’app</string>
     <string name="downgrade_inline_message">Android non lascia sovrascrivere una versione con una più vecchia. Ti chiedo di rimuovere %1$s, e i suoi dati se ne vanno con lei; subito dopo installo la %2$s.</string>
+    <string name="downgrade_unavailable_title">Per ora non puoi tornare a una versione precedente</string>
+    <string name="downgrade_unavailable_message">%1$s e i suoi dati restano come sono. Potrai tornare indietro con un prossimo aggiornamento dello Store.</string>
     <string name="history_previous_release">Release precedente</string>
     <string name="history_no_apk">Senza APK</string>
     <string name="history_published">Pubblicata il %1$s</string>

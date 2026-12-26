@@ -14,7 +14,6 @@ import com.pampa.store.data.Channel
 import com.pampa.store.data.DownloadState
 import com.pampa.store.data.InstallEvent
 import com.pampa.store.data.PendingApkInstall
-import com.pampa.store.data.PendingReinstall
 import com.pampa.store.data.PendingUpdate
 import com.pampa.store.data.QueueEntry
 import com.pampa.store.wear.protocol.RepositoryRef
@@ -543,14 +542,7 @@ class StoreEngine internal constructor(
   /** Aggiorna una sola app sul canale da cui e' installata. */
   fun updateOne(appId: String) = installApp(appId, channel = null)
 
-  /**
-   * Installa una release **precisa**, scelta dalla cronologia.
-   *
-   * Se e' piu' vecchia di quella installata non si puo' sovrascrivere: Android riserva al sistema
-   * la deroga a `INSTALL_FAILED_VERSION_DOWNGRADE`, quindi il ritorno indietro passa per forza
-   * dalla disinstallazione. Qui si mette da parte l'installazione e si chiede ad Android di
-   * togliere l'app; il resto lo fa [resumePendingReinstall] al rientro.
-   */
+  /** Finché manca la verifica preventiva, tornare indietro rischia di lasciare la persona senza app. */
   fun installVersion(appId: String, version: VersionInfo) {
     val app = app(appId) ?: return
     if (_uiState.value.updateQueue.any { it.appId == appId && !it.isFinished }) {
@@ -566,25 +558,16 @@ class StoreEngine internal constructor(
       setInstallState(appId, DownloadState.Error("Questa release non contiene un APK."))
       return
     }
-    val isDowngrade = requiresUninstallFirst(app.installedVersion, version.version)
-    if (!isDowngrade) {
-      enqueueAll(listOf(QueueEntry(appId = appId, name = app.entry.name, channel = app.installedChannel ?: Channel.STABLE, targetVersion = version.version, explicitVersion = version)))
+    if (requiresUninstallFirst(app.installedVersion, version.version)) {
+      announce(
+        id = "downgrade-unavailable-$appId",
+        title = context.getString(R.string.downgrade_unavailable_title),
+        message = context.getString(R.string.downgrade_unavailable_message, app.entry.name),
+        tone = StoreEventTone.Warning,
+      )
       return
     }
-    _uiState.update {
-      it.copy(pendingReinstall = PendingReinstall(appId = appId, appName = app.entry.name, packageName = app.entry.packageName, version = version))
-    }
-    appLock?.allowLeaving()
-    if (!appService.requestUninstall(app.entry.packageName)) {
-      appLock?.cancelLeaving()
-      cancelPendingReinstall()
-      announce(
-        id = "uninstall-failed-$appId",
-        title = "Non riesco ad aprire la disinstallazione",
-        message = "Rimuovi ${app.entry.name} dalle impostazioni, poi torna qui.",
-        tone = StoreEventTone.Error,
-      )
-    }
+    enqueueAll(listOf(QueueEntry(appId = appId, name = app.entry.name, channel = app.installedChannel ?: Channel.STABLE, targetVersion = version.version, explicitVersion = version)))
   }
 
   fun cancelPendingReinstall() = _uiState.update { it.copy(pendingReinstall = null) }

@@ -131,6 +131,8 @@
     <string name="downgrade_confirm">Uninstall and install %1$s</string>
     <string name="downgrade_inline_title">Going back uninstalls the app</string>
     <string name="downgrade_inline_message">Android doesn’t let an older version replace a newer one. I’ll ask you to remove %1$s, and its data goes with it; right after, I install %2$s.</string>
+    <string name="downgrade_unavailable_title">You can’t go back to an older version yet</string>
+    <string name="downgrade_unavailable_message">%1$s and its data will stay as they are. A future Store update will let you install older versions.</string>
     <string name="history_previous_release">Previous release</string>
     <string name="history_no_apk">No APK</string>
     <string name="history_published">Published on %1$s</string>
