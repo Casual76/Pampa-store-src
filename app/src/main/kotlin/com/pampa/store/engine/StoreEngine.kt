@@ -679,23 +679,30 @@ class StoreEngine internal constructor(
   private fun enqueueAll(candidates: List<QueueEntry>) {
     if (candidates.isEmpty()) return
     val toEnqueue = mutableListOf<QueueEntry>()
+    val replaced = mutableSetOf<String>()
     for (candidate in candidates) {
       val parked = parkedInstalls.entries.firstOrNull { it.value.appId == candidate.appId }
-      if (parked != null && parked.value.version.version == candidate.targetVersion) {
-        if (transfers.item(parked.key)?.state == FluidTransferState.Paused) transfers.resume(parked.key)
-      } else {
-        if (parked != null) {
-          // L'utente ha chiesto una versione diversa: annulla il vecchio parcheggiato e accoda il nuovo.
-          parkedInstalls.remove(parked.key, parked.value)
-          transfers.cancel(parked.key)
-          scope.launch { runCatching { persistence.removePendingApkInstall(parked.value.appId) } }
+      if (parked != null) {
+        val target = candidate.explicitVersion ?: if (candidate.appId == STORE_APP_ID) {
+          _uiState.value.storeUpdate?.version
+        } else {
+          app(candidate.appId)?.entry?.versionFor(candidate.channel)
         }
-        toEnqueue += candidate
+        val old = parked.value.version
+        if (old.version == candidate.targetVersion && (target?.versionCode == null || old.versionCode == target.versionCode)) {
+          if (transfers.item(parked.key)?.state == FluidTransferState.Paused) transfers.resume(parked.key)
+          continue
+        }
+        // La nuova richiesta sostituisce la copia su disco. Togliere la vecchia in parallelo rischia di cancellare la nuova.
+        if (!parkedInstalls.remove(parked.key, parked.value)) continue
+        transfers.cancel(parked.key)
+        replaced += candidate.appId
       }
+      toEnqueue += candidate
     }
     if (toEnqueue.isEmpty()) return
     _uiState.update { state ->
-      val queue = state.updateQueue.enqueue(toEnqueue)
+      val queue = state.updateQueue.filterNot { it.appId in replaced }.enqueue(toEnqueue)
       val queued = queue.filter(QueueEntry::isWaiting).map(QueueEntry::appId).toSet()
       state.copy(
         updateQueue = queue,
@@ -769,6 +776,10 @@ class StoreEngine internal constructor(
     val version = entry.explicitVersion ?: app?.entry?.versionFor(entry.channel)
     if (app == null || version == null) {
       setInstallState(entry.appId, DownloadState.Error("L’app non è più nel catalogo."))
+      return
+    }
+    if (app.isDowngrade(version)) {
+      setInstallState(entry.appId, DownloadState.Error(context.getString(R.string.downgrade_unavailable_title)))
       return
     }
     prepareInstall(entry, app.entry.packageName, app.entry.repository, version)
