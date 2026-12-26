@@ -679,6 +679,9 @@ internal class StorePeople(
 
     val exists: Boolean get() = persona.exists
 
+    /** La persona c'è ed è collegata. Può esserci senza esserlo: all'avvio non si leggeva, o non si leggeva di chi fosse (E-318). */
+    val connected: Boolean get() = persona.exists && peopleClient() != null
+
     /** Coppia `(generazione, accountId)` corrente per vincolare il consenso M-45 alla sessione esatta (A2). */
     fun currentConsentSession(): Pair<Long, String>? = synchronized(lock) {
         val s = slot ?: return null
@@ -748,7 +751,7 @@ internal class StorePeople(
         }
         scope.launch {
             completePendingPersonaResetIfNeeded()
-            if (!persona.exists) runCatching { restoreFromServerIfPresent() }
+            if (!connected) runCatching { restoreFromServerIfPresent() }
             dispatchPending()
             synchronized(lock) { slot?.engine }?.let { pumpSeals(it) }
             publishIfNeeded()

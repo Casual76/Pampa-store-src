@@ -82,7 +82,7 @@ class StoreUnreadableFilesTest {
 
     @Test
     fun anOwnerThatCannotBeReadKeepsThePersona() = runBlocking {
-        val phone = activePhone()
+        val phone = phoneWithBruno(RecoveryCode.generate())
         val code = phone.code()
         val before = phone.bytes()
 
@@ -91,8 +91,9 @@ class StoreUnreadableFilesTest {
             phone.assertKept(before)
             assertNull("Nel dubbio non si collega", phone.host.people.peopleClient())
         }
-        // Si legge di nuovo: al primo controllo la persona torna, senza riaprire lo Store.
-        assertTrue(phone.host.people.restoreFromServerIfPresent())
+        // Si legge di nuovo: al primo controllo (quello di ogni ritorno nello Store) la persona torna, senza riaprirlo.
+        phone.host.controller.refreshNow()
+        assertNotNull(phone.host.people.peopleClient())
         assertEquals(code, phone.code())
     }
 
@@ -103,6 +104,7 @@ class StoreUnreadableFilesTest {
         phone.owner.writeText("")
         phone.restart()
         phone.assertKept(before)
+        assertNull("Senza sapere di chi è, non si collega", phone.host.people.peopleClient())
     }
 
     /** Chi entra adesso potrebbe non essere quello di prima: niente si cancella, ma niente si collega finché non si sa. */
@@ -166,25 +168,35 @@ class StoreUnreadableFilesTest {
      * Il difetto da cui è partito tutto: si arriva dalla 2.0.0 (il file delle versioni è il suo), l'elenco del telefono è a metà, sparito
      * o illeggibile, e la copia del server è piena. Quello che conta è la copia: la legge un dispositivo che riparte da zero.
      */
+    private fun anEmptiedContactListNeverReplacesTheServerCopy(breakage: PeoplePhone.() -> Unit) = runBlocking {
+        val code = RecoveryCode.generate()
+        val phone = phoneWithBruno(code)
+        phone.befriend("Carla")
+        phone.host.people.syncCopies()
+        val versions = Json.parseToJsonElement(File(phone.root, "people/sync-versions.json").readText()) as JsonObject
+        assertEquals("Lo stesso formato della 2.0.0", setOf("persona", "rubrica"), versions.keys)
+
+        phone.breakage()
+        phone.host.people.syncCopies()
+
+        assertEquals("Sul server ci sono ancora tutti", setOf("Bruno", "Carla"), phone.secondDevice(code).contacts().toSet())
+        assertEquals("E tornano anche qui", setOf("Bruno", "Carla"), phone.contacts().toSet())
+    }
+
     @Test
-    fun anEmptiedContactListNeverReplacesTheServerCopy() = runBlocking {
-        for (breakage in listOf<PeoplePhone.() -> Unit>(
-            { breakTheList() },
-            { assertTrue(list.delete()); restart() },
-            { list.whileUnreadable { restart(); runCatching { contacts() } } },
-        )) {
-            val code = RecoveryCode.generate()
-            val phone = phoneWithBruno(code)
-            phone.befriend("Carla")
-            phone.host.people.syncCopies()
-            val versions = Json.parseToJsonElement(File(phone.root, "people/sync-versions.json").readText()) as JsonObject
-            assertEquals("Lo stesso formato della 2.0.0", setOf("persona", "rubrica"), versions.keys)
+    fun aHalfWrittenListNeverReplacesTheServerCopy() = anEmptiedContactListNeverReplacesTheServerCopy { breakTheList() }
 
-            phone.breakage()
-            phone.host.people.syncCopies()
+    @Test
+    fun aMissingListNeverReplacesTheServerCopy() = anEmptiedContactListNeverReplacesTheServerCopy {
+        assertTrue(list.delete())
+        restart()
+    }
 
-            assertEquals("Sul server ci sono ancora tutti", setOf("Bruno", "Carla"), phone.secondDevice(code).contacts().toSet())
-            assertEquals("E tornano anche qui", setOf("Bruno", "Carla"), phone.contacts().toSet())
+    @Test
+    fun anUnreadableListNeverReplacesTheServerCopy() = anEmptiedContactListNeverReplacesTheServerCopy {
+        list.whileUnreadable {
+            restart()
+            runCatching { contacts() }
         }
     }
 
@@ -276,7 +288,9 @@ class StoreUnreadableFilesTest {
         phone.people.now += 7_200_000
         phone.client.remove(bruno.code)
         phone.host.people.syncCopies()
-        tablet.host.people.syncCopies()
+        // Il tablet legge e basta: se caricasse anche lui, il telefono sarebbe indietro di una versione e unirebbe.
+        assertTrue(tablet.host.people.restoreFromServerIfPresent())
+        assertEquals(emptyList<String>(), tablet.contacts())
         phone.people.now -= 3_600_000
         phone.client.request(bruno.card, "Ciao")
         phone.host.people.syncCopies()
@@ -301,7 +315,10 @@ class StoreUnreadableFilesTest {
         assertEquals(setOf(1, 2), phone.secondDevice(code).chatKeys())
     }
 
-    /** Un caricamento rimasto in volo mentre si esce: token e chiavi di dopo sono di un altro ingresso, e la copia finirebbe nel suo posto. */
+    /**
+     * Un caricamento rimasto in volo mentre si rientra: token e chiavi di dopo sono di un altro ingresso, e la copia finirebbe nel suo
+     * posto. Qui i file restano (stesso account, stesso dispositivo): a fermarlo è solo il controllo della sessione prima di inviare.
+     */
     @Test
     fun anUploadInFlightStopsWhenTheSessionChanges() = runBlocking {
         val phone = phoneWithBruno(RecoveryCode.generate())
@@ -311,7 +328,7 @@ class StoreUnreadableFilesTest {
         phone.account.before = { operation ->
             if (once && operation == "GET /v1/sync/rubrica") {
                 once = false
-                phone.signIn(SecondDevice)
+                phone.host.people.onNewSignIn(TestAccount, FirstDevice)
             }
         }
         phone.host.people.syncCopies()

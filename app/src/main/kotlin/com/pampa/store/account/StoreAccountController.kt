@@ -533,7 +533,7 @@ internal class StoreAccountController(
             if (caught.deviceDoorId == null && host.signedIn()?.kind == SessionKind.FULL) runCatching { custody.ensureDeviceDoor() }
             host.syncPlaces()
             host.people.completePendingPersonaResetIfNeeded()
-            if (!host.people.exists) {
+            if (!host.people.connected) {
                 runCatching { host.people.restoreFromServerIfPresent() }
             } else {
                 runCatching { host.people.syncCopies() }
@@ -1517,7 +1517,8 @@ internal class StoreAccountController(
     suspend fun signOut() {
         // B1 · Prima dell'uscita volontaria sincronizziamo le copie cifrate `K_com(persona)` / `K_com(rubrica)` e
         // ripuliamo il token FCM lato server (`{"token":null}`).
-        withTimeoutOrNull(3_000L) { runCatching { host.people.syncCopies() } }
+        // Prima di caricare la rubrica si legge quella del server: una richiesta in più, e quindi più tempo.
+        withTimeoutOrNull(6_000L) { runCatching { host.people.syncCopies() } }
         withTimeoutOrNull(2_000L) { host.clearPushTokenBestEffort() }
         session.signOut()
     }
