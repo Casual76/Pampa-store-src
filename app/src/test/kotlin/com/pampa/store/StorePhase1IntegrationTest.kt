@@ -35,6 +35,7 @@ import com.pampa.store.platform.sha256Hex
 import com.pampa.store.ui.awaitCatalogAppId
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClientConfig
 import io.ktor.client.engine.mock.respond
+import dev.antigravity.fluidengine.foundation.FluidConditionReason
 import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.foundation.transfer.FluidTransferFailure
@@ -407,7 +408,7 @@ class StorePhase1IntegrationTest {
         val mobileTransfers = FluidTransfers(
             store = records,
             config = dev.antigravity.fluidengine.transfer.FluidTransferConfig(maxAutoRetries = 0, progressIntervalMillis = 20L),
-            conditions = { FluidConditions(online = true, connected = true, metered = true, dataSaver = true, powerSave = true) },
+            conditions = { FluidConditions(online = true, connected = true, metered = true, powerSave = true) },
             conditionChanges = null,
         )
         MockWebServer().use { server ->
@@ -426,6 +427,47 @@ class StorePhase1IntegrationTest {
                 fixture.registerArchive(req.file, version.packageName, version.stable!!.version)
                 fixture.transfers.runQueue()
                 fixture.waitForState(version.id) { it is DownloadState.Installed }
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [32], qualifiers = "it")
+    fun ilRisparmioDatiAspettaFincheNonScelgoDiScaricare() =
+        checkWaiting(FluidConditions(metered = true, dataSaver = true), FluidConditionReason.DataSaver, "risparmio dati")
+
+    @Test
+    @Config(sdk = [32], qualifiers = "en")
+    fun ilRoamingDaSoloAspettaFincheNonScelgoDiScaricare() =
+        checkWaiting(FluidConditions(roaming = true), FluidConditionReason.Roaming, "roaming")
+
+    private fun checkWaiting(network: FluidConditions, reason: FluidConditionReason, text: String) = runBlocking<Unit> {
+        allowApkInstallation()
+        val entry = fixtureApp()
+        val records = InMemoryFluidTransferStore()
+        val transfers = FluidTransfers(records, conditions = { network }, conditionChanges = null)
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("abc"))
+            server.start()
+            StoreEngineFixture(app, listOf(entry), server.url("/apk").toString(), records = records, transfers = transfers).use { fixture ->
+                fixture.catalogReady()
+                fixture.engine.updateOne(entry.id)
+                val request = fixture.waitForDownload(entry.id).request
+                fixture.registerArchive(request.file, entry.packageName, entry.stable!!.version)
+                transfers.runQueue()
+                val waiting = fixture.waitForState(entry.id) { it is DownloadState.Waiting } as DownloadState.Waiting
+                assertTrue(waiting.canForce)
+                assertTrue(waiting.reason.contains(text, ignoreCase = true))
+                assertEquals(listOf(reason), transfers.item(request.id)?.waitingFor)
+                fixture.engine.updateOne(entry.id)
+                transfers.settle()
+                assertEquals(FluidTransferState.Waiting, transfers.item(request.id)?.state)
+                assertEquals(0, server.requestCount)
+                fixture.engine.forceTransfer(request.id)
+                transfers.settle()
+                transfers.runQueue()
+                fixture.waitForState(entry.id) { it is DownloadState.Installed }
+                assertEquals(1, server.requestCount)
             }
         }
     }
