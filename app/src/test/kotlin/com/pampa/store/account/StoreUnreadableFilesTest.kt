@@ -199,6 +199,22 @@ class StoreUnreadableFilesTest {
         }
     }
 
+    /**
+     * Engine R39.5 · Un elenco che per un attimo non si legge non resta vuoto in memoria: l'unione con la copia del server riscriverebbe
+     * il file buono, e quello che non era ancora salito andrebbe perso. Con la R39.4 cade.
+     */
+    @Test
+    fun aListUnreadableForAMomentKeepsWhatTheServerDoesNotHave() = runBlocking {
+        val phone = phoneWithBruno(RecoveryCode.generate())
+        phone.befriend("Carla")
+        phone.list.whileUnreadable {
+            phone.restart()
+            runCatching { phone.contacts() }
+        }
+        phone.host.people.syncCopies()
+        assertEquals(setOf("Bruno", "Carla"), phone.contacts().toSet())
+    }
+
     /** Anche se lo Store si chiude fra lo stato ripartito da vuoto e il caricamento dopo. */
     @Test
     fun anEmptiedContactListIsStillRememberedAfterARestart() = runBlocking {
