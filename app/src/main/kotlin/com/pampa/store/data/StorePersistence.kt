@@ -37,6 +37,7 @@ internal data class PendingApkInstall(
     val url: String,
     val version: VersionInfo,
     val destinationPath: String = "",
+    val groupId: String? = null,
 )
 
 class StorePersistence(private val context: Context) {

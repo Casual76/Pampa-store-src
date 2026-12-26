@@ -23,6 +23,8 @@ data class QueueEntry(
      */
     val explicitVersion: VersionInfo? = null,
     internal val started: Boolean = false,
+    internal val groupId: String? = null,
+    internal val forceDownload: Boolean = false,
 ) {
     val isPausedOrWaiting: Boolean
         get() = state is DownloadState.Paused || state is DownloadState.Waiting
@@ -75,7 +77,14 @@ fun List<QueueEntry>.clearPending(): List<QueueEntry> = filter(QueueEntry::isRun
 
 /** Aggiorna lo stato di una voce, se la voce c'è. */
 fun List<QueueEntry>.withState(appId: String, state: DownloadState): List<QueueEntry> =
-    map { if (it.appId == appId) it.copy(state = state) else it }
+    map {
+        when {
+            it.appId != appId -> it
+            state is DownloadState.Error || state is DownloadState.Installed ->
+                it.copy(state = state, groupId = null, forceDownload = false)
+            else -> it.copy(state = state)
+        }
+    }
 
 /**
  * Un fatto che vale un avviso a schermo, e nient'altro.

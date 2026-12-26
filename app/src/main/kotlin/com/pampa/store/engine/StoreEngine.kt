@@ -190,10 +190,10 @@ class StoreEngine internal constructor(
             pending.appId,
             DownloadState.Paused(item.progress, item.bytesDone, item.bytesTotal, transferId = transferId),
           )
-          FluidTransferState.Waiting -> setInstallState(
-            pending.appId,
-            DownloadState.Waiting(waitingText(item), transferId = transferId, canForce = item.canForce),
-          )
+          FluidTransferState.Waiting -> {
+            setInstallState(pending.appId, DownloadState.Waiting(waitingText(item), transferId, item.canForce))
+            forceIfRequested(transferId, pending)
+          }
           FluidTransferState.Completed -> {
             if (parkedInstalls.remove(transferId, pending)) {
               readyInstalls[pending.appId] = pending
@@ -294,24 +294,24 @@ class StoreEngine internal constructor(
           when (item?.state) {
             FluidTransferState.Paused -> {
               val state = DownloadState.Paused(item.progress, item.bytesDone, item.bytesTotal, transferId = transferId)
-              restoreQueueEntry(pending, state, started = false)
+              restoreQueueEntry(pending, state)
               parkedInstalls[transferId] = pending
             }
             FluidTransferState.Waiting -> {
               val state = DownloadState.Waiting(waitingText(item), transferId = transferId, canForce = item.canForce)
-              restoreQueueEntry(pending, state, started = false)
+              restoreQueueEntry(pending, state)
               parkedInstalls[transferId] = pending
             }
             null -> {
               if (!destination.isFile) {
                 runCatching { persistence.removePendingApkInstall(pending.appId) }
               } else {
-                restoreQueueEntry(pending, DownloadState.Queued, started = true)
+                restoreQueueEntry(pending, DownloadState.Queued)
                 runInstall(pending, restoring = true)
               }
             }
             else -> {
-              restoreQueueEntry(pending, DownloadState.Queued, started = true)
+              restoreQueueEntry(pending, DownloadState.Queued)
               runInstall(pending, restoring = true)
             }
           }
@@ -342,7 +342,7 @@ class StoreEngine internal constructor(
     }
   }
 
-  private fun restoreQueueEntry(pending: PendingApkInstall, downloadState: DownloadState, started: Boolean) {
+  private fun restoreQueueEntry(pending: PendingApkInstall, downloadState: DownloadState) {
     val restored = QueueEntry(
       appId = pending.appId,
       name = pending.name,
@@ -350,7 +350,8 @@ class StoreEngine internal constructor(
       targetVersion = pending.version.version,
       state = downloadState,
       explicitVersion = pending.version,
-      started = started,
+      started = true,
+      groupId = pending.groupId,
     )
     _uiState.update { state ->
       state.copy(
@@ -610,7 +611,8 @@ class StoreEngine internal constructor(
       QueueEntry(appId = STORE_APP_ID, name = STORE_APP_NAME, channel = enumOrDefault(state.preferences.storeUpdateChannel, Channel.STABLE), targetVersion = update.version.version)
     }
     val all = apps + listOfNotNull(store)
-    enqueueAll(all)
+    val groupId = UUID.randomUUID().toString()
+    enqueueAll(all.map { it.copy(groupId = groupId) })
     return all.size
   }
 
@@ -726,7 +728,26 @@ class StoreEngine internal constructor(
   fun pauseTransfer(id: String) = transfers.pause(id)
   fun resumeTransfer(id: String) = transfers.resume(id)
   fun cancelTransfer(id: String) = transfers.cancel(id)
-  fun forceTransfer(id: String) = transfers.force(id)
+  fun forceTransfer(id: String) {
+    if (transfers.item(id)?.canForce != true) return
+    val group = parkedInstalls[id]?.groupId ?: return transfers.force(id)
+    _uiState.update { state ->
+      state.copy(updateQueue = state.updateQueue.map {
+        if (it.groupId == group) it.copy(forceDownload = true) else it
+      })
+    }
+    parkedInstalls.forEach { (key, pending) ->
+      if (pending.groupId == group) forceIfRequested(key, pending)
+    }
+  }
+
+  // Vale anche per chi raggiunge l'attesa dopo il tocco, compreso lo Store che parte per ultimo.
+  private fun forceIfRequested(id: String, pending: PendingApkInstall) {
+    val group = pending.groupId ?: return
+    if (transfers.item(id)?.canForce != true) return
+    val entry = _uiState.value.updateQueue.firstOrNull { it.appId == pending.appId && it.groupId == group }
+    if (entry?.forceDownload == true) transfers.force(id)
+  }
 
   private suspend fun runQueueEntry(entry: QueueEntry) {
     val ready = readyInstalls.remove(entry.appId)
@@ -770,6 +791,7 @@ class StoreEngine internal constructor(
       name = entry.name,
       channel = entry.channel,
       packageName = packageName,
+      groupId = entry.groupId,
       url = releaseUrl(repository, version),
       version = version,
     )
@@ -876,7 +898,8 @@ class StoreEngine internal constructor(
     when {
       existing == null -> transfers.enqueue(request)
       !restoring && existing.state == FluidTransferState.Paused -> transfers.resume(id)
-      !restoring && existing.state == FluidTransferState.Failed -> transfers.retry(id)
+      // retry conserverebbe anche il «comunque» di un gruppo ormai finito.
+      !restoring && existing.state == FluidTransferState.Failed -> transfers.enqueue(request, replaceFailed = true)
       !restoring && existing.state == FluidTransferState.Cancelled -> {
         transfers.remove(id)
         transfers.settle()
@@ -927,13 +950,14 @@ class StoreEngine internal constructor(
     _uiState.update { state ->
       state.copy(
         updateQueue = state.updateQueue.map { entry ->
-          if (entry.appId == pending.appId) entry.copy(state = downloadState, started = false) else entry
+          if (entry.appId == pending.appId) entry.copy(state = downloadState) else entry
         },
         apps = state.apps.map { app ->
           if (app.entry.id == pending.appId) app.copy(downloadState = downloadState) else app
         },
       )
     }
+    if (downloadState is DownloadState.Waiting) forceIfRequested(transferId, pending)
   }
 
   // La stessa release riprende il suo parziale; asset omonimi di app o versioni diverse hanno file distinti.

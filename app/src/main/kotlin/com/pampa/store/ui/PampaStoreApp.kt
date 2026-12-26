@@ -358,7 +358,7 @@ internal fun PampaStoreApp(
                         events = viewModel.events,
                         pendingUpdates = state.pendingUpdates,
                         transferOverview = viewModel.transfers.overview,
-                        transferControls = viewModel.transfers,
+                        transferControls = viewModel.transferControls,
                         onOpenTransfers = openTransfers,
                         onSelect = navController::selectTab,
                     ) { shell ->
@@ -575,7 +575,7 @@ internal fun PampaStoreApp(
                                 PushedPage(shell) {
                                     FluidTransfersPage(
                                         items = transferItems,
-                                        controls = viewModel.transfers,
+                                        controls = viewModel.transferControls,
                                         onBack = { navController.popBackStack() },
                                     )
                                 }

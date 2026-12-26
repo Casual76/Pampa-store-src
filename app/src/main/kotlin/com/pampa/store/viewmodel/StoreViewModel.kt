@@ -10,6 +10,7 @@ import com.pampa.store.data.StorePreferences
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.VersionInfo
 import com.pampa.store.engine.StoreEngine
+import dev.antigravity.fluidengine.foundation.transfer.FluidTransferControls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +27,9 @@ class StoreViewModel internal constructor(application: Application, private val 
   val uiState: StateFlow<StoreUiState> = engine.uiState
   val events: SharedFlow<StoreEvent> = engine.events
   val transfers = engine.transfers
+  val transferControls = object : FluidTransferControls by transfers {
+    override fun force(id: String) = engine.forceTransfer(id)
+  }
 
   fun pauseTransfer(id: String) = engine.pauseTransfer(id)
   fun resumeTransfer(id: String) = engine.resumeTransfer(id)
