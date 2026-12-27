@@ -72,6 +72,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -1075,22 +1076,20 @@ class StoreEngine internal constructor(
    * Ricalcola se lo Store ha una versione piu' recente di quella in esecuzione. `force` e' per il
    * controllo chiesto a mano: spegnere il controllo automatico vuol dire "non cercare da solo",
    * non "non cercare".
+   *
+   * Si calcola dentro l'aggiornamento dello stato: all'avvio le preferenze e il catalogo arrivano insieme, e chi aveva letto prima
+   * cancellava la proposta appena trovata.
    */
-  private fun checkStoreUpdate(force: Boolean = false): StoreUpdate? {
-    val state = _uiState.value
-    if (!force && !state.preferences.autoCheckStoreUpdates) {
-      _uiState.update { it.copy(storeUpdate = null) }
-      return null
-    }
-    val update = resolveStoreUpdate(
-      releases = state.storeReleases,
-      channel = enumOrDefault(state.preferences.storeUpdateChannel, Channel.STABLE),
-      installedVersion = BuildConfig.VERSION_NAME,
-      installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
+  private fun checkStoreUpdate(force: Boolean = false): StoreUpdate? = _uiState.updateAndGet { state ->
+    state.copy(
+      storeUpdate = if (!force && !state.preferences.autoCheckStoreUpdates) null else resolveStoreUpdate(
+        releases = state.storeReleases,
+        channel = enumOrDefault(state.preferences.storeUpdateChannel, Channel.STABLE),
+        installedVersion = BuildConfig.VERSION_NAME,
+        installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
+      ),
     )
-    _uiState.update { it.copy(storeUpdate = update) }
-    return update
-  }
+  }.storeUpdate
 
   /** Chi arriva da un'altra app cercando l'account, quando per tutti è ancora chiuso. */
   fun announceAccountClosed() = announce(
