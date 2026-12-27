@@ -28,17 +28,7 @@ internal fun Context.mobileDownloadSize(bytes: Long?): String = when {
 }
 
 class AndroidAppService(private val context: Context) {
-    fun installPrerequisites(): InstallPrerequisites {
-        val allowed = context.packageManager.canRequestPackageInstalls()
-        return if (allowed) {
-            InstallPrerequisites()
-        } else {
-            InstallPrerequisites(
-                canInstallPackages = false,
-                message = "Abilita Pampa Store tra le origini consentite per installare gli APK.",
-            )
-        }
-    }
+    fun installPrerequisites() = InstallPrerequisites(canInstallPackages = context.packageManager.canRequestPackageInstalls())
 
     fun installedVersion(packageName: String): VersionInfo? {
         if (packageName.isBlank()) return null

@@ -7,11 +7,14 @@ import com.pampa.store.account.StoreAccountHost
 import com.pampa.store.account.restoreCandidates
 import com.pampa.store.R
 import com.pampa.store.data.AppEntry
+import com.pampa.store.data.BlockedInstall
+import com.pampa.store.data.BlockedInstalls
 import com.pampa.store.data.BuildVersion
 import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.CatalogClient
 import com.pampa.store.data.Channel
 import com.pampa.store.data.DownloadState
+import com.pampa.store.data.INSTALL_PERMISSION
 import com.pampa.store.data.InstallEvent
 import com.pampa.store.data.PendingApkInstall
 import com.pampa.store.data.PendingUpdate
@@ -21,6 +24,7 @@ import com.pampa.store.data.STORE_APP_ID
 import com.pampa.store.data.STORE_APP_NAME
 import com.pampa.store.data.StoreApp
 import com.pampa.store.data.StoreEvent
+import com.pampa.store.data.StoreEventAction
 import com.pampa.store.data.StoreEventTone
 import com.pampa.store.data.StorePersistence
 import com.pampa.store.data.StorePreferences
@@ -170,7 +174,9 @@ class StoreEngine internal constructor(
       applyCatalog(cached, usingCache = true)
     }
     refreshNotificationPermission()
+    resumeAfterPermission()
     refreshCatalogInternal(initial = cached == null)
+    resumeAfterPermission()
   }
 
   private suspend fun observeParkedTransfers() {
@@ -473,6 +479,7 @@ class StoreEngine internal constructor(
       // notifica che lo annunciava non ha piu' niente da dire.
       notifications.syncWithUpdates(pendingUpdates())
       resumePendingReinstall()
+      resumeAfterPermission()
     }
   }
 
@@ -502,9 +509,27 @@ class StoreEngine internal constructor(
 
   private val appLock get() = (context.applicationContext as? PampaStoreApplication)?.appLock
 
+  /**
+   * La pagina di Android dove si dà il permesso di installare. Quello che si era chiesto si segna prima di uscire: da Android 11 il sistema
+   * può chiudere lo Store proprio mentre lo concede.
+   */
   fun openInstallSettings() {
+    val blocked = _uiState.value.updateQueue.filter(QueueEntry::needsPermission)
+      .map { BlockedInstall(it.appId, it.name, it.channel, it.targetVersion, it.explicitVersion) }
+    if (blocked.isNotEmpty()) scope.launch { runCatching { persistence.writeBlockedInstalls(BlockedInstalls(System.currentTimeMillis(), blocked)) } }
     appLock?.allowLeaving()
     appService.openInstallSettings()
+  }
+
+  /**
+   * Chi torna col permesso dato ritrova partito quello che aveva chiesto. Solo se era andato a darlo dal tasto dello Store e da poco: un
+   * permesso arrivato per altre strade, o ore dopo, non fa partire niente da solo.
+   */
+  private suspend fun resumeAfterPermission() {
+    if (_uiState.value.apps.isEmpty() || !appService.installPrerequisites().canInstallPackages) return
+    val blocked = runCatching { persistence.takeBlockedInstalls() }.getOrNull() ?: return
+    if (System.currentTimeMillis() - blocked.since !in 0L..PERMISSION_RETURN_MILLIS) return
+    enqueueAll(blocked.entries.map { QueueEntry(it.appId, it.name, it.channel, it.targetVersion, explicitVersion = it.explicitVersion) })
   }
 
   fun openNotificationSettings() {
@@ -673,6 +698,7 @@ class StoreEngine internal constructor(
     dropped.forEach { readyInstalls.remove(it) }
     // Con i download non riusciti se ne va anche il loro «comunque»: chi li richiede dopo riparte da capo.
     transfers.items.value.filter { it.state == FluidTransferState.Failed }.forEach { transfers.remove(it.id) }
+    scope.launch { runCatching { persistence.writeBlockedInstalls(null) } }
     queueSignals.trySend(Unit)
   }
 
@@ -832,8 +858,7 @@ class StoreEngine internal constructor(
         }
       }
       if (!appService.installPrerequisites().canInstallPackages) {
-        refreshPrerequisites()
-        setInstallState(stateId, DownloadState.Error("Autorizza l’installazione da Pampa Store e riprova.", "permission"))
+        setInstallState(stateId, DownloadState.Error("Autorizza l’installazione da Pampa Store e riprova.", INSTALL_PERMISSION))
         return
       }
       setInstallState(stateId, DownloadState.Verifying("Controllo del pacchetto…"))
@@ -866,7 +891,7 @@ class StoreEngine internal constructor(
           }
           is InstallEvent.Failure -> {
             setInstallState(stateId, DownloadState.Error(event.message, event.code))
-            announce(id = "failed-$stateId-${version.version}", title = "Installazione non riuscita", message = event.message, tone = StoreEventTone.Error)
+            if (event.code != INSTALL_PERMISSION) announce(id = "failed-$stateId-${version.version}", title = "Installazione non riuscita", message = event.message, tone = StoreEventTone.Error)
           }
         }
       }
@@ -886,8 +911,7 @@ class StoreEngine internal constructor(
   private suspend fun downloadApk(pending: PendingApkInstall, destination: File, restoring: Boolean): DownloadOutcome {
     val (stateId, name, _, _, url, version) = pending
     if (!restoring && !appService.installPrerequisites().canInstallPackages) {
-      refreshPrerequisites()
-      return DownloadOutcome.Failed(DownloadState.Error("Autorizza l’installazione da Pampa Store e riprova.", "permission"))
+      return DownloadOutcome.Failed(DownloadState.Error("Autorizza l’installazione da Pampa Store e riprova.", INSTALL_PERMISSION))
     }
     val id = pending.transferId()
     val request = FluidTransferRequest.download(
@@ -1005,6 +1029,17 @@ class StoreEngine internal constructor(
         warning = if (appId == STORE_APP_ID && downloadState is DownloadState.Error) downloadState.message else state.warning,
       )
     }
+    if ((downloadState as? DownloadState.Error)?.code == INSTALL_PERMISSION) {
+      refreshPrerequisites()
+      // Da qui, e non dalle pagine: si può chiedere un'installazione da molti posti, e chi tocca deve saperlo dov'è.
+      announce(
+        id = "install-permission",
+        title = context.getString(R.string.permission_needed),
+        message = context.getString(R.string.permission_needed_resume),
+        tone = StoreEventTone.Warning,
+        action = StoreEventAction.InstallSettings,
+      )
+    }
   }
 
   /**
@@ -1032,8 +1067,8 @@ class StoreEngine internal constructor(
       _uiState.first { state -> state.updateQueue.none { it.isWaiting || it.isRunning } }
     } != null
 
-  private fun announce(id: String, title: String, message: String, tone: StoreEventTone) {
-    _events.tryEmit(StoreEvent(id = id, title = title, message = message, tone = tone))
+  private fun announce(id: String, title: String, message: String, tone: StoreEventTone, action: StoreEventAction? = null) {
+    _events.tryEmit(StoreEvent(id = id, title = title, message = message, tone = tone, action = action))
   }
 
   /**
@@ -1086,6 +1121,8 @@ class StoreEngine internal constructor(
   fun clearMessage() = _uiState.update { it.copy(warning = null, error = null) }
 
   companion object {
+    private const val PERMISSION_RETURN_MILLIS = 15 * 60_000L
+
     @Volatile private var instance: StoreEngine? = null
 
     /** Uno per processo: lo chiede per primo chi arriva per primo, la UI o il provider del bridge. */

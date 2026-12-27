@@ -39,6 +39,19 @@ internal data class PendingApkInstall(
     val destinationPath: String = "",
 )
 
+/** Quello che si era chiesto di installare quando mancava il permesso di Android. [since] è quando si è andati a darlo. */
+@Serializable
+internal data class BlockedInstalls(val since: Long, val entries: List<BlockedInstall>)
+
+@Serializable
+internal data class BlockedInstall(
+    val appId: String,
+    val name: String,
+    val channel: Channel,
+    val targetVersion: String,
+    val explicitVersion: VersionInfo? = null,
+)
+
 class StorePersistence(private val context: Context) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -170,7 +183,22 @@ class StorePersistence(private val context: Context) {
         }
     }
 
+    internal suspend fun writeBlockedInstalls(blocked: BlockedInstalls?) {
+        context.storeDataStore.edit { values ->
+            if (blocked == null) values.remove(Keys.blockedInstalls) else values[Keys.blockedInstalls] = json.encodeToString(blocked)
+        }
+    }
+
+    /** Legge e dimentica insieme: due rientri vicini non fanno partire la stessa richiesta due volte. */
+    internal suspend fun takeBlockedInstalls(): BlockedInstalls? {
+        if (context.storeDataStore.data.first()[Keys.blockedInstalls] == null) return null
+        var taken: String? = null
+        context.storeDataStore.edit { taken = it.remove(Keys.blockedInstalls) }
+        return taken?.let { runCatching { json.decodeFromString<BlockedInstalls>(it) }.getOrNull() }
+    }
+
     private object Keys {
+        val blockedInstalls = stringPreferencesKey("blocked_installs")
         val themeMode = stringPreferencesKey("theme_mode")
         val accentSource = stringPreferencesKey("accent_source")
         val accentPreset = stringPreferencesKey("accent_preset")

@@ -274,6 +274,7 @@ class StoreAccessibilityMatrixTest {
                                     currentRoute = entry?.destination?.route,
                                     pages = pages,
                                     events = events,
+                                    onEventAction = {},
                                     pendingUpdates = 1,
                                     transferOverview = transfers,
                                     transferControls = NoTransfers,

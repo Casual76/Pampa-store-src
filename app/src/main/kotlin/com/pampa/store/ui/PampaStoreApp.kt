@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.produceState
 import com.pampa.store.watch.detailWatchVersions
 import androidx.compose.runtime.setValue
@@ -52,6 +53,7 @@ import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.antigravity.fluidengine.security.FluidAppLockHost
 import dev.antigravity.fluidengine.security.FluidAppLockState
 import com.pampa.store.data.StoreEvent
+import com.pampa.store.data.StoreEventAction
 import com.pampa.store.data.StoreEventTone
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.currentWatchTrust
@@ -66,6 +68,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidFloatingTabBarDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicyProvider
 import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationAction
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHealthPage
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationSettingsPage
@@ -357,6 +360,7 @@ internal fun PampaStoreApp(
                         currentRoute = route,
                         pages = pages,
                         events = viewModel.events,
+                        onEventAction = { action -> when (action) { StoreEventAction.InstallSettings -> viewModel.openInstallSettings() } },
                         pendingUpdates = state.pendingUpdates,
                         transferOverview = viewModel.transfers.overview,
                         transferControls = viewModel.transfers,
@@ -669,6 +673,7 @@ internal fun PampaNavigationSuite(
     currentRoute: String?,
     pages: FluidPageHostState,
     events: Flow<StoreEvent>,
+    onEventAction: (StoreEventAction) -> Unit,
     pendingUpdates: Int,
     /** Il flusso, non il valore: lo raccoglie solo la pillola, così l'avanzamento non ricompone il guscio. */
     transferOverview: StateFlow<FluidTransferOverview>,
@@ -702,6 +707,9 @@ internal fun PampaNavigationSuite(
 
     // Gli avvisi del ViewModel diventano banner in vetro in cima. La coda del banner e' dell'engine
     // (deduplica per id e li presenta uno alla volta), quindi qui basta consegnare.
+    val actionLabels = StoreEventAction.entries.associateWith { stringResource(when (it) { StoreEventAction.InstallSettings -> R.string.permission_open }) }
+    val runEventAction by rememberUpdatedState(onEventAction)
+    val labels by rememberUpdatedState(actionLabels)
     LaunchedEffect(events, notificationHost) {
         events.collect { event ->
             notificationHost.show(
@@ -715,6 +723,9 @@ internal fun PampaNavigationSuite(
                         StoreEventTone.Error -> FluidNotificationTone.Error
                         StoreEventTone.Info -> FluidNotificationTone.Info
                     },
+                    // Con un tasto dentro serve il tempo di leggere e di arrivarci.
+                    durationMillis = if (event.action == null) 6_000L else 12_000L,
+                    inlineActions = listOfNotNull(event.action?.let { action -> FluidNotificationAction(labels.getValue(action)) { runEventAction(action) } }),
                 ),
             )
         }

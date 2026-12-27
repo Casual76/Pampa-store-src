@@ -111,6 +111,8 @@
     <string name="detail_channel_header">Canale di rilascio</string>
     <string name="permission_needed">Autorizzazione necessaria</string>
     <string name="permission_needed_message">Abilita Pampa Store fra le origini consentite per installare gli APK.</string>
+    <string name="permission_needed_resume">Android vuole il tuo permesso prima che Pampa Store installi app. Quando torni, riparto da solo.</string>
+    <string name="permission_open">Dai il permesso</string>
     <string name="detail_preview">Anteprima</string>
     <string name="detail_info">Informazioni</string>
     <string name="detail_available_version">Versione disponibile</string>

@@ -42,6 +42,7 @@ import coil3.compose.AsyncImage
 import com.pampa.store.R
 import com.pampa.store.data.Channel
 import com.pampa.store.data.DownloadState
+import com.pampa.store.data.INSTALL_PERMISSION
 import com.pampa.store.data.InstallPrerequisites
 import com.pampa.store.data.StoreApp
 import com.pampa.store.data.StorePreferences
@@ -283,13 +284,7 @@ fun DetailScreen(
 
         if (!prerequisites.canInstallPackages && (!targetInstalled || app.downloadState is DownloadState.Error)) {
             item {
-                FluidInlineMessage(
-                    title = stringResource(R.string.permission_needed),
-                    message = prerequisites.message.orEmpty(),
-                    tone = FluidTone.Warning,
-                    onClick = onOpenInstallSettings,
-                    leading = { Icon(noticeIcon(FluidTone.Warning), contentDescription = null) },
-                )
+                InstallPermissionNotice(blocked = (app.downloadState as? DownloadState.Error)?.code == INSTALL_PERMISSION, onOpenInstallSettings)
             }
         }
 

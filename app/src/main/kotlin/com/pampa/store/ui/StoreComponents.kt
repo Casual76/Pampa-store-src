@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -39,6 +40,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Info
 import dev.antigravity.fluidengine.ui.fluid.icons.OpenInNew
 import dev.antigravity.fluidengine.ui.fluid.icons.Warning
+import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -247,6 +249,18 @@ internal fun noticeIcon(tone: FluidTone): ImageVector = when (tone) {
     FluidTone.Neutral -> FluidIcons.CloudOff
     else -> FluidIcons.Info
 }
+
+/** Manca il permesso di Android di installare app: il tocco porta alla sua pagina. [blocked]: qualcosa lo sta aspettando, e al ritorno riparte. */
+@Composable
+internal fun InstallPermissionNotice(blocked: Boolean, onOpen: () -> Unit) = FluidInlineMessage(
+    title = stringResource(R.string.permission_needed),
+    message = stringResource(if (blocked) R.string.permission_needed_resume else R.string.permission_needed_message),
+    tone = FluidTone.Warning,
+    onClick = onOpen,
+    action = stringResource(R.string.permission_open),
+    leading = { Icon(noticeIcon(FluidTone.Warning), contentDescription = null) },
+    modifier = Modifier.testTag("install-permission"),
+)
 
 /** L'etichetta della pillola di stato, in un posto solo per riga, coda e catalogo. */
 @Composable

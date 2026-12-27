@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.pampa.store.BuildConfig
 import com.pampa.store.R
 import com.pampa.store.data.Channel
+import com.pampa.store.data.STORE_APP_ID
 import com.pampa.store.data.StoreUiState
 import com.pampa.store.data.enumOrDefault
 import dev.antigravity.fluidengine.qr.FluidQrLicenses
@@ -90,21 +91,25 @@ internal fun StoreSettingsPage(
     val defaultChannel = enumOrDefault(preferences.defaultChannel, Channel.STABLE)
     val storeChannel = enumOrDefault(preferences.storeUpdateChannel, Channel.STABLE)
     val labels = Channel.entries.associateWith { channelLabel(it) }
+    val update = state.storeUpdate
+    // L'aggiornamento chiesto da qui: la riga toccata dice a che punto è, e perché si è fermato.
+    val work = state.updateQueue.firstOrNull { update != null && it.appId == STORE_APP_ID && !it.isDone }
     HubScreen(R.string.acct_settings_title, back) {
         item {
-            val update = state.storeUpdate
             AccountSection(stringResource(R.string.acct_updates_header), Modifier.testTag("store-updates")) {
                 // Il controllo a mano vive qui: è l'unico punto in cui la risposta — anche «niente di nuovo» — viene detta.
                 AccountRow(
                     AccountGlyph.Store,
                     if (update != null) stringResource(R.string.account_store_update_to, update.version.version) else stringResource(R.string.action_check_updates),
                     when {
+                        work != null -> queueSubtitle(work)
                         update != null -> stringResource(R.string.account_store_update_tap)
                         state.isRefreshing -> stringResource(R.string.account_store_checking)
                         !preferences.autoCheckStoreUpdates -> stringResource(R.string.account_store_manual)
                         else -> stringResource(R.string.account_store_up_to_date, labels.getValue(storeChannel))
                     },
-                    chip = update?.let { AccountChip(stringResource(R.string.status_update), FluidTone.Primary) },
+                    chip = work?.let { AccountChip(downloadLabel(it.state), downloadTone(it.state)) }
+                        ?: update?.let { AccountChip(stringResource(R.string.status_update), FluidTone.Primary) },
                     onClick = if (update != null) onInstallStoreUpdate else onCheckStoreUpdate,
                 )
                 FluidListDivider()
@@ -120,6 +125,9 @@ internal fun StoreSettingsPage(
                 AccountRow(AccountGlyph.Channel, stringResource(R.string.account_store_channel), stringResource(R.string.acct_channel_about))
                 ChannelTabs(storeChannel, onStoreChannel, labels, "account-store-channel")
             }
+        }
+        if (work?.needsPermission == true && !state.prerequisites.canInstallPackages) {
+            item { InstallPermissionNotice(blocked = true, onOpenInstallSettings) }
         }
         item {
             AccountSection(stringResource(R.string.acct_install_header), Modifier.testTag("account-install")) {

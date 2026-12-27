@@ -44,6 +44,9 @@ data class QueueEntry(
 
     val isFailed: Boolean get() = state is DownloadState.Error
 
+    /** Ferma perché Android non lascia ancora installare app allo Store. */
+    val needsPermission: Boolean get() = (state as? DownloadState.Error)?.code == INSTALL_PERMISSION
+
     val isDone: Boolean get() = state is DownloadState.Installed
 
     val isFinished: Boolean get() = isDone || isFailed
@@ -101,6 +104,12 @@ data class StoreEvent(
     val title: String,
     val message: String,
     val tone: StoreEventTone = StoreEventTone.Info,
+    /** Il tasto dentro l'avviso, quando chi legge può fare qualcosa subito. */
+    val action: StoreEventAction? = null,
 )
+
+enum class StoreEventAction { InstallSettings }
+
+internal const val INSTALL_PERMISSION = "permission"
 
 enum class StoreEventTone { Info, Success, Warning, Error }

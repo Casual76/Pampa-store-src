@@ -1198,6 +1198,7 @@ class StoreUiPhase2Test {
             currentRoute = route,
             pages = rememberFluidPageHostState(),
             events = emptyFlow(),
+            onEventAction = {},
             pendingUpdates = pendingUpdates,
             transferOverview = MutableStateFlow(FluidTransferOverview()),
             transferControls = NoTransfers,

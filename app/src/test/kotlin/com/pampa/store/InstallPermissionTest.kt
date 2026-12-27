@@ -4,10 +4,14 @@ import android.app.Application
 import android.content.pm.PackageInfo
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import com.pampa.store.data.BlockedInstall
+import com.pampa.store.data.BlockedInstalls
+import com.pampa.store.data.Channel
 import com.pampa.store.data.DownloadState
 import com.pampa.store.data.STORE_APP_ID
 import com.pampa.store.data.StoreIndexEntry
 import com.pampa.store.data.StoreIndexManifest
+import com.pampa.store.data.StorePersistence
 import com.pampa.store.data.StoreReleaseChannels
 import com.pampa.store.data.storeDataStore
 import com.pampa.store.engine.StoreEngine
@@ -28,6 +32,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -131,6 +136,32 @@ class InstallPermissionTest {
         }
         allow(true)
         store { fixture -> assertNotNull(fixture.waitForDownload(installed.id)) }
+    }
+
+    @Test
+    fun whoComesBackWithoutThePermissionCanGoAgain() = store { fixture ->
+        fixture.engine.updateOne(installed.id)
+        fixture.isBlocked(installed.id)
+        fixture.goAndComeBack(allowed = false)
+        delay(300)
+        fixture.isBlocked(installed.id)
+        fixture.goAndComeBack(allowed = true)
+        assertNotNull(fixture.waitForDownload(installed.id))
+    }
+
+    /** Chiesto ieri, permesso dato oggi per un altro motivo: niente parte da solo, e la richiesta vecchia non resta in agguato. */
+    @Test
+    fun anOldRequestIsForgotten() {
+        val asked = BlockedInstall(installed.id, installed.name, Channel.STABLE, installed.stable!!.version)
+        runBlocking { StorePersistence(app).writeBlockedInstalls(BlockedInstalls(System.currentTimeMillis() - 24 * 60 * 60_000L, listOf(asked))) }
+        allow(true)
+        store { fixture ->
+            fixture.engine.refreshInstalledApps()
+            delay(500)
+            assertTrue(fixture.records.load().isEmpty())
+            assertTrue(fixture.engine.uiState.value.updateQueue.isEmpty())
+            assertNull(StorePersistence(app).takeBlockedInstalls())
+        }
     }
 
     @Test

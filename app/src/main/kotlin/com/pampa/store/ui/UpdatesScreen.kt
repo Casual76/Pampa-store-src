@@ -288,13 +288,7 @@ fun UpdatesScreen(
 
         if (!state.prerequisites.canInstallPackages) {
             item {
-                FluidInlineMessage(
-                    title = stringResource(R.string.permission_needed),
-                    message = state.prerequisites.message ?: stringResource(R.string.permission_needed_message),
-                    tone = FluidTone.Warning,
-                    onClick = onOpenInstallSettings,
-                    leading = { Icon(noticeIcon(FluidTone.Warning), contentDescription = null) },
-                )
+                InstallPermissionNotice(blocked = queue.any(QueueEntry::needsPermission), onOpenInstallSettings)
             }
         }
 
@@ -817,7 +811,7 @@ private fun queueDetail(queue: List<QueueEntry>): String {
 }
 
 @Composable
-private fun queueSubtitle(entry: QueueEntry): String = when (val state = entry.state) {
+internal fun queueSubtitle(entry: QueueEntry): String = when (val state = entry.state) {
     is DownloadState.Error -> state.message
     is DownloadState.Verifying -> state.message
     is DownloadState.AwaitingUser -> state.message

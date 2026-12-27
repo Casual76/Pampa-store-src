@@ -181,10 +181,7 @@ data class StorePreferences(
     val accountUnlocked: Boolean = false,
 )
 
-data class InstallPrerequisites(
-    val canInstallPackages: Boolean = true,
-    val message: String? = null,
-)
+data class InstallPrerequisites(val canInstallPackages: Boolean = true)
 
 sealed interface DownloadState {
     data object Idle : DownloadState
