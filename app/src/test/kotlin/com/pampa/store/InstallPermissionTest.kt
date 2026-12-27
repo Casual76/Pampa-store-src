@@ -3,19 +3,18 @@ package com.pampa.store
 import android.app.Application
 import android.content.pm.PackageInfo
 import android.provider.Settings
+import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
 import com.pampa.store.data.BlockedInstall
 import com.pampa.store.data.BlockedInstalls
+import com.pampa.store.data.CachedCatalog
 import com.pampa.store.data.Channel
 import com.pampa.store.data.DownloadState
 import com.pampa.store.data.STORE_APP_ID
-import com.pampa.store.data.StoreIndexEntry
-import com.pampa.store.data.StoreIndexManifest
 import com.pampa.store.data.StorePersistence
 import com.pampa.store.data.StoreReleaseChannels
 import com.pampa.store.data.storeDataStore
 import com.pampa.store.engine.StoreEngine
-import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -24,11 +23,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -51,17 +45,16 @@ class InstallPermissionTest {
     private val app: Application = ApplicationProvider.getApplicationContext()
     private val installed = fixtureApp("meteo")
     private val missing = fixtureApp("note")
-    private val catalog: String = run {
-        val apps = Json.parseToJsonElement(Json.encodeToString(com.pampa.store.data.StoreManifest(listOf(installed, missing)))).jsonObject
-        val store = Json { encodeDefaults = false }.encodeToString(StoreIndexManifest(emptyList<StoreIndexEntry>(), StoreReleaseChannels(stable = fixtureApp(version = "99.0.0").stable)))
-        JsonObject(apps + mapOf<String, JsonElement>("storeReleases" to Json.parseToJsonElement(store).jsonObject.getValue("storeReleases"))).toString()
-    }
+    private val catalog = CachedCatalog(listOf(installed, missing), StoreReleaseChannels(stable = fixtureApp(version = "99.0.0").stable))
 
     private fun allow(yes: Boolean) = shadowOf(app.packageManager).setCanRequestPackageInstalls(yes)
 
     @Before
     fun setUp() {
-        runBlocking { app.storeDataStore.edit { it.clear() } }
+        runBlocking {
+            app.storeDataStore.edit { it.clear() }
+            StorePersistence(app).writeCachedCatalog(catalog, accountOpen = false)
+        }
         allow(false)
         shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = installed.packageName; versionName = "1.0.0" })
     }
@@ -70,7 +63,7 @@ class InstallPermissionTest {
     fun cleanUp() { runBlocking { app.storeDataStore.edit { it.clear() } } }
 
     private fun <T> store(block: suspend (StoreEngineFixture) -> T): T = runBlocking {
-        StoreEngineFixture(app, emptyList(), catalogJson = catalog).use { fixture ->
+        StoreEngineFixture(app, emptyList(), catalogJson = "rete assente").use { fixture ->
             fixture.catalogReady()
             withTimeout(10_000) { fixture.engine.uiState.first { it.storeUpdate != null } }
             block(fixture)
@@ -103,6 +96,9 @@ class InstallPermissionTest {
             val (id, tap) = way
             val notice = fixture.engine.told(tap)
             fixture.isBlocked(id)
+            // «Aggiorna tutto» ne ferma più d'una: gli avvisi rimasti indietro non contano per il tocco dopo.
+            fixture.engine.awaitQueueIdle(5_000)
+            delay(100)
             notice == null
         }.keys
         assertEquals(emptySet<String>(), silent)
