@@ -112,7 +112,7 @@
     <string name="detail_channel_header">Release channel</string>
     <string name="permission_needed">Permission needed</string>
     <string name="permission_needed_message">Allow Pampa Store among the trusted sources to install APKs.</string>
-    <string name="permission_needed_resume">Android wants your permission before Pampa Store can install apps. When you come back, I pick up where we left off.</string>
+    <string name="permission_needed_resume">Needed to install apps. I pick up when you come back.</string>
     <string name="permission_open">Give permission</string>
     <string name="detail_preview">Preview</string>
     <string name="detail_info">Information</string>
