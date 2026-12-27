@@ -28,6 +28,7 @@ import com.pampa.store.data.Channel
 import com.pampa.store.data.DownloadState
 import com.pampa.store.data.InstallPrerequisites
 import com.pampa.store.data.QueueEntry
+import com.pampa.store.data.STORE_APP_ID
 import com.pampa.store.data.StoreApp
 import com.pampa.store.data.StorePreferences
 import com.pampa.store.data.StoreUiState
@@ -161,6 +162,24 @@ class NarrowPhoneTest {
         }
         val cancel = compose.onNode(hasTestTag("queue-a2-cancel")).fetchSemanticsNode()
         assertEquals("Il segno ha un nome", listOf("Annulla"), cancel.config[SemanticsProperties.ContentDescription])
+    }
+
+    /** In Impostazioni dello Store, senza il permesso di installare, «Aggiorna alla…» non diceva niente: né perché, né dove andare. */
+    @Test
+    fun theStoreSettingsSayWhyTheUpdateDidNotStartAndOpenTheRightPage() {
+        var opened = 0
+        val blocked = DownloadState.Error("Autorizza l’installazione da Pampa Store e riprova.", "permission")
+        val base = state(storeUpdate = true).copy(prerequisites = InstallPrerequisites(canInstallPackages = false))
+        var now by mutableStateOf(base)
+        show { StoreSettingsPage(now, {}, {}, {}, {}, {}, {}, {}, { opened++ }) }
+        settle()
+        assertEquals("Prima del tocco basta la riga del permesso", 0, compose.onAllNodes(hasTestTag("install-permission")).fetchSemanticsNodes().size)
+        compose.runOnIdle { now = base.copy(updateQueue = listOf(QueueEntry(STORE_APP_ID, "Pampa Store", Channel.STABLE, "2.1.0", blocked))) }
+        settle()
+        assertTrue("La riga toccata dice com'è andata", texts().any { it.layoutInput.text.text == "Non riuscito" })
+        compose.onNode(hasTestTag("install-permission")).performClick()
+        settle()
+        assertEquals(1, opened)
     }
 
     /** «Riprova» in rosso sembrava un tasto e non lo era: ora la riga dice com'è andata, e il tasto c'è. */
