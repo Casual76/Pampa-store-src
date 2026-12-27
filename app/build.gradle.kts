@@ -80,8 +80,8 @@ android {
         applicationId = "com.pampa.store"
         minSdk = 26
         targetSdk = 36
-        versionCode = 37
-        versionName = "2.0.1"
+        versionCode = 38
+        versionName = "2.0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "ACCOUNT_BASE_URL", accountBaseUrl.asBuildConfigString())
